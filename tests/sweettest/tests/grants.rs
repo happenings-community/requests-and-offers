@@ -96,7 +96,7 @@ async fn grant_for_role(
         .0
 }
 
-fn a_request(title: &str, grant: Option<ActionHash>) -> Request {
+fn a_request(title: &str, grant: Option<ActionHash>, service_type: Option<ActionHash>) -> Request {
     Request {
         title: title.to_string(),
         description: "forged past the coordinator".to_string(),
@@ -110,10 +110,11 @@ fn a_request(title: &str, grant: Option<ActionHash>) -> Request {
         links: vec![],
         status: "Active".to_string(),
         grant,
+        service_type_hash: service_type,
     }
 }
 
-fn an_offer(title: &str, grant: Option<ActionHash>) -> Offer {
+fn an_offer(title: &str, grant: Option<ActionHash>, service_type: Option<ActionHash>) -> Offer {
     Offer {
         title: title.to_string(),
         description: "forged past the coordinator".to_string(),
@@ -126,6 +127,7 @@ fn an_offer(title: &str, grant: Option<ActionHash>) -> Offer {
         amount: None,
         status: "Active".to_string(),
         grant,
+        service_type_hash: service_type,
     }
 }
 
@@ -452,6 +454,11 @@ fn refused(outcome: &Result<ActionHash, String>, expected: &str, what: &str) {
 /// `Status`, the first entry type of `administration_integrity`.
 const STATUS: u8 = 0;
 const REQUEST: u8 = 0;
+/// In `service_types_integrity::LinkTypes`: `ServiceTypeToRequest`,
+/// `RequestToServiceType`, `OfferToServiceType`.
+const SERVICE_TYPE_TO_REQUEST_LINK: u8 = 2;
+const REQUEST_TO_SERVICE_TYPE_LINK: u8 = 3;
+const OFFER_TO_SERVICE_TYPE_LINK: u8 = 5;
 const OFFER: u8 = 0;
 const ENCRYPTED_MESSAGE: u8 = 0;
 /// `Inbox` in `messaging_integrity::LinkTypes`.
@@ -495,12 +502,12 @@ async fn a_listing_carries_the_member_grant_its_author_holds() {
     let administration = zome_index(&conductors[2], &mallory, "administration_integrity").await;
 
     // No grant.
-    let no_grant = forge_entry(&conductors[2], &mallory, requests, REQUEST, a_request("no grant", None)).await;
+    let no_grant = forge_entry(&conductors[2], &mallory, requests, REQUEST, a_request("no grant", None, None)).await;
     refused(&no_grant, "needs a grant for Participate", "a listing with no grant");
 
     // Someone else's grant.
     let bobs = grant_for_role(&conductors[1], bob, bob.agent_pubkey(), "member").await;
-    let borrowed = forge_entry(&conductors[2], &mallory, requests, REQUEST, a_request("borrowed", Some(bobs))).await;
+    let borrowed = forge_entry(&conductors[2], &mallory, requests, REQUEST, a_request("borrowed", Some(bobs), None)).await;
     refused(&borrowed, "held by someone else", "a listing with Bob's grant");
 
     // A grant of the wrong role: Alice makes Mallory an administrator.
@@ -517,7 +524,7 @@ async fn a_listing_carries_the_member_grant_its_author_holds() {
         .await;
     await_consistency_s(15, [alice, bob, &mallory]).await.unwrap();
     let admin = grant_for_role(&conductors[2], &mallory, mallory.agent_pubkey(), "admin").await;
-    let wrong_role = forge_entry(&conductors[2], &mallory, requests, REQUEST, a_request("as admin", Some(admin))).await;
+    let wrong_role = forge_entry(&conductors[2], &mallory, requests, REQUEST, a_request("as admin", Some(admin), None)).await;
     refused(&wrong_role, "does not cover Participate", "a listing with an admin grant");
 
     // A grant whose authority could not give it: a member grant resting on a
@@ -554,8 +561,10 @@ async fn a_listing_carries_the_member_grant_its_author_holds() {
     .await;
     refused(&on_bobs, "written by the holder of the grant it rests on", "a grant resting on Bob's grant");
 
-    // The honest write: her own member grant.
-    let honest = forge_entry(&conductors[2], &mallory, requests, REQUEST, a_request("honest", Some(mine))).await;
+    // The honest write: her own member grant, and a service type (#257).
+    let gardening = a_service_type(&conductors[0], alice, "Gardening").await;
+    await_consistency_s(15, [alice, bob, &mallory]).await.unwrap();
+    let honest = forge_entry(&conductors[2], &mallory, requests, REQUEST, a_request("honest", Some(mine), Some(gardening))).await;
     let hash = honest.unwrap_or_else(|e| panic!("a listing with its author's member grant should be written; got {e}"));
     await_consistency_s(30, [alice, bob, &mallory]).await.unwrap();
     let read: Option<Record> = conductors[0]
@@ -709,7 +718,7 @@ async fn a_listing_is_edited_by_its_author_or_an_administrator() {
     await_consistency_s(15, [alice, bob, &mallory]).await.unwrap();
 
     // Mallory, neither author nor administrator, past the coordinator.
-    let forged = forge_update(&conductors[2], &mallory, &original, a_request("Mallory's edit", None)).await;
+    let forged = forge_update(&conductors[2], &mallory, &original, a_request("Mallory's edit", None, Some(st.clone()))).await;
     refused(&forged, "needs a grant for Administer", "an edit by a member who is not the author");
 
     let edit = |title: &str| {
@@ -1049,16 +1058,19 @@ async fn an_offer_carries_the_member_grant_its_author_holds() {
     let (alice, bob) = (&cells[0], &cells[1]);
     everyone_accepted(&conductors, &[alice, bob, &mallory]).await;
     let offers = zome_index(&conductors[2], &mallory, "offers_integrity").await;
+    // Every listing names a service type (#257), so each forgery here meets the grant rule.
+    let st = a_service_type(&conductors[0], alice, "Gardening").await;
+    await_consistency_s(15, [alice, bob, &mallory]).await.unwrap();
 
-    let no_grant = forge_entry(&conductors[2], &mallory, offers, OFFER, an_offer("no grant", None)).await;
+    let no_grant = forge_entry(&conductors[2], &mallory, offers, OFFER, an_offer("no grant", None, Some(st.clone()))).await;
     refused(&no_grant, "needs a grant for Participate", "an offer with no grant");
 
     let bobs = grant_for_role(&conductors[1], bob, bob.agent_pubkey(), "member").await;
-    let borrowed = forge_entry(&conductors[2], &mallory, offers, OFFER, an_offer("borrowed", Some(bobs))).await;
+    let borrowed = forge_entry(&conductors[2], &mallory, offers, OFFER, an_offer("borrowed", Some(bobs), Some(st.clone()))).await;
     refused(&borrowed, "held by someone else", "an offer with Bob's grant");
 
     let mine = grant_for_role(&conductors[2], &mallory, mallory.agent_pubkey(), "member").await;
-    let honest = forge_entry(&conductors[2], &mallory, offers, OFFER, an_offer("honest", Some(mine))).await;
+    let honest = forge_entry(&conductors[2], &mallory, offers, OFFER, an_offer("honest", Some(mine), Some(st.clone()))).await;
     let hash = honest.unwrap_or_else(|e| panic!("an offer with its author's member grant should be written; got {e}"));
     await_consistency_s(30, [alice, bob, &mallory]).await.unwrap();
     let read: Option<Record> = conductors[0]
@@ -1067,17 +1079,15 @@ async fn an_offer_carries_the_member_grant_its_author_holds() {
     assert!(read.is_some(), "Alice should read the offer Mallory wrote with her grant");
 
     // And an offer is changed by its author or an administrator, as a request is.
-    let st = a_service_type(&conductors[0], alice, "Gardening").await;
-    await_consistency_s(15, [alice, bob, &mallory]).await.unwrap();
     let bobs_offer: Record = conductors[1]
-        .call(&bob.zome("offers"), "create_offer", sample_offer("Bob's offer", st))
+        .call(&bob.zome("offers"), "create_offer", sample_offer("Bob's offer", st.clone()))
         .await;
     await_consistency_s(15, [alice, bob, &mallory]).await.unwrap();
     let forged = forge_update(
         &conductors[2],
         &mallory,
         bobs_offer.action_address(),
-        an_offer("Mallory's edit", None),
+        an_offer("Mallory's edit", None, Some(st)),
     )
     .await;
     refused(&forged, "needs a grant for Administer", "an edit of an offer by a member who is not its author");
@@ -1101,6 +1111,8 @@ async fn an_interest_carries_the_member_grant_its_author_holds() {
     let exchanges = zome_index(&conductors[2], &mallory, "exchanges_integrity").await;
     let mine = grant_for_role(&conductors[2], &mallory, mallory.agent_pubkey(), "member").await;
     let bobs = grant_for_role(&conductors[1], bob, bob.agent_pubkey(), "member").await;
+    let st = a_service_type(&conductors[0], alice, "Gardening").await;
+    await_consistency_s(15, [alice, bob, &mallory]).await.unwrap();
 
     // A real listing to be interested in.
     let listing = forge_entry(
@@ -1108,7 +1120,7 @@ async fn an_interest_carries_the_member_grant_its_author_holds() {
         &mallory,
         requests,
         REQUEST,
-        a_request("a listing", Some(mine.clone())),
+        a_request("a listing", Some(mine.clone()), Some(st)),
     )
     .await
     .unwrap_or_else(|e| panic!("the listing should be written; got {e}"));
@@ -3136,4 +3148,164 @@ async fn an_accepted_member_with_no_grant_is_told_so_and_sends_nothing() {
         bobs_sent.is_empty(),
         "nothing was written by the refused send; got {bobs_sent:?}"
     );
+}
+
+/// Mallory writes a link of the given type, past the coordinator.
+async fn forge_a_link(
+    conductor: &SweetConductor,
+    mallory: &SweetCell,
+    zome_index: u8,
+    link_type: u8,
+    base: &ActionHash,
+    target: &ActionHash,
+) -> Result<ActionHash, String> {
+    reason(
+        conductor
+            .call_fallible(
+                &mallory.zome("forge"),
+                "forge_link",
+                serde_json::json!({
+                    "base": AnyLinkableHash::from(base.clone()),
+                    "target": AnyLinkableHash::from(target.clone()),
+                    "zome_index": zome_index,
+                    "link_type": link_type,
+                    "tag": Vec::<u8>::new(),
+                }),
+            )
+            .await,
+    )
+}
+
+/// A listing names one service type, and it is a real one (#257).
+///
+/// Past the coordinator, with her own member grant: a request naming no
+/// service type is refused, and so is one naming something that is not a
+/// service type (her grant's own record). One naming Alice's service type is
+/// written.
+///
+/// **To make this go red:** make `utils::listings::check_listing_service_type`
+/// return `Valid` for a create. Both forgeries are then written.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_listing_names_one_real_service_type() {
+    let (conductors, cells, mallory) = setup_agents_and_a_forger(2, true).await;
+    let (alice, bob) = (&cells[0], &cells[1]);
+    everyone_accepted(&conductors, &[alice, bob, &mallory]).await;
+    let requests = zome_index(&conductors[2], &mallory, "requests_integrity").await;
+    let mine = grant_for_role(&conductors[2], &mallory, mallory.agent_pubkey(), "member").await;
+    let gardening = a_service_type(&conductors[0], alice, "Gardening").await;
+    await_consistency_s(15, [alice, bob, &mallory]).await.unwrap();
+
+    let untyped = forge_entry(&conductors[2], &mallory, requests, REQUEST, a_request("no type", Some(mine.clone()), None)).await;
+    refused(&untyped, "must name its service type", "a request naming no service type");
+
+    let not_a_type = forge_entry(
+        &conductors[2],
+        &mallory,
+        requests,
+        REQUEST,
+        a_request("a grant for a type", Some(mine.clone()), Some(mine.clone())),
+    )
+    .await;
+    refused(&not_a_type, "the original record of a service type", "a request naming a record that is not a service type");
+
+    let typed = forge_entry(&conductors[2], &mallory, requests, REQUEST, a_request("gardening", Some(mine), Some(gardening))).await;
+    typed.unwrap_or_else(|e| panic!("a request naming a service type should be written; got {e}"));
+}
+
+/// A listing keeps its service type: an update naming another is refused,
+/// through the coordinator and past it (#257).
+///
+/// Mallory posts a request for gardening through the app. The app refuses to
+/// move it to design, with a reason. Past the coordinator, her own update
+/// naming design is refused by validation; one keeping gardening is written.
+///
+/// **To make this go red:** make `utils::listings::check_unchanged` return
+/// `Ok(())`. The forged update is then written.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_listing_keeps_its_service_type() {
+    let (conductors, cells, mallory) = setup_agents_and_a_forger(2, true).await;
+    let (alice, bob) = (&cells[0], &cells[1]);
+    everyone_accepted(&conductors, &[alice, bob, &mallory]).await;
+    let gardening = a_service_type(&conductors[0], alice, "Gardening").await;
+    let design = a_service_type(&conductors[0], alice, "Design").await;
+    await_consistency_s(15, [alice, bob, &mallory]).await.unwrap();
+
+    let record: Record = conductors[2]
+        .call(&mallory.zome("requests"), "create_request", sample_request("A lift", gardening.clone()))
+        .await;
+    let original = record.action_address().clone();
+    let written: Request = record.entry().to_app_option().unwrap().expect("a request");
+    assert_eq!(written.service_type_hash, Some(gardening.clone()), "the coordinator puts the service type on the entry");
+
+    // Through the app: refused with a reason.
+    let moved = reason(
+        conductors[2]
+            .call_fallible::<_, Record>(
+                &mallory.zome("requests"),
+                "update_request",
+                serde_json::json!({
+                    "original_action_hash": original,
+                    "previous_action_hash": original,
+                    "updated_request": sample_request("A lift", design.clone()).request,
+                    "service_type_hash": design,
+                    "medium_of_exchange_hashes": [],
+                }),
+            )
+            .await,
+    );
+    match moved {
+        Ok(record) => panic!("moving a listing to another service type should be refused, but wrote {}", record.action_address()),
+        Err(text) => assert!(text.contains("cannot change"), "the refusal should say the type cannot change; got {text}"),
+    }
+
+    // Past the coordinator: validation refuses the move, and keeps the same type.
+    let forged = forge_update(&conductors[2], &mallory, &original, a_request("A lift, moved", None, Some(design.clone()))).await;
+    refused(&forged, "cannot change", "an update moving a listing to another service type");
+    let kept = forge_update(&conductors[2], &mallory, &original, a_request("A lift, retitled", None, Some(gardening))).await;
+    kept.unwrap_or_else(|e| panic!("an update keeping the service type should be written; got {e}"));
+}
+
+/// A listing is linked only to the service type its own entry names, in
+/// either direction, and only a listing of the right kind (#257).
+///
+/// Mallory posts a request and an offer for gardening through the app. Past
+/// the coordinator: links from the request to design, from design to the
+/// request, and from the offer to design are refused; a request link whose
+/// "request" is the offer is refused; a second link from the request to
+/// gardening is written.
+///
+/// **To make this go red:** remove the link arm from `validate` in
+/// `service_types_integrity`. Every forged link is then written.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_listing_is_linked_only_to_its_own_service_type() {
+    let (conductors, cells, mallory) = setup_agents_and_a_forger(2, true).await;
+    let (alice, bob) = (&cells[0], &cells[1]);
+    everyone_accepted(&conductors, &[alice, bob, &mallory]).await;
+    let service_types = zome_index(&conductors[2], &mallory, "service_types_integrity").await;
+    let gardening = a_service_type(&conductors[0], alice, "Gardening").await;
+    let design = a_service_type(&conductors[0], alice, "Design").await;
+    await_consistency_s(15, [alice, bob, &mallory]).await.unwrap();
+
+    let request: Record = conductors[2]
+        .call(&mallory.zome("requests"), "create_request", sample_request("A lift", gardening.clone()))
+        .await;
+    let offer: Record = conductors[2]
+        .call(&mallory.zome("offers"), "create_offer", sample_offer("Pruning", gardening.clone()))
+        .await;
+    let (request, offer) = (request.action_address().clone(), offer.action_address().clone());
+
+    let to_design = forge_a_link(&conductors[2], &mallory, service_types, REQUEST_TO_SERVICE_TYPE_LINK, &request, &design).await;
+    refused(&to_design, "its entry names", "a link from a request to another service type");
+
+    let from_design = forge_a_link(&conductors[2], &mallory, service_types, SERVICE_TYPE_TO_REQUEST_LINK, &design, &request).await;
+    refused(&from_design, "its entry names", "a link from another service type to a request");
+
+    let offer_to_design = forge_a_link(&conductors[2], &mallory, service_types, OFFER_TO_SERVICE_TYPE_LINK, &offer, &design).await;
+    refused(&offer_to_design, "its entry names", "a link from an offer to another service type");
+
+    let wrong_kind = forge_a_link(&conductors[2], &mallory, service_types, REQUEST_TO_SERVICE_TYPE_LINK, &offer, &gardening).await;
+    refused(&wrong_kind, "a listing of that kind", "a request link from an offer");
+
+    let own = forge_a_link(&conductors[2], &mallory, service_types, REQUEST_TO_SERVICE_TYPE_LINK, &request, &gardening).await;
+    own.unwrap_or_else(|e| panic!("a link from a request to its own service type should be written; got {e}"));
 }

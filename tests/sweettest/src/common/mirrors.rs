@@ -122,6 +122,8 @@ pub struct Request {
     pub status: String,
     #[serde(default)]
     pub grant: Option<ActionHash>,
+    #[serde(default)]
+    pub service_type_hash: Option<ActionHash>,
 }
 holochain_serialized_bytes::holochain_serial!(Request);
 
@@ -169,6 +171,8 @@ pub struct Offer {
     pub status: String,
     #[serde(default)]
     pub grant: Option<ActionHash>,
+    #[serde(default)]
+    pub service_type_hash: Option<ActionHash>,
 }
 holochain_serialized_bytes::holochain_serial!(Offer);
 

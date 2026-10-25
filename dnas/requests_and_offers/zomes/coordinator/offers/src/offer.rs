@@ -133,6 +133,16 @@ pub fn get_latest_offer_record(original_action_hash: ActionHash) -> ExternResult
   // A client may hold a revision: the update links hang off the chain root, and from a
   // revision none are found, so the revision came back as if it were the latest (#229).
   let original_action_hash = resolve_chain_root(original_action_hash);
+  // An offer its creator has tombstoned is gone, whatever revision a link
+  // points at. Its update chain's links stay (#234), so read the tombstone on
+  // the original record rather than relying on those links having gone.
+  if let Some(Details::Record(details)) =
+    get_details(original_action_hash.clone(), GetOptions::default())?
+  {
+    if !details.deletes.is_empty() {
+      return Ok(None);
+    }
+  }
   let latest_action_hash = latest_offer_action_hash(original_action_hash)?;
   get(latest_action_hash, GetOptions::default())
 }
@@ -211,13 +221,18 @@ pub fn get_active_offers(_: ()) -> ExternResult<Vec<Record>> {
   // Resolve the LATEST record per link target so edits are visible on list
   // surfaces (Bug 4 fix).
   //
-  // Note which invariant this surface follows: update_offer ROTATES the
-  // ActiveOffers link, deleting the one at previous_hash and creating one at
-  // the new revision, so the target read here is already the tip. The resolve
-  // is still the right shape, because it is what makes the non-rotating
-  // surfaces correct (UserOffers and the archived path stay anchored at the
-  // Create), and one shape across all three is what stops them drifting apart.
-  get_latest_offer_records(links)
+  // Every surface links the offer's original record and never rewrites the
+  // link (#234), so resolving the latest revision here is what shows edits, and
+  // the status filter is what leaves archived offers out.
+  Ok(
+    get_latest_offer_records(links)?
+      .into_iter()
+      .filter(|record| {
+        let offer: Option<Offer> = record.entry().to_app_option().ok().flatten();
+        offer.map(|l| l.status == ListingStatus::Active).unwrap_or(false)
+      })
+      .collect(),
+  )
 }
 
 #[hdk_extern]
@@ -389,7 +404,6 @@ pub fn update_offer(input: UpdateOfferInput) -> ExternResult<Record> {
     return Err(CommonError::CannotUpdateArchived("offer".to_string()).into());
   }
 
-  let previous_hash = input.previous_action_hash.0.clone();
   // The creator needs no grant; an admin carries theirs. Never the client's.
   let mut updated_offer = input.updated_offer;
   updated_offer.grant = if is_author {
@@ -399,43 +413,13 @@ pub fn update_offer(input: UpdateOfferInput) -> ExternResult<Record> {
   };
   let updated_offer_hash = update_entry(input.previous_action_hash.into(), &updated_offer)?;
 
-  // Update the ActiveOffers link in "offers.active" to point to the new record.
-  // create_offer uses Path::from("offers.active") + LinkTypes::ActiveOffers, so
-  // we must use the same path and link type here, or get_active_offers will keep
-  // returning the original (pre-edit) record.
-  let active_path = Path::from("offers.active");
-  let active_path_hash = active_path.path_entry_hash()?;
-  let active_link_filter = LinkTypes::ActiveOffers
-    .try_into_filter()
-    .map_err(|e| wasm_error!(WasmErrorInner::Guest(e.to_string())))?;
-  let active_links = get_links(
-    LinkQuery::new(active_path_hash.clone(), active_link_filter),
-    GetStrategy::Local,
-  )?;
-
-  // Find and remove the link pointing to the current (previous) hash
-  for link in active_links {
-    if let Some(hash) = link.target.clone().into_action_hash() {
-      if hash == previous_hash {
-        delete_link(link.create_link_hash, GetOptions::default())?;
-        break;
-      }
-    }
-  }
-
-  // Create new ActiveOffers link pointing to the updated record
-  create_link(
-    active_path_hash.clone(),
-    updated_offer_hash.clone(),
-    LinkTypes::ActiveOffers,
-    (),
-  )?;
+  // The active list links each offer's original record once, at creation, and
+  // is never rewritten: readers take the latest revision and its status. So an
+  // edit by an administrator never tombstones a link the creator wrote (#234).
 
   // Create the update tracking link (root -> updated, for get_latest_offer_record).
-  // Anchored at the chain root, not at the caller's "original": the ActiveOffers
-  // path link rotates to the newest revision, so after one edit the client's idea
-  // of "original" IS a revision. Anchoring there would hide the second edit from
-  // every non-rotating surface, UserOffers and the archived path among them.
+  // Anchored at the chain root, not at the caller\'s "original", which may
+  // itself be a revision, so every surface finds every edit.
   create_link(
     resolve_chain_root(input.original_action_hash.0),
     updated_offer_hash.clone(),
@@ -476,12 +460,11 @@ pub fn delete_offer(original_action_hash: ActionHash) -> ExternResult<bool> {
   )?;
   let agent_pubkey = agent_info()?.agent_initial_pubkey;
 
-  // Check if the agent is the author or an administrator
+  // Only the creator tombstones their offer, and validation holds that too
+  // (#234). Removal by a role holder, which records who and why, comes with the
+  // organisation lists; until then an administrator archives it.
   let author = original_record.action().author().clone();
-  let is_author = author == agent_pubkey;
-  let is_admin = check_if_agent_is_administrator(agent_pubkey.clone())?;
-
-  if !is_author && !is_admin {
+  if author != agent_pubkey {
     return Err(UsersError::NotAuthor.into());
   }
 
@@ -594,9 +577,17 @@ pub fn delete_offer(original_action_hash: ActionHash) -> ExternResult<bool> {
     })?;
   }
 
-  // Delete the update links
-  for link in update_links {
-    delete_link(link.create_link_hash, GetOptions::default())?;
+  // The update chain's links stay: the records they join stay on the DHT, and
+  // an administrator's edit wrote some of them. Only the creator's own active
+  // list link goes.
+  let active_path_hash = Path::from("offers.active").path_entry_hash()?;
+  let active_filter = LinkTypes::ActiveOffers
+    .try_into_filter()
+    .map_err(|e| wasm_error!(WasmErrorInner::Guest(e.to_string())))?;
+  for link in get_links(LinkQuery::new(active_path_hash, active_filter), GetStrategy::Network)? {
+    if link.target.clone().into_action_hash() == Some(original_action_hash.clone()) {
+      delete_link(link.create_link_hash, GetOptions::default())?;
+    }
   }
 
   // The active and archived lists. An edit moves the active link to the newest
@@ -681,27 +672,8 @@ pub fn archive_offer(original_action_hash: ActionHash) -> ExternResult<bool> {
   let latest_action_hash = latest_record.signed_action.hashed.hash.clone();
   let updated_offer_hash = update_entry(latest_action_hash.clone(), &updated_offer)?;
 
-  // Move the link from "offers.active" to "offers.archived" path
-  // First, remove the link from the active path
-  let active_path = Path::from("offers.active");
-  let active_path_hash = active_path.path_entry_hash()?;
-  let active_link_filter = LinkTypes::ActiveOffers
-    .try_into_filter()
-    .map_err(|e| wasm_error!(WasmErrorInner::Guest(e.to_string())))?;
-  let active_links = get_links(
-    LinkQuery::new(active_path_hash.clone(), active_link_filter),
-    GetStrategy::Local,
-  )?;
-
-  // Find and remove the link from active path
-  for link in active_links {
-    if let Some(hash) = link.target.clone().into_action_hash() {
-      if hash == latest_action_hash {
-        delete_link(link.create_link_hash, GetOptions::default())?;
-        break;
-      }
-    }
-  }
+  // The active list keeps its link; readers see the archived status and leave
+  // the offer out (#234).
 
   // Create new link in the archived path
   let archived_path = Path::from("offers.archived");
@@ -713,9 +685,10 @@ pub fn archive_offer(original_action_hash: ActionHash) -> ExternResult<bool> {
     (),
   )?;
 
-  // Create link to track the update (from original to new)
+  // Create link to track the update, anchored at the chain root like every
+  // other revision.
   create_link(
-    original_action_hash.clone(),
+    resolve_chain_root(original_action_hash.clone()),
     updated_offer_hash.clone(),
     LinkTypes::OfferUpdates,
     (),

@@ -117,6 +117,8 @@ fn a_request(
         grant,
         service_type_hash: service_type,
         service_type_approval: approval,
+        medium_of_exchange_hashes: vec![],
+        medium_of_exchange_approvals: vec![],
     }
 }
 
@@ -140,6 +142,8 @@ fn an_offer(
         grant,
         service_type_hash: service_type,
         service_type_approval: approval,
+        medium_of_exchange_hashes: vec![],
+        medium_of_exchange_approvals: vec![],
     }
 }
 

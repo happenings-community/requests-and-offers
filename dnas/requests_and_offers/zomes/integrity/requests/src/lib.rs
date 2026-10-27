@@ -1,6 +1,6 @@
 use hdi::prelude::*;
 use utils::errors::{invalid, CommonValidationError};
-use utils::listings::check_listing_service_type;
+use utils::listings::{check_listing_mediums, check_listing_service_type, ListingMediums};
 
 mod links;
 mod request;
@@ -58,6 +58,10 @@ fn validate_entry(
       let timeframe = request.timeframe.clone();
       let service_type_hash = request.service_type_hash.clone();
       let service_type_approval = request.service_type_approval.clone();
+      let mediums = ListingMediums {
+        medium_of_exchange_hashes: request.medium_of_exchange_hashes.clone(),
+        medium_of_exchange_approvals: request.medium_of_exchange_approvals.clone(),
+      };
       match validate_request(request)? {
         ValidateCallbackResult::Valid => {}
         other => return Ok(other),
@@ -70,7 +74,11 @@ fn validate_entry(
         ValidateCallbackResult::Valid => {}
         other => return Ok(other),
       }
-      check_listing_service_type(&service_type_hash, &service_type_approval, update, "request")
+      match check_listing_service_type(&service_type_hash, &service_type_approval, update, "request")? {
+        ValidateCallbackResult::Valid => (),
+        other => return Ok(other),
+      }
+      check_listing_mediums(&mediums, update, "request")
     }
   }
 }
@@ -237,6 +245,8 @@ mod record_op_tests {
       grant: None,
       service_type_hash: None,
       service_type_approval: None,
+      medium_of_exchange_hashes: vec![],
+      medium_of_exchange_approvals: vec![],
     }
     .try_into()
     .unwrap()
@@ -306,6 +316,8 @@ mod record_op_tests {
       // cases keep both.
       service_type_hash: Some(ActionHash::from_raw_36(vec![7; 36])),
       service_type_approval: Some(ActionHash::from_raw_36(vec![8; 36])),
+      medium_of_exchange_hashes: vec![],
+      medium_of_exchange_approvals: vec![],
     }
   }
 

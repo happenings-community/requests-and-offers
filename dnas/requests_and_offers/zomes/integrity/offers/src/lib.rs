@@ -57,6 +57,7 @@ fn validate_entry(
       let grant = offer.grant.clone();
       let timeframe = offer.timeframe.clone();
       let service_type_hash = offer.service_type_hash.clone();
+      let service_type_approval = offer.service_type_approval.clone();
       match validate_offer(offer)? {
         ValidateCallbackResult::Valid => {}
         other => return Ok(other),
@@ -69,7 +70,7 @@ fn validate_entry(
         ValidateCallbackResult::Valid => {}
         other => return Ok(other),
       }
-      check_listing_service_type(&service_type_hash, update, "offer")
+      check_listing_service_type(&service_type_hash, &service_type_approval, update, "offer")
     }
   }
 }
@@ -234,6 +235,7 @@ mod record_op_tests {
       status: ListingStatus::Active,
       grant: None,
       service_type_hash: None,
+      service_type_approval: None,
     }
     .try_into()
     .unwrap()
@@ -298,8 +300,10 @@ mod record_op_tests {
       amount,
       status: ListingStatus::Active,
       grant: None,
-      // Every listing names its one service type (#257); the update cases keep it.
+      // Every listing names its one service type and its approval (#257); the update
+      // cases keep both.
       service_type_hash: Some(ActionHash::from_raw_36(vec![7; 36])),
+      service_type_approval: Some(ActionHash::from_raw_36(vec![8; 36])),
     }
   }
 

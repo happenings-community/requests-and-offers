@@ -593,3 +593,11 @@ pub async fn claim_first_administrator_if_open(conductor: &SweetConductor, cell:
             .await;
     }
 }
+
+/// The decision that approved a service type, as a listing names it (#257).
+pub async fn approval_of(conductor: &SweetConductor, cell: &SweetCell, service_type: &ActionHash) -> ActionHash {
+    let approval: Option<ActionHash> = conductor
+        .call(&cell.zome("service_types"), "get_service_type_approval", service_type.clone())
+        .await;
+    approval.expect("the service type should be approved")
+}

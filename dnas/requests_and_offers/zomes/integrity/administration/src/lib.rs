@@ -162,11 +162,12 @@ fn validate_delete(action: &TypedAction<DeleteData>) -> ExternResult<ValidateCal
 fn validate_entry(
   app_entry: EntryTypes,
   author: &AgentPubKey,
-  is_update: bool,
+  updates: Option<&ActionHash>,
   at: Timestamp,
 ) -> ExternResult<ValidateCallbackResult> {
+  let is_update = updates.is_some();
   match app_entry {
-    EntryTypes::Status(status) => validate_status(status, author, is_update, at),
+    EntryTypes::Status(status) => validate_status(status, author, is_update, at, updates),
     // A grant or a revocation is a record: never updated, as it is never
     // deleted. An update would be the other way to rewrite one.
     EntryTypes::RoleGrant(_) | EntryTypes::RoleRevocation(_) if is_update => {
@@ -205,19 +206,31 @@ pub fn validate(op: Op) -> ExternResult<ValidateCallbackResult> {
 
   match op.flattened::<EntryTypes, LinkTypes>()? {
     FlatOp::CreateEntry(store_entry) => match store_entry {
-      OpEntry::CreateEntry { app_entry, action } => validate_entry(app_entry, action.author(), false, action.timestamp()),
-      OpEntry::UpdateEntry { app_entry, action, .. } => {
-        validate_entry(app_entry, action.author(), true, action.timestamp())
+      OpEntry::CreateEntry { app_entry, action } => {
+        validate_entry(app_entry, action.author(), None, action.timestamp())
       }
+      OpEntry::UpdateEntry {
+        app_entry, action, ..
+      } => validate_entry(
+        app_entry,
+        action.author(),
+        Some(&action.data.original_action_address),
+        action.timestamp(),
+      ),
       _ => Ok(ValidateCallbackResult::Valid),
     },
     FlatOp::CreateRecord(store_record) => match store_record {
       OpRecord::CreateEntry { app_entry, action } => {
-        validate_entry(app_entry, action.author(), false, action.timestamp())
+        validate_entry(app_entry, action.author(), None, action.timestamp())
       }
-      OpRecord::UpdateEntry { app_entry, action, .. } => {
-        validate_entry(app_entry, action.author(), true, action.timestamp())
-      }
+      OpRecord::UpdateEntry {
+        app_entry, action, ..
+      } => validate_entry(
+        app_entry,
+        action.author(),
+        Some(&action.data.original_action_address),
+        action.timestamp(),
+      ),
       // Nothing in this zome is deleted: a status is a history, a grant or a
       // revocation is the record an act rests on. Routed here rather than left
       // to fall through (#234).
@@ -229,9 +242,12 @@ pub fn validate(op: Op) -> ExternResult<ValidateCallbackResult> {
     // the record it changes, and that authority never sees the record op
     // above. Left to fall through, it would mark a grant deleted on the word
     // of a node whose own record authority had refused the delete.
-    FlatOp::Update(OpUpdate::Entry { app_entry, action }) => {
-      validate_entry(app_entry, action.author(), true, action.timestamp())
-    }
+    FlatOp::Update(OpUpdate::Entry { app_entry, action }) => validate_entry(
+      app_entry,
+      action.author(),
+      Some(&action.data.original_action_address),
+      action.timestamp(),
+    ),
     FlatOp::Delete(OpDelete { action }) => validate_delete(&action),
     FlatOp::Link(OpLink::CreateLink { link_type, action }) => {
       let author = action.author();
@@ -246,7 +262,7 @@ pub fn validate(op: Op) -> ExternResult<ValidateCallbackResult> {
         LinkTypes::AgentGrants => validate_grant_index_link(author, base, target, tag, true),
         LinkTypes::AllGrants => validate_grant_index_link(author, base, target, tag, false),
         LinkTypes::GrantRevocations => validate_grant_revocation_link(author, base, target),
-        LinkTypes::EntityStatus => validate_create_link_entity_status(author, target),
+        LinkTypes::EntityStatus => validate_create_link_entity_status(author, base, target),
         LinkTypes::AcceptedEntity => validate_create_link_accepted_entity(author, tag),
         LinkTypes::StatusUpdates => validate_create_link_status_updates(
           action.clone(),
@@ -302,6 +318,7 @@ mod record_op_tests {
       reason: None,
       suspended_until: None,
       grant: None,
+      entity: None,
     }
     .try_into()
     .unwrap()
@@ -332,6 +349,7 @@ mod record_op_tests {
       reason: Some("a reason".to_string()),
       suspended_until: Some(Timestamp::from_micros(when().as_micros() + offset)),
       grant: None,
+      entity: None,
     }
     .try_into()
     .unwrap()
@@ -364,14 +382,14 @@ mod record_op_tests {
     }
   }
 
-  /// One microsecond later passes this rule; what refuses it then is the grant rule,
-  /// since the harness's status carries no grant.
+  /// One microsecond later passes this rule; what refuses it then is the next rule,
+  /// the status naming its entity, since the harness's status names none.
   #[test]
   fn a_suspension_that_ends_after_its_writing_passes_the_rule() {
     let (entry, record) = verdicts(update_ops(0, suspended_until(1)));
-    assert!(
-      matches!(&entry, ValidateCallbackResult::Invalid(r) if r.starts_with("a status change is a role act")),
-      "{entry:?}"
+    assert_eq!(
+      entry,
+      ValidateCallbackResult::Invalid("a status names the entity it is for".into()),
     );
     assert_eq!(record, entry);
   }
@@ -459,6 +477,7 @@ mod record_op_tests {
       reason: None,
       suspended_until: None,
       grant: None,
+      entity: None,
     }
     .try_into()
     .unwrap();

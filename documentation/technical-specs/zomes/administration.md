@@ -50,8 +50,12 @@ pub struct Status {
     /// The admin or steward grant the change rests on. Absent only on the
     /// "pending" status an entity's own author writes at creation.
     pub grant: Option<ActionHash>,
+    /// The entity (user, organisation) this status is for, by its original action.
+    pub entity: Option<ActionHash>,
 }
 ```
+
+`grant` and `entity` are written by the coordinator, never by the interface; validation requires both (except `grant` on an entity's own first `"pending"` status).
 
 Status types are defined through an enumeration:
 
@@ -370,7 +374,8 @@ Integrity zomes use `hdi::prelude::*`, which exposes `must_get_*` but not `get_l
 
 | Operation | Integrity guarantee |
 |-----------|---------------------|
-| Create `Status` past `pending`, or update any `Status` | carries a grant covering `ChangeStatus`, held by the author |
+| Create `Status` | names its entity (an existing record, by its original action); past `pending`, carries a grant covering `ChangeStatus`, held by the author |
+| Update `Status` | the same, and names the entity the chain's first status names |
 | Delete `Status` | refused |
 | Create `RoleGrant` | role available on this network; scope fits the role; authority is a valid root or a grant above it held by the author that may grant this role |
 | Create `RoleRevocation` | names a grant held by the author that may grant the revoked role |
@@ -379,9 +384,9 @@ Integrity zomes use `hdi::prelude::*`, which exposes `must_get_*` but not `get_l
 | Create `GrantRevocations` | written by the revoker; target is a `RoleRevocation` by entry type; base is the grant it names |
 | Delete `AgentGrants` / `AllGrants` / `GrantRevocations` | refused |
 | Create `AllAdministrators` / `AgentAdministrators` | tag carries an admin grant written by the link's author; an `AgentAdministrators` link starts at that grant's holder |
-| Create `EntityStatus` | written by the author of the status it points at |
+| Create `EntityStatus` | hangs from the entity its status names; written by the author of that status |
 | Create `AcceptedEntity` | tag carries a `ChangeStatus` grant (admin or steward) held by the author |
-| Create `StatusUpdates` | both ends are statuses (the chain rule is on #400's list) |
+| Create `StatusUpdates` | the target is an `Update` whose chain reaches the base, written by the link's author |
 
 Forged-client coverage lives in `tests/sweettest/tests/grants.rs`, where one conductor carries the `forge` zome and writes past the coordinator. It covers: a status is never deleted; the root on a keyed and a keyless network; a steward grant without the stewarding module; the grant indexes are never tombstoned; a grant is never updated, by its holder or its issuer; a status change carries a grant its author holds; a revocation link points at a real revocation; the create rules of the grant indexes and the administrator roster (written by the granter, from the holder, tag and target the same grant, the right role); the four rules for who may write a grant (borrowed authority, a member granting, a scope on an admin grant, the progenitor's signature on anything but an admin grant); a forged roster link gives no permission, and, in the same case, the stated limit: a removed administrator's fresh grant is returned by `can`; the last administrator, counted from the grants, by both calls that could remove one; removal with the roster link gone; a second appointment after `revoke_role`; a new user registering after the roster has been emptied by a forged tombstone; and, through the honest calls, an administrator removing the one who appointed them. From #378, in the same file: a request, an offer and an interest carry the member grant their author holds; a listing is changed by its author or an administrator; a service type and a medium of exchange are changed on an admin grant only; a revoked grant still validates and the app refuses its holder; approval makes the creator coordinator, of that organisation only, and once; an organisation is deleted by a coordinator alone and by nobody outside it; an update link is never deleted and points at a real update by its author. An agreement's grant is in `exchanges_attacks.rs`, through the exchanges probe. The ops an update or a delete sends to the original's authorities, and a delete of an entry that is not this zome's, are unit tests in `administration_integrity` (`record_op_tests`), because a conductor refuses its own commit on the record op first and a Sweettest never reaches the other. Not covered by any test, honest or forged: the refusals inside `validate_role_revocation` (the revoker does not hold the authority, may not revoke), the two refusals of `validate_grant_revocation_link` about its author and its base, and forged creates of `AllAdministrators`, `AcceptedEntity` and `EntityStatus`.
 
@@ -408,6 +413,7 @@ Forged-client coverage lives in `tests/sweettest/tests/grants.rs`, where one con
 - Temporarily suspended statuses must include a `suspended_until` timestamp; indefinitely suspended ones must not.
 - A `suspended_until` must be after the moment the action writing it was made, measured from that action's own timestamp. It is a typed `Timestamp` (microseconds), never text, so a reader has nothing to parse.
 - Any status other than the author's own initial `pending`, and every update, carries a `ChangeStatus` grant held by its author.
+- A status names the entity it is for, by the entity's original action; a revision names the same entity as the first status in its chain. The `EntityStatus` link that makes a status current must hang from that entity, and a `StatusUpdates` link must point at a revision of its base: so nobody can make another member's accepted status their own, or point a profile at a status written for someone else.
 
 ## Usage Examples
 

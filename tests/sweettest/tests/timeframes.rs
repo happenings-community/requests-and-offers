@@ -242,7 +242,7 @@ async fn an_expired_window_is_kept_on_archive_but_not_set_anew() {
             "previous_action_hash": previous,
             "updated_request": updated,
             "service_type_hash": st,
-            "medium_of_exchange_hashes": []
+            "medium_of_exchange_hashes": [pif]
         })
     };
     let archived = RequestData {
@@ -278,7 +278,7 @@ async fn an_expired_window_is_kept_on_archive_but_not_set_anew() {
             "previous_action_hash": previous,
             "updated_offer": updated,
             "service_type_hash": st,
-            "medium_of_exchange_hashes": []
+            "medium_of_exchange_hashes": [pif]
         })
     };
     let archived = OfferData {

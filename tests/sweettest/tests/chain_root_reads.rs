@@ -74,7 +74,7 @@ async fn edit_offer(
                 "previous_action_hash": previous,
                 "updated_offer": sample_offer(title, st_hash.clone(), pif.clone()).offer,
                 "service_type_hash": st_hash,
-                "medium_of_exchange_hashes": []
+                "medium_of_exchange_hashes": [pif]
             }),
         )
         .await
@@ -197,7 +197,7 @@ async fn edit_request(
                 "previous_action_hash": previous,
                 "updated_request": sample_request(title, st_hash.clone(), pif.clone()).request,
                 "service_type_hash": st_hash,
-                "medium_of_exchange_hashes": []
+                "medium_of_exchange_hashes": [pif]
             }),
         )
         .await

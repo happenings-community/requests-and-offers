@@ -6,6 +6,7 @@ import {
   closeTestClient,
   ensureAcceptedUser,
   ensureServiceType,
+  ensureMediumOfExchange,
   callZome
 } from '../utils/e2e-helpers.js';
 
@@ -106,7 +107,13 @@ test.describe.serial('09 — exchanges', () => {
       },
       organization: null,
       service_type_hash: serviceTypeHash,
-      medium_of_exchange_hashes: []
+      // A listing names at least one medium of exchange (#413).
+      medium_of_exchange_hashes: [
+        await ensureMediumOfExchange(client, 'PIF', {
+          name: 'Free/Pay it Forward',
+          exchange_type: 'base'
+        })
+      ]
     })) as HcRecord;
     const hash = encodeHashToBase64(created.signed_action.hashed.hash);
     await gotoApp(page, `/offers/${hash}`);

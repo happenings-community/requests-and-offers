@@ -19,8 +19,9 @@ use holochain::prelude::*;
 use holochain::sweettest::*;
 use requests_and_offers_sweettest::common::*;
 
-/// Alice, the progenitor, with an accepted profile and one service type to name.
-async fn alice_ready() -> (SweetConductorBatch, SweetCell, SweetCell, ActionHash, ActionHash) {
+/// Alice, the progenitor, with an accepted profile, one service type and one medium of
+/// exchange to name (a listing names at least one, #234).
+async fn alice_ready() -> (SweetConductorBatch, SweetCell, SweetCell, ActionHash, ActionHash, ActionHash) {
     let (conductors, alice, bob) = setup_two_agents_with_alice_as_progenitor().await;
 
     conductors[0]
@@ -43,9 +44,10 @@ async fn alice_ready() -> (SweetConductorBatch, SweetCell, SweetCell, ActionHash
         )
         .await;
     let st_hash = st_record.signed_action.hashed.hash.clone();
+    let pif = a_medium(&conductors[0], &alice, "PIF", "Free/Pay it Forward").await;
     await_consistency_s(15, [&alice, &bob]).await.unwrap();
 
-    (conductors, alice, bob, alice_user_hash, st_hash)
+    (conductors, alice, bob, alice_user_hash, st_hash, pif)
 }
 
 fn hash_of(record: &Record) -> ActionHash {
@@ -61,6 +63,7 @@ async fn edit_offer(
     previous: &ActionHash,
     title: &str,
     st_hash: &ActionHash,
+    pif: &ActionHash,
 ) -> Record {
     conductor
         .call(
@@ -69,7 +72,7 @@ async fn edit_offer(
             serde_json::json!({
                 "original_action_hash": original,
                 "previous_action_hash": previous,
-                "updated_offer": sample_offer(title, st_hash.clone()).offer,
+                "updated_offer": sample_offer(title, st_hash.clone(), pif.clone()).offer,
                 "service_type_hash": st_hash,
                 "medium_of_exchange_hashes": []
             }),
@@ -79,16 +82,16 @@ async fn edit_offer(
 
 #[tokio::test(flavor = "multi_thread")]
 async fn an_offer_read_through_its_first_revision_is_its_latest() {
-    let (conductors, alice, bob, _, st_hash) = alice_ready().await;
+    let (conductors, alice, bob, _, st_hash, pif) = alice_ready().await;
 
     let created: Record = conductors[0]
-        .call(&alice.zome("offers"), "create_offer", sample_offer("Created", st_hash.clone()))
+        .call(&alice.zome("offers"), "create_offer", sample_offer("Created", st_hash.clone(), pif.clone()))
         .await;
     let root = hash_of(&created);
-    let first = hash_of(&edit_offer(&conductors[0], &alice, &root, &root, "First edit", &st_hash).await);
+    let first = hash_of(&edit_offer(&conductors[0], &alice, &root, &root, "First edit", &st_hash, &pif).await);
     await_consistency_s(15, [&alice, &bob]).await.unwrap();
     // The interface's "original" after one edit is the revision it read back.
-    edit_offer(&conductors[0], &alice, &first, &first, "Second edit", &st_hash).await;
+    edit_offer(&conductors[0], &alice, &first, &first, "Second edit", &st_hash, &pif).await;
     await_consistency_s(15, [&alice, &bob]).await.unwrap();
 
     let latest: Option<Record> = conductors[1]
@@ -134,16 +137,16 @@ async fn assert_offer_gone(
 
 #[tokio::test(flavor = "multi_thread")]
 async fn an_offer_deleted_through_its_first_revision_after_two_edits_leaves_every_list() {
-    let (conductors, alice, bob, alice_user_hash, st_hash) = alice_ready().await;
+    let (conductors, alice, bob, alice_user_hash, st_hash, pif) = alice_ready().await;
 
     let created: Record = conductors[0]
-        .call(&alice.zome("offers"), "create_offer", sample_offer("Created", st_hash.clone()))
+        .call(&alice.zome("offers"), "create_offer", sample_offer("Created", st_hash.clone(), pif.clone()))
         .await;
     let root = hash_of(&created);
-    let first = hash_of(&edit_offer(&conductors[0], &alice, &root, &root, "First edit", &st_hash).await);
+    let first = hash_of(&edit_offer(&conductors[0], &alice, &root, &root, "First edit", &st_hash, &pif).await);
     await_consistency_s(15, [&alice, &bob]).await.unwrap();
     let second =
-        hash_of(&edit_offer(&conductors[0], &alice, &first, &first, "Second edit", &st_hash).await);
+        hash_of(&edit_offer(&conductors[0], &alice, &first, &first, "Second edit", &st_hash, &pif).await);
     await_consistency_s(15, [&alice, &bob]).await.unwrap();
 
     let _: bool = conductors[0]
@@ -157,13 +160,13 @@ async fn an_offer_deleted_through_its_first_revision_after_two_edits_leaves_ever
 
 #[tokio::test(flavor = "multi_thread")]
 async fn an_offer_deleted_through_its_root_after_an_edit_leaves_every_list() {
-    let (conductors, alice, bob, alice_user_hash, st_hash) = alice_ready().await;
+    let (conductors, alice, bob, alice_user_hash, st_hash, pif) = alice_ready().await;
 
     let created: Record = conductors[0]
-        .call(&alice.zome("offers"), "create_offer", sample_offer("Created", st_hash.clone()))
+        .call(&alice.zome("offers"), "create_offer", sample_offer("Created", st_hash.clone(), pif.clone()))
         .await;
     let root = hash_of(&created);
-    let revision = hash_of(&edit_offer(&conductors[0], &alice, &root, &root, "Edited", &st_hash).await);
+    let revision = hash_of(&edit_offer(&conductors[0], &alice, &root, &root, "Edited", &st_hash, &pif).await);
     await_consistency_s(15, [&alice, &bob]).await.unwrap();
 
     let _: bool = conductors[0]
@@ -183,6 +186,7 @@ async fn edit_request(
     previous: &ActionHash,
     title: &str,
     st_hash: &ActionHash,
+    pif: &ActionHash,
 ) -> Record {
     conductor
         .call(
@@ -191,7 +195,7 @@ async fn edit_request(
             serde_json::json!({
                 "original_action_hash": original,
                 "previous_action_hash": previous,
-                "updated_request": sample_request(title, st_hash.clone()).request,
+                "updated_request": sample_request(title, st_hash.clone(), pif.clone()).request,
                 "service_type_hash": st_hash,
                 "medium_of_exchange_hashes": []
             }),
@@ -201,16 +205,16 @@ async fn edit_request(
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_request_read_through_its_first_revision_is_its_latest() {
-    let (conductors, alice, bob, _, st_hash) = alice_ready().await;
+    let (conductors, alice, bob, _, st_hash, pif) = alice_ready().await;
 
     let created: Record = conductors[0]
-        .call(&alice.zome("requests"), "create_request", sample_request("Created", st_hash.clone()))
+        .call(&alice.zome("requests"), "create_request", sample_request("Created", st_hash.clone(), pif.clone()))
         .await;
     let root = hash_of(&created);
     let first =
-        hash_of(&edit_request(&conductors[0], &alice, &root, &root, "First edit", &st_hash).await);
+        hash_of(&edit_request(&conductors[0], &alice, &root, &root, "First edit", &st_hash, &pif).await);
     await_consistency_s(15, [&alice, &bob]).await.unwrap();
-    edit_request(&conductors[0], &alice, &first, &first, "Second edit", &st_hash).await;
+    edit_request(&conductors[0], &alice, &first, &first, "Second edit", &st_hash, &pif).await;
     await_consistency_s(15, [&alice, &bob]).await.unwrap();
 
     let latest: Option<Record> = conductors[1]
@@ -256,17 +260,17 @@ async fn assert_request_gone(
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_request_deleted_through_its_first_revision_after_two_edits_leaves_every_list() {
-    let (conductors, alice, bob, alice_user_hash, st_hash) = alice_ready().await;
+    let (conductors, alice, bob, alice_user_hash, st_hash, pif) = alice_ready().await;
 
     let created: Record = conductors[0]
-        .call(&alice.zome("requests"), "create_request", sample_request("Created", st_hash.clone()))
+        .call(&alice.zome("requests"), "create_request", sample_request("Created", st_hash.clone(), pif.clone()))
         .await;
     let root = hash_of(&created);
     let first =
-        hash_of(&edit_request(&conductors[0], &alice, &root, &root, "First edit", &st_hash).await);
+        hash_of(&edit_request(&conductors[0], &alice, &root, &root, "First edit", &st_hash, &pif).await);
     await_consistency_s(15, [&alice, &bob]).await.unwrap();
     let second =
-        hash_of(&edit_request(&conductors[0], &alice, &first, &first, "Second edit", &st_hash).await);
+        hash_of(&edit_request(&conductors[0], &alice, &first, &first, "Second edit", &st_hash, &pif).await);
     await_consistency_s(15, [&alice, &bob]).await.unwrap();
 
     let _: bool = conductors[0]
@@ -280,14 +284,14 @@ async fn a_request_deleted_through_its_first_revision_after_two_edits_leaves_eve
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_request_deleted_through_its_root_after_an_edit_leaves_every_list() {
-    let (conductors, alice, bob, alice_user_hash, st_hash) = alice_ready().await;
+    let (conductors, alice, bob, alice_user_hash, st_hash, pif) = alice_ready().await;
 
     let created: Record = conductors[0]
-        .call(&alice.zome("requests"), "create_request", sample_request("Created", st_hash.clone()))
+        .call(&alice.zome("requests"), "create_request", sample_request("Created", st_hash.clone(), pif.clone()))
         .await;
     let root = hash_of(&created);
     let revision =
-        hash_of(&edit_request(&conductors[0], &alice, &root, &root, "Edited", &st_hash).await);
+        hash_of(&edit_request(&conductors[0], &alice, &root, &root, "Edited", &st_hash, &pif).await);
     await_consistency_s(15, [&alice, &bob]).await.unwrap();
 
     let _: bool = conductors[0]
@@ -337,7 +341,7 @@ async fn a_user_read_through_their_first_revision_is_their_latest() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn an_organisation_read_through_its_first_revision_is_its_latest() {
-    let (conductors, alice, bob, _, _) = alice_ready().await;
+    let (conductors, alice, bob, _, _, _) = alice_ready().await;
 
     let created: Record = conductors[0]
         .call(
@@ -379,7 +383,7 @@ async fn an_organisation_read_through_its_first_revision_is_its_latest() {
 #[tokio::test(flavor = "multi_thread")]
 async fn a_status_read_through_its_first_revision_is_its_latest() {
     // Alice's own profile is what registers her, the progenitor, as an administrator.
-    let (conductors, alice, bob, _, _) = alice_ready().await;
+    let (conductors, alice, bob, _, _, _) = alice_ready().await;
 
     conductors[1]
         .call::<_, Record>(&bob.zome("users_organizations"), "create_user", sample_user("Bob"))
@@ -428,7 +432,7 @@ async fn a_status_read_through_its_first_revision_is_its_latest() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_service_type_read_through_its_first_revision_is_its_latest() {
-    let (conductors, alice, bob, _, root) = alice_ready().await;
+    let (conductors, alice, bob, _, root, _) = alice_ready().await;
 
     let edit = |original: ActionHash, previous: ActionHash, name: &str| UpdateServiceTypeInput {
         original_action_hash: original,
@@ -465,7 +469,7 @@ struct MoEUpdateInput {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_medium_of_exchange_read_through_its_first_revision_is_its_latest() {
-    let (conductors, alice, bob, _, _) = alice_ready().await;
+    let (conductors, alice, bob, _, _, _) = alice_ready().await;
 
     let suggested: Record = conductors[0]
         .call(
@@ -544,10 +548,10 @@ async fn an_approved_medium(
 
 #[tokio::test(flavor = "multi_thread")]
 async fn an_archived_offer_deleted_leaves_the_archived_list() {
-    let (conductors, alice, bob, _, st_hash) = alice_ready().await;
+    let (conductors, alice, bob, _, st_hash, pif) = alice_ready().await;
 
     let created: Record = conductors[0]
-        .call(&alice.zome("offers"), "create_offer", sample_offer("Created", st_hash.clone()))
+        .call(&alice.zome("offers"), "create_offer", sample_offer("Created", st_hash.clone(), pif.clone()))
         .await;
     let root = hash_of(&created);
     await_consistency_s(15, [&alice, &bob]).await.unwrap();
@@ -573,10 +577,10 @@ async fn an_archived_offer_deleted_leaves_the_archived_list() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn an_offer_edited_with_a_medium_and_deleted_leaves_the_medium_list() {
-    let (conductors, alice, bob, _, st_hash) = alice_ready().await;
+    let (conductors, alice, bob, _, st_hash, pif) = alice_ready().await;
     let medium = an_approved_medium(&conductors, &alice, &bob, "HOURS").await;
 
-    let mut input = sample_offer("Created", st_hash.clone());
+    let mut input = sample_offer("Created", st_hash.clone(), pif.clone());
     input.medium_of_exchange_hashes = vec![medium.clone()];
     let created: Record = conductors[0]
         .call(&alice.zome("offers"), "create_offer", input)
@@ -591,7 +595,7 @@ async fn an_offer_edited_with_a_medium_and_deleted_leaves_the_medium_list() {
             serde_json::json!({
                 "original_action_hash": root,
                 "previous_action_hash": root,
-                "updated_offer": sample_offer("Edited", st_hash.clone()).offer,
+                "updated_offer": sample_offer("Edited", st_hash.clone(), pif.clone()).offer,
                 "service_type_hash": st_hash,
                 "medium_of_exchange_hashes": [medium]
             }),
@@ -622,13 +626,13 @@ async fn an_offer_edited_with_a_medium_and_deleted_leaves_the_medium_list() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_service_type_list_skips_a_link_whose_listing_reads_nothing() {
-    let (conductors, alice, bob, _, st_hash) = alice_ready().await;
+    let (conductors, alice, bob, _, st_hash, pif) = alice_ready().await;
 
     let kept: Record = conductors[0]
-        .call(&alice.zome("offers"), "create_offer", sample_offer("Kept", st_hash.clone()))
+        .call(&alice.zome("offers"), "create_offer", sample_offer("Kept", st_hash.clone(), pif.clone()))
         .await;
     let gone: Record = conductors[0]
-        .call(&alice.zome("offers"), "create_offer", sample_offer("Gone", st_hash.clone()))
+        .call(&alice.zome("offers"), "create_offer", sample_offer("Gone", st_hash.clone(), pif.clone()))
         .await;
     let gone = hash_of(&gone);
     await_consistency_s(15, [&alice, &bob]).await.unwrap();

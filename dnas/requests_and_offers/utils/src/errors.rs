@@ -444,6 +444,9 @@ pub enum RevisionProblem {
 /// [`ListingValidationError::Mediums`] names the listing before it.
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 pub enum MediumsProblem {
+  #[error("names at least one medium of exchange")]
+  NoneNamed,
+
   #[error("names at most {0} mediums of exchange")]
   TooMany(usize),
 
@@ -1713,6 +1716,7 @@ mod validation_reason_tests {
       "A request must name one approval for each medium of exchange, in the same order",
     );
     reads(mediums(MediumsProblem::Repeated), "A request names each medium of exchange once");
+    reads(mediums(MediumsProblem::NoneNamed), "A request names at least one medium of exchange");
     reads(
       ListingValidationError::MediumNotAnOriginal("An offer".into()),
       "An offer's medium of exchange must be the original record of a medium of exchange",

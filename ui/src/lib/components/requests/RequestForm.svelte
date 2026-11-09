@@ -277,9 +277,15 @@
         [serviceTypeHashes.length > 0, 'service type'],
         [selectedMediumOfExchange.length > 0, 'medium of exchange'],
         [timePreferenceType !== undefined, 'time preference'],
-        [timePreferenceType !== 'Other' || timePreferenceOther.trim().length > 0, 'your time preference'],
-    [contactPreferenceType !== undefined, 'contact preference'],
-    [contactPreferenceType !== 'Other' || contactPreferenceOther.trim().length > 0, 'your contact preference'],
+        [
+          timePreferenceType !== 'Other' || timePreferenceOther.trim().length > 0,
+          'your time preference'
+        ],
+        [contactPreferenceType !== undefined, 'contact preference'],
+        [
+          contactPreferenceType !== 'Other' || contactPreferenceOther.trim().length > 0,
+          'your contact preference'
+        ],
         [timeZone !== undefined, 'time zone'],
         [interactionType !== undefined, 'interaction type']
       ] as [boolean, string][]

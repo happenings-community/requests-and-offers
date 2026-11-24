@@ -22,6 +22,21 @@ use crate::errors::CommonError;
 #[serde(deny_unknown_fields)]
 pub struct DnaProperties {
   pub progenitor_pubkey: Option<String>,
+  /// Spike for #616: the network's founding keys, as `uhCAk...` strings. When set, the
+  /// first administrators are seated by a quorum of these keys' signatures
+  /// (`Authority::Founders`), and the single-key root (`Authority::Progenitor`) is closed.
+  #[serde(default)]
+  pub founding_keys: Option<Vec<String>>,
+  /// How many distinct founding keys must sign a founding grant.
+  #[serde(default)]
+  pub founding_quorum: Option<u8>,
+}
+
+/// A network's founding quorum, read from its properties.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FoundingQuorum {
+  pub keys: Vec<AgentPubKey>,
+  pub quorum: u8,
 }
 
 impl DnaProperties {
@@ -31,6 +46,48 @@ impl DnaProperties {
       .properties
       .try_into()
       .map_err(|err| CommonError::Serialize(err).into())
+  }
+
+  /// The founding quorum, or `None` when the network has none. Any half-configured or
+  /// weak setting is an error, so nobody can be seated rather than anybody.
+  pub fn get_founding_quorum() -> ExternResult<Option<FoundingQuorum>> {
+    DnaProperties::get()?
+      .founding_quorum()
+      .map_err(|reason| CommonError::InvalidData(reason).into())
+  }
+
+  /// The founding quorum these properties describe, checked:
+  /// - neither field, or both: one without the other would read as an unfounded,
+  ///   unkeyed network and open the development-mode root to anyone;
+  /// - not alongside a progenitor key: two roots, and the progenitor's own profile could
+  ///   not be created;
+  /// - distinct keys, and a quorum of more than half of them: two disjoint quorums cannot
+  ///   both exist, and one key alone seats anyone only on a network founded by one key
+  ///   (1 of 1), which the network declares.
+  pub fn founding_quorum(&self) -> Result<Option<FoundingQuorum>, String> {
+    let (strings, quorum) = match (&self.founding_keys, self.founding_quorum) {
+      (None, None) => return Ok(None),
+      (Some(keys), Some(quorum)) => (keys, quorum),
+      _ => return Err("founding_keys and founding_quorum are set together or not at all".into()),
+    };
+    if self.progenitor_pubkey.is_some() {
+      return Err("a founded network has no progenitor_pubkey".into());
+    }
+    let mut keys: Vec<AgentPubKey> = Vec::with_capacity(strings.len());
+    for s in strings {
+      let key = AgentPubKey::try_from(s.clone()).map_err(|err| err.to_string())?;
+      if keys.contains(&key) {
+        return Err(format!("founding key {s} is listed twice"));
+      }
+      keys.push(key);
+    }
+    if quorum == 0 || (quorum as usize) * 2 <= keys.len() || quorum as usize > keys.len() {
+      return Err(format!(
+        "founding_quorum {quorum} must be more than half of the {} founding keys, and no more than all of them",
+        keys.len()
+      ));
+    }
+    Ok(Some(FoundingQuorum { keys, quorum }))
   }
 
   /// Returns the configured progenitor public key, or `None` when not set (e.g. dev mode).
@@ -47,6 +104,73 @@ impl DnaProperties {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  fn founded(
+    progenitor: Option<&str>,
+    keys: Option<Vec<String>>,
+    quorum: Option<u8>,
+  ) -> DnaProperties {
+    DnaProperties {
+      progenitor_pubkey: progenitor.map(|p| p.to_string()),
+      founding_keys: keys,
+      founding_quorum: quorum,
+    }
+  }
+
+  fn keys(n: u8) -> Vec<String> {
+    (1..=n)
+      .map(|i| AgentPubKey::from_raw_32(vec![i; 32]).to_string())
+      .collect()
+  }
+
+  /// Spike for #616: only a whole, strong configuration founds a network.
+  #[test]
+  fn a_founding_quorum_is_whole_and_strong_or_refused() {
+    assert_eq!(founded(None, None, None).founding_quorum(), Ok(None));
+    assert_eq!(
+      founded(None, Some(keys(3)), Some(2))
+        .founding_quorum()
+        .unwrap()
+        .unwrap()
+        .quorum,
+      2
+    );
+    assert_eq!(
+      founded(None, Some(keys(5)), Some(3))
+        .founding_quorum()
+        .unwrap()
+        .unwrap()
+        .keys
+        .len(),
+      5
+    );
+    // Half-configured, either way round.
+    assert!(founded(None, None, Some(2)).founding_quorum().is_err());
+    assert!(founded(None, Some(keys(3)), None)
+      .founding_quorum()
+      .is_err());
+    // Two roots.
+    let progenitor = AgentPubKey::from_raw_32(vec![9; 32]).to_string();
+    assert!(founded(Some(&progenitor), Some(keys(3)), Some(2))
+      .founding_quorum()
+      .is_err());
+    // One key seats anyone; half of them makes two quorums; more than all seats nobody.
+    assert!(founded(None, Some(keys(3)), Some(1))
+      .founding_quorum()
+      .is_err());
+    assert!(founded(None, Some(keys(4)), Some(2))
+      .founding_quorum()
+      .is_err());
+    assert!(founded(None, Some(keys(3)), Some(4))
+      .founding_quorum()
+      .is_err());
+    // A key listed twice.
+    let mut twice = keys(3);
+    twice[2] = twice[0].clone();
+    assert!(founded(None, Some(twice), Some(2))
+      .founding_quorum()
+      .is_err());
+  }
 
   /// A hand-written mirror of `conversation_integrity::Properties`
   /// (`dnas/conversation/zomes/integrity/conversation/src/lib.rs` line 16), copied field
@@ -94,6 +218,8 @@ mod tests {
   fn shared_dna_properties_still_deserialize() {
     let unset = DnaProperties {
       progenitor_pubkey: None,
+      founding_keys: None,
+      founding_quorum: None,
     };
     let bytes = SerializedBytes::try_from(unset).expect("unset should serialize");
     let read = DnaProperties::try_from(bytes).expect("unset progenitor must still deserialize");
@@ -101,6 +227,8 @@ mod tests {
 
     let set = DnaProperties {
       progenitor_pubkey: Some("uhCAkSomeAgentKey".to_string()),
+      founding_keys: None,
+      founding_quorum: None,
     };
     let bytes = SerializedBytes::try_from(set).expect("set should serialize");
     let read = DnaProperties::try_from(bytes).expect("set progenitor must still deserialize");

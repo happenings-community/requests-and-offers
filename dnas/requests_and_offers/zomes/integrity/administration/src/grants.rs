@@ -8,9 +8,11 @@
 use hdi::prelude::*;
 use utils::errors::{invalid, GrantValidationError};
 use utils::grants::{
-  grant_from_tag, load_grant, load_revocation, may_grant, role_available,
-  root_is_valid, scope_fits, stewarding_present, Authority, Role, RoleGrant, RoleRevocation,
+  grant_from_tag, load_grant, load_revocation, may_grant, quorum_met, role_available,
+  root_is_valid, scope_fits, stewarding_present, Authority, FoundingSeat, Role, RoleGrant,
+  RoleRevocation, FOUNDING_SEAT_PURPOSE,
 };
+use utils::DnaProperties;
 
 /// A grant is valid when its role is known and held on this network (the
 /// steward role needs the stewarding module), its scope fits the role, and what
@@ -19,6 +21,9 @@ use utils::grants::{
 /// and whose role may grant this role in this scope.
 pub fn validate_role_grant(
   author: &AgentPubKey,
+  prev_action: &Option<ActionHash>,
+  seq: u32,
+  at: Timestamp,
   grant: &RoleGrant,
 ) -> ExternResult<ValidateCallbackResult> {
   let role = match grant.parsed_role() {
@@ -41,12 +46,67 @@ pub fn validate_role_grant(
       if role != Role::Admin {
         return invalid(GrantValidationError::ProgenitorGrantsAdminsOnly);
       }
+      // Spike for #616: where the network has founding keys, one key seats nobody.
+      if DnaProperties::get_founding_quorum()?.is_some() {
+        return invalid(GrantValidationError::FoundedByQuorum);
+      }
       match root_is_valid(author, signature, &grant.body())? {
         // No progenitor key in the DNA properties: development, Sweettest. The
         // root is accepted, and the app's bootstrap guard is the only gate.
         None => Ok(ValidateCallbackResult::Valid),
         Some(Ok(())) => Ok(ValidateCallbackResult::Valid),
         Some(Err(reason)) => invalid(reason),
+      }
+    }
+    Authority::Founders {
+      signatures,
+      not_after,
+    } => {
+      if role != Role::Admin {
+        return invalid(GrantValidationError::FoundersGrantAdminsOnly);
+      }
+      let Some(founding) = DnaProperties::get_founding_quorum()? else {
+        return invalid(GrantValidationError::NoFoundingKeys);
+      };
+      // Written by the agent it seats: a signed body carried by anyone else would be a
+      // second grant nobody asked for.
+      if &grant.holder != author {
+        return invalid(GrantValidationError::FoundingGrantNotByHolder);
+      }
+      // A founding key signs seats and is never granted a role.
+      if founding.keys.contains(author) {
+        return invalid(GrantValidationError::FoundingKeySeated);
+      }
+      let seat = FoundingSeat {
+        dna_hash: dna_info()?.hash,
+        purpose: FOUNDING_SEAT_PURPOSE.to_string(),
+        body: grant.body(),
+        not_after: *not_after,
+      };
+      if let Err(reason) = quorum_met(
+        &founding.keys,
+        founding.quorum,
+        signatures,
+        |key, signature| verify_signature(key.clone(), signature.clone(), &seat),
+      )? {
+        return invalid(reason);
+      }
+      // The signatures expire, by the seat's own timestamp. Its author sets that, so the
+      // expiry binds honest software only; a hand-built chain can backdate it. Against
+      // replay, the seat's position does the work.
+      if at > *not_after {
+        return invalid(GrantValidationError::SeatExpired);
+      }
+      // The first thing the holder writes. Proved from the holder's own chain, read
+      // from the action before the seat back to genesis (a fixed stretch, so every peer
+      // reads the same): it is complete, it ends in the init-complete marker, and it
+      // holds nothing but genesis, init's capability writes and that one marker. A seat
+      // later on the chain, or after a second marker, is refused; one placed here after
+      // other writes needs a second history of the holder's chain, a fork, which gets
+      // the holder's own key warranted and blocked.
+      match first_write(author, prev_action, seq)? {
+        true => Ok(ValidateCallbackResult::Valid),
+        false => invalid(GrantValidationError::SeatNotFirst),
       }
     }
     Authority::Grant(above_hash) => {
@@ -66,6 +126,12 @@ pub fn validate_role_grant(
           granter: above.role.clone(),
           role: grant.role.clone(),
         });
+      }
+      // On a founded network, no grant names a founding key, by this route either.
+      if let Some(founding) = DnaProperties::get_founding_quorum()? {
+        if founding.keys.contains(&grant.holder) {
+          return invalid(GrantValidationError::FoundingKeySeated);
+        }
       }
       Ok(ValidateCallbackResult::Valid)
     }
@@ -101,6 +167,78 @@ pub fn validate_role_revocation(
     });
   }
   Ok(ValidateCallbackResult::Valid)
+}
+
+/// Whether an action at `seq`, after `prev_action`, is the first thing `author` writes:
+/// the chain before it is complete back to genesis, ends in the init-complete marker,
+/// and holds only genesis, capability grants or claims (which init may write) and that
+/// one marker.
+fn first_write(
+  author: &AgentPubKey,
+  prev_action: &Option<ActionHash>,
+  seq: u32,
+) -> ExternResult<bool> {
+  let Some(prev) = prev_action else {
+    return Ok(false);
+  };
+  // One fetch first: the action before the seat must be the marker. Only then is the
+  // whole stretch read.
+  if !matches!(
+    must_get_action(prev.clone())?.action().data,
+    ActionData::InitZomesComplete(_)
+  ) {
+    return Ok(false);
+  }
+  let chain = must_get_agent_activity(author.clone(), ChainFilter::new(prev.clone()))?;
+  let steps: Vec<Step> = chain
+    .iter()
+    .map(|item| {
+      let action = item.action.action();
+      match &action.data {
+        ActionData::Dna(_) | ActionData::AgentValidationPkg(_) => Step::Genesis,
+        ActionData::InitZomesComplete(_) => Step::Marker {
+          is_prev: item.action.as_hash() == prev,
+        },
+        ActionData::Create(_) => match action.entry_type() {
+          Some(EntryType::AgentPubKey) | Some(EntryType::CapGrant) | Some(EntryType::CapClaim) => {
+            Step::Genesis
+          }
+          _ => Step::Other,
+        },
+        _ => Step::Other,
+      }
+    })
+    .collect();
+  Ok(only_init_before(&steps, seq))
+}
+
+/// One action on the stretch before a founding seat, as [`only_init_before`] sees it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Step {
+  /// Genesis, or a capability write init may make.
+  Genesis,
+  /// The init-complete marker; `is_prev` when it is the action just before the seat.
+  Marker { is_prev: bool },
+  /// Anything else.
+  Other,
+}
+
+/// Whether the stretch before a seat at `seq` is complete (one step per earlier
+/// position) and holds only genesis and init's writes, with exactly one marker, the one
+/// just before the seat.
+fn only_init_before(steps: &[Step], seq: u32) -> bool {
+  if steps.len() as u32 != seq {
+    return false;
+  }
+  let mut markers = 0;
+  for step in steps {
+    match step {
+      Step::Genesis => {}
+      Step::Marker { is_prev: true } => markers += 1,
+      Step::Marker { is_prev: false } | Step::Other => return false,
+    }
+  }
+  markers == 1
 }
 
 /// The grant a link's tag carries, loaded and checked for a role. The link
@@ -218,6 +356,40 @@ pub fn validate_grant_revocation_link(
     return invalid(GrantValidationError::RevocationLinkBase);
   }
   Ok(ValidateCallbackResult::Valid)
+}
+
+#[cfg(test)]
+mod first_write_tests {
+  use super::{only_init_before, Step};
+
+  const G: Step = Step::Genesis;
+  const M: Step = Step::Marker { is_prev: true };
+
+  /// Genesis (three actions), init's capability grant, the marker: the seat at
+  /// position 5 is the first write. Taking out the marker check, the stray-write
+  /// check or the length check each turns one of the refusals here into a pass.
+  #[test]
+  fn only_genesis_and_init_come_before_a_founding_seat() {
+    assert!(only_init_before(&[G, G, G, G, M], 5));
+    assert!(only_init_before(&[G, G, G, M], 4));
+    // A gap: the stretch is not the whole chain.
+    assert!(!only_init_before(&[G, G, M], 4));
+    // A write of the holder's own before the seat.
+    assert!(!only_init_before(&[G, G, G, Step::Other, M], 5));
+    // A second marker, earlier on the chain.
+    assert!(!only_init_before(
+      &[G, G, G, Step::Marker { is_prev: false }, M],
+      5
+    ));
+    // A marker that is not the action just before the seat.
+    assert!(!only_init_before(
+      &[G, G, G, Step::Marker { is_prev: false }, G],
+      5
+    ));
+    // No marker at all.
+    assert!(!only_init_before(&[G, G, G, G], 4));
+    assert!(!only_init_before(&[], 0));
+  }
 }
 
 #[cfg(test)]

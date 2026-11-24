@@ -15,8 +15,8 @@ use hdk::prelude::*;
 use utils::{
   errors::{AdministrationError, CommonError},
   grants::{
-    grant_covers, grant_tag, Ability, Authority, CanInput, GrantBody, GrantRoleInput,
-    RevokeRolesOfInput, Role, RoleGrant, RoleRevocation,
+    grant_covers, grant_tag, Ability, Authority, CanInput, FounderSignature, GrantBody,
+    GrantRoleInput, RevokeRolesOfInput, Role, RoleGrant, RoleRevocation,
   },
   DnaProperties,
 };
@@ -197,7 +197,9 @@ pub fn authority_for(role: Role, scope: &Option<ActionHash>, holder: &AgentPubKe
     return Ok(Authority::Grant(grant));
   }
   if role == Role::Admin {
-    let progenitor_configured = DnaProperties::get_progenitor_pubkey()?.is_some();
+    // A founded network (spike for #616) is keyed too: its root is the founders' quorum.
+    let progenitor_configured = DnaProperties::get_progenitor_pubkey()?.is_some()
+      || DnaProperties::get_founding_quorum()?.is_some();
     let bootstrap = !progenitor_configured && live_administrators()?.is_empty();
     if utils::check_if_progenitor()? || bootstrap {
       let body = GrantBody {
@@ -345,4 +347,39 @@ pub fn get_all_grants_for_role(role: Role) -> ExternResult<Vec<Record>> {
       .ok_or_else(|| CommonError::RecordNotFound("grant".to_string()).into())
   })
   .collect()
+}
+
+/// Spike for #616: the founding keys' signatures an agent brings to take an
+/// administrator's seat on a network founded by a quorum.
+#[derive(Serialize, Deserialize, Debug, Clone)]
+pub struct TakeFoundingSeatInput {
+  pub signatures: Vec<FounderSignature>,
+  pub not_after: Timestamp,
+}
+
+/// Spike for #616: the caller writes their own admin grant, resting on a
+/// quorum of founding keys' signatures over a `FoundingSeat` (the body
+/// `{ role: "admin", holder: <caller>, scope: None }`, this DNA's hash, the
+/// purpose and an expiry). The founders sign offline; validation checks the
+/// signatures against the founding keys in the DNA properties, the expiry, and
+/// that the seat is the first thing the caller writes, so it is taken straight
+/// after installing, before the profile.
+#[hdk_extern]
+pub fn take_founding_seat(input: TakeFoundingSeatInput) -> ExternResult<ActionHash> {
+  let me = my_pubkey()?;
+  if let Some(existing) = live_grants_of(&me)?
+    .into_iter()
+    .find(|(_, g)| g.parsed_role() == Ok(Role::Admin) && g.scope.is_none())
+  {
+    return Ok(existing.0);
+  }
+  write_grant(
+    Role::Admin,
+    me,
+    None,
+    Authority::Founders {
+      signatures: input.signatures,
+      not_after: input.not_after,
+    },
+  )
 }

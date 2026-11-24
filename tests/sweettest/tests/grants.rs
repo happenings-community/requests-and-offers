@@ -3136,3 +3136,277 @@ async fn an_accepted_member_with_no_grant_is_told_so_and_sends_nothing() {
         "nothing was written by the refused send; got {bobs_sent:?}"
     );
 }
+
+// ── Spike for #616: a network founded by a quorum of keys ───────────────────
+
+/// A moment `hours` from now (negative for the past).
+fn hours_from_now(hours: i64) -> Timestamp {
+    Timestamp::from_micros(Timestamp::now().as_micros() + hours * 3_600_000_000)
+}
+
+/// One founding key's signature over the seat that makes `holder` an
+/// administrator of the network whose DNA hash is `dna`, until `not_after`.
+async fn founder_signs(
+    conductor: &SweetConductor,
+    founder: &AgentPubKey,
+    holder: &AgentPubKey,
+    dna: &DnaHash,
+    not_after: Timestamp,
+) -> FounderSignature {
+    let seat = FoundingSeat {
+        dna_hash: dna.clone(),
+        purpose: FOUNDING_SEAT_PURPOSE.to_string(),
+        body: GrantBody {
+            role: "admin".to_string(),
+            holder: holder.clone(),
+            scope: None,
+        },
+        not_after,
+    };
+    let bytes = holochain_serialized_bytes::encode(&seat).expect("the seat serialises");
+    let signature = conductor
+        .keystore()
+        .sign(founder.clone(), bytes.into())
+        .await
+        .expect("the founder signs");
+    FounderSignature {
+        key: founder.clone(),
+        signature,
+    }
+}
+
+/// `cell` takes its founding seat through the coordinator.
+async fn take_seat(
+    conductor: &SweetConductor,
+    cell: &SweetCell,
+    signatures: &[FounderSignature],
+    not_after: Timestamp,
+) -> Result<ActionHash, String> {
+    reason(
+        conductor
+            .call_fallible(
+                &cell.zome("administration"),
+                "take_founding_seat",
+                serde_json::json!({ "signatures": signatures, "not_after": not_after }),
+            )
+            .await,
+    )
+}
+
+/// Mallory writes an admin grant for `holder` carrying `signatures`.
+async fn forge_founding_grant(
+    conductors: &SweetConductorBatch,
+    mallory: &SweetCell,
+    holder: &AgentPubKey,
+    signatures: Vec<FounderSignature>,
+    not_after: Timestamp,
+) -> Result<ActionHash, String> {
+    let at = conductors.len() - 1;
+    let administration = zome_index(&conductors[at], mallory, "administration_integrity").await;
+    forge_entry(
+        &conductors[at],
+        mallory,
+        administration,
+        ROLE_GRANT,
+        RoleGrant {
+            role: "admin".to_string(),
+            holder: holder.clone(),
+            scope: None,
+            authority: Authority::Founders {
+                signatures,
+                not_after,
+            },
+        },
+    )
+    .await
+}
+
+/// Two of three founding keys seat Alice; one key seats nobody, however it is
+/// dressed, and the single-key root is closed. Mallory works from a fresh
+/// install, a history of her own, as an attacker with a leaked key would: who
+/// may be seated rests on signatures and the DNA's properties, which no history
+/// of hers changes. (Each of Mallory's refused writes is never committed, so
+/// every attempt is still her first.)
+///
+/// **To make it go red:** in `utils/src/grants.rs`, make `quorum_met` return
+/// `Ok(Ok(()))` at the top. Case 1 is then written (5 and 7 are refused by
+/// other rules: the holder check and the closed single-key root).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_quorum_of_founding_keys_seats_an_administrator_and_one_key_seats_nobody() {
+    let (conductors, cells, mallory, founding) = setup_a_founded_network(1, 3, 2).await;
+    let alice = &cells[0];
+    let keys = &conductors[0];
+    let dna = alice.cell_id().dna_hash().clone();
+    let until = hours_from_now(1);
+
+    // Alice brings two founders' signatures and takes her seat, as the first thing she writes.
+    let signatures = vec![
+        founder_signs(keys, &founding[0], alice.agent_pubkey(), &dna, until).await,
+        founder_signs(keys, &founding[2], alice.agent_pubkey(), &dna, until).await,
+    ];
+    let seated = take_seat(&conductors[0], alice, &signatures, until).await;
+    assert!(seated.is_ok(), "two of three founding keys seat Alice; got {seated:?}");
+    await_consistency_s(30, [alice, &mallory]).await.unwrap();
+    assert!(
+        admin_grant_of(&conductors[1], &mallory, alice.agent_pubkey()).await.is_some(),
+        "every node reads Alice as an administrator"
+    );
+
+    let me = mallory.agent_pubkey().clone();
+    let leaked = founder_signs(keys, &founding[0], &me, &dna, until).await;
+
+    // 1. One leaked founding key.
+    let one = forge_founding_grant(&conductors, &mallory, &me, vec![leaked.clone()], until).await;
+    refused(&one, "below its quorum: 1 valid, 2 needed", "one founding key");
+
+    // 2. The same key twice.
+    let twice =
+        forge_founding_grant(&conductors, &mallory, &me, vec![leaked.clone(), leaked.clone()], until).await;
+    refused(&twice, "quorum: 1 valid", "one founding key counted twice");
+
+    // 3. The leaked key and a key of her own.
+    let own_key = SweetAgents::one(conductors[1].keystore()).await;
+    let own = founder_signs(&conductors[1], &own_key, &me, &dna, until).await;
+    let padded = forge_founding_grant(&conductors, &mallory, &me, vec![leaked.clone(), own], until).await;
+    refused(&padded, "quorum: 1 valid", "a founding key and a key of her own");
+
+    // 4. Alice's two real signatures, carried over to a grant naming Mallory.
+    let replayed = forge_founding_grant(&conductors, &mallory, &me, signatures.clone(), until).await;
+    refused(&replayed, "quorum: 0 valid", "Alice's signatures on Mallory's grant");
+
+    // 5. Alice's grant, signatures and all, written again by Mallory.
+    let rewritten =
+        forge_founding_grant(&conductors, &mallory, alice.agent_pubkey(), signatures, until).await;
+    refused(&rewritten, "written by the agent it seats", "Alice's grant written by Mallory");
+
+    // 6. Two founders' real signatures, made for another network: a rehearsal with the same keys.
+    let rehearsal = DnaHash::from_raw_32(vec![7; 32]);
+    let elsewhere = vec![
+        founder_signs(keys, &founding[0], &me, &rehearsal, until).await,
+        founder_signs(keys, &founding[1], &me, &rehearsal, until).await,
+    ];
+    let borrowed = forge_founding_grant(&conductors, &mallory, &me, elsewhere, until).await;
+    refused(&borrowed, "quorum: 0 valid", "two founders' signatures made for another network");
+
+    // 7. The single-key root, with a founding key's real signature.
+    let administration = zome_index(&conductors[1], &mallory, "administration_integrity").await;
+    let single = forge_entry(
+        &conductors[1],
+        &mallory,
+        administration,
+        ROLE_GRANT,
+        RoleGrant {
+            role: "admin".to_string(),
+            holder: me.clone(),
+            scope: None,
+            authority: Authority::Progenitor {
+                signature: leaked.signature,
+            },
+        },
+    )
+    .await;
+    refused(&single, "founded by a quorum of keys, not by one", "a single-key root");
+
+    assert!(
+        admin_grant_of(&conductors[0], alice, &me).await.is_none(),
+        "Mallory administers nothing"
+    );
+}
+
+/// A founding seat is taken in time and only as the first thing its holder
+/// writes. Bob's signatures have expired: refused. With fresh ones he is
+/// seated (the refused write was never committed, so it is still his first).
+/// Alice is seated, then removed by Bob, and replays her own signatures, still
+/// in date: refused, because her seat is no longer the first thing she writes.
+///
+/// What this does not cover: placing the replay first would need a second
+/// history of Alice's chain, a fork, which Holochain warrants and peers answer
+/// by blocking her key, but the forked grant itself stays valid and the app
+/// does not yet read warrants (#486). And a removed admin can already grant
+/// herself again resting on her revoked seat, since validation cannot see a
+/// revocation; that needs the read-side cut-off designed for alpha 3.
+///
+/// **To make it go red:** in `zomes/integrity/administration/src/grants.rs`,
+/// make `first_write` return `Ok(true)` at the top. Alice's replay is then
+/// written. Removing the expiry check instead makes Bob's first attempt pass.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_founding_seat_is_taken_in_time_and_first_and_cannot_be_replayed() {
+    let (conductors, cells, _mallory, founding) = setup_a_founded_network(2, 3, 2).await;
+    let (alice, bob) = (&cells[0], &cells[1]);
+    let keys = &conductors[0];
+    let dna = alice.cell_id().dna_hash().clone();
+
+    // Bob, with signatures that expired an hour ago.
+    let past = hours_from_now(-1);
+    let stale = vec![
+        founder_signs(keys, &founding[0], bob.agent_pubkey(), &dna, past).await,
+        founder_signs(keys, &founding[1], bob.agent_pubkey(), &dna, past).await,
+    ];
+    let expired = take_seat(&conductors[1], bob, &stale, past).await;
+    refused(&expired, "have expired", "a seat with expired signatures");
+
+    // Bob, in date.
+    let until = hours_from_now(1);
+    let fresh = vec![
+        founder_signs(keys, &founding[0], bob.agent_pubkey(), &dna, until).await,
+        founder_signs(keys, &founding[1], bob.agent_pubkey(), &dna, until).await,
+    ];
+    let bobs = take_seat(&conductors[1], bob, &fresh, until).await;
+    assert!(bobs.is_ok(), "Bob is seated in date, as his first write; got {bobs:?}");
+
+    // Alice, seated, then removed by Bob.
+    let hers = vec![
+        founder_signs(keys, &founding[1], alice.agent_pubkey(), &dna, until).await,
+        founder_signs(keys, &founding[2], alice.agent_pubkey(), &dna, until).await,
+    ];
+    let alices = take_seat(&conductors[0], alice, &hers, until).await;
+    assert!(alices.is_ok(), "Alice is seated; got {alices:?}");
+    await_consistency_s(30, [alice, bob]).await.unwrap();
+    let removed: Result<ActionHash, String> = reason(
+        conductors[1]
+            .call_fallible(
+                &bob.zome("administration"),
+                "revoke_role",
+                serde_json::json!({ "grant": alices.unwrap(), "reason": "removed" }),
+            )
+            .await,
+    );
+    assert!(removed.is_ok(), "Bob removes Alice; got {removed:?}");
+    await_consistency_s(30, [alice, bob]).await.unwrap();
+
+    // Alice replays her own signatures, still in date.
+    let replay = take_seat(&conductors[0], alice, &hers, until).await;
+    refused(&replay, "the first thing its holder writes", "a replayed founding seat");
+}
+
+/// One founding key, declared as such, founds a network of one: its signature
+/// seats Alice; a key of Mallory's own seats nobody.
+#[tokio::test(flavor = "multi_thread")]
+async fn one_founding_key_founds_a_network_of_one() {
+    let (conductors, cells, mallory, founding) = setup_a_founded_network(1, 1, 1).await;
+    let alice = &cells[0];
+    let dna = alice.cell_id().dna_hash().clone();
+    let until = hours_from_now(1);
+
+    let signature = founder_signs(&conductors[0], &founding[0], alice.agent_pubkey(), &dna, until).await;
+    let seated = take_seat(&conductors[0], alice, &[signature], until).await;
+    assert!(seated.is_ok(), "the one founding key seats Alice; got {seated:?}");
+
+    let me = mallory.agent_pubkey().clone();
+    let own_key = SweetAgents::one(conductors[1].keystore()).await;
+    let own = founder_signs(&conductors[1], &own_key, &me, &dna, until).await;
+    let forged = forge_founding_grant(&conductors, &mallory, &me, vec![own], until).await;
+    refused(&forged, "below its quorum: 0 valid, 1 needed", "a key of her own");
+}
+
+/// On a network without founding keys, a grant resting on founders' signatures is refused.
+#[tokio::test(flavor = "multi_thread")]
+async fn without_founding_keys_a_founders_grant_is_refused() {
+    let (conductors, _cells, mallory) = setup_agents_and_a_forger(1, false).await;
+    let me = mallory.agent_pubkey().clone();
+    let dna = mallory.cell_id().dna_hash().clone();
+    let until = hours_from_now(1);
+    let signature = founder_signs(&conductors[1], &me, &me, &dna, until).await;
+    let forged = forge_founding_grant(&conductors, &mallory, &me, vec![signature], until).await;
+    refused(&forged, "has no founding keys", "a founders' grant on a network without them");
+}

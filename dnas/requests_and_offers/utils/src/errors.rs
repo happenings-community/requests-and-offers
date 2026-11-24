@@ -754,6 +754,33 @@ pub enum GrantValidationError {
 
   #[error("a grant index is a record and is never tombstoned")]
   IndexTombstoneRefused,
+
+  #[error("this network has no founding keys")]
+  NoFoundingKeys,
+
+  #[error("this network is founded by a quorum of keys, not by one")]
+  FoundedByQuorum,
+
+  #[error("a founding grant is written by the agent it seats")]
+  FoundingGrantNotByHolder,
+
+  #[error("a founding grant is below its quorum: {got} valid, {needed} needed")]
+  BelowQuorum { got: usize, needed: u8 },
+
+  #[error("a founding grant carries {got} signatures, more than the {keys} founding keys")]
+  TooManySignatures { got: usize, keys: usize },
+
+  #[error("the founders' signatures on this seat have expired")]
+  SeatExpired,
+
+  #[error("a founding seat is the first thing its holder writes")]
+  SeatNotFirst,
+
+  #[error("founders seat administrators only")]
+  FoundersGrantAdminsOnly,
+
+  #[error("a founding key is never granted a role")]
+  FoundingKeySeated,
 }
 
 /// The reasons the messaging integrity zome gives.
@@ -1297,6 +1324,39 @@ mod validation_reason_tests {
     reads(
       G::IndexTombstoneRefused,
       "a grant index is a record and is never tombstoned",
+    );
+    reads(G::NoFoundingKeys, "this network has no founding keys");
+    reads(
+      G::FoundedByQuorum,
+      "this network is founded by a quorum of keys, not by one",
+    );
+    reads(
+      G::FoundingGrantNotByHolder,
+      "a founding grant is written by the agent it seats",
+    );
+    reads(
+      G::BelowQuorum { got: 1, needed: 2 },
+      "a founding grant is below its quorum: 1 valid, 2 needed",
+    );
+    reads(
+      G::TooManySignatures { got: 4, keys: 3 },
+      "a founding grant carries 4 signatures, more than the 3 founding keys",
+    );
+    reads(
+      G::SeatExpired,
+      "the founders' signatures on this seat have expired",
+    );
+    reads(
+      G::SeatNotFirst,
+      "a founding seat is the first thing its holder writes",
+    );
+    reads(
+      G::FoundersGrantAdminsOnly,
+      "founders seat administrators only",
+    );
+    reads(
+      G::FoundingKeySeated,
+      "a founding key is never granted a role",
     );
   }
 

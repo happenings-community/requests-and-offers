@@ -67,6 +67,30 @@ holochain_serialized_bytes::holochain_serial!(Status);
 pub enum Authority {
     Progenitor { signature: Signature },
     Grant(ActionHash),
+    /// Spike for #616.
+    Founders {
+        signatures: Vec<FounderSignature>,
+        not_after: Timestamp,
+    },
+}
+
+/// Mirror of `FoundingSeat` from `utils::grants` (spike for #616): what a founding key signs.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct FoundingSeat {
+    pub dna_hash: DnaHash,
+    pub purpose: String,
+    pub body: GrantBody,
+    pub not_after: Timestamp,
+}
+
+/// Mirror of `utils::grants::FOUNDING_SEAT_PURPOSE`.
+pub const FOUNDING_SEAT_PURPOSE: &str = "requests-and-offers founding seat";
+
+/// Mirror of `FounderSignature` from `utils::grants` (spike for #616).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct FounderSignature {
+    pub key: AgentPubKey,
+    pub signature: Signature,
 }
 
 /// Mirror of `RoleGrant` from `utils::grants`, registered in `administration_integrity`.

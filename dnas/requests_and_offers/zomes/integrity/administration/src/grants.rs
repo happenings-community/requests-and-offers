@@ -102,8 +102,9 @@ pub fn validate_role_grant(
       // reads the same): it is complete, it ends in the init-complete marker, and it
       // holds nothing but genesis, init's capability writes and that one marker. A seat
       // later on the chain, or after a second marker, is refused; one placed here after
-      // other writes needs a second history of the holder's chain, a fork, which gets
-      // the holder's own key warranted and blocked.
+      // other writes needs a second history of the holder's chain, a fork. A branch from
+      // an earlier record is warranted and its author blocked; a second chain from
+      // genesis is not warranted, but reads as forked to honest peers.
       match first_write(author, prev_action, seq)? {
         true => Ok(ValidateCallbackResult::Valid),
         false => invalid(GrantValidationError::SeatNotFirst),

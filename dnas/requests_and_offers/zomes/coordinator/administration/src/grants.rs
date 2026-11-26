@@ -384,11 +384,11 @@ pub fn take_founding_seat(input: TakeFoundingSeatInput) -> ExternResult<ActionHa
   )
 }
 
-/// How an agent's chain looks from here: the read-side rule's input. A grant by
-/// an agent whose chain reads as forked or invalid, or who is warranted, counts
-/// for nothing (#616 spike). A second chain for the same key, as a reinstall
-/// with that key makes, reads as forked; a branch from a shared earlier action
-/// is also warranted, and peers block its author.
+/// How an agent's chain looks from here: the input to a read-side rule, designed
+/// and not yet applied, under which an agent whose chain reads as forked or
+/// invalid, or who is warranted, holds no seat (#616 spike). A second chain for
+/// the same key, as a reinstall with that key makes, reads as forked; a branch
+/// from a shared earlier action is also warranted, and peers block its author.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct ChainStanding {
   pub forked: bool,

@@ -3319,10 +3319,11 @@ async fn a_quorum_of_founding_keys_seats_an_administrator_and_one_key_seats_nobo
 /// Alice is seated, then removed by Bob, and replays her own signatures, still
 /// in date: refused, because her seat is no longer the first thing she writes.
 ///
-/// What this does not cover: placing the replay first would need a second
-/// history of Alice's chain, a fork, which Holochain warrants and peers answer
-/// by blocking her key, but the forked grant itself stays valid and the app
-/// does not yet read warrants (#486). And a removed admin can already grant
+/// What this does not cover: placing the replay first needs a second history
+/// of Alice's chain, a fork, and the forked grant stays valid. A second chain
+/// from genesis reads as forked but is not warranted (see
+/// `a_removed_founder_who_reinstalls_is_seated_on_a_chain_that_reads_as_forked`);
+/// the app does not yet act on forks or warrants (#486). And a removed admin can already grant
 /// herself again resting on her revoked seat, since validation cannot see a
 /// revocation; that needs the read-side cut-off designed for alpha 3.
 ///

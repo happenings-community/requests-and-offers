@@ -13,8 +13,8 @@ We want a network that one person can start, where no single key, stolen or misu
 Holochain 0.7 facts this design rests on:
 
 - Validation is deterministic and can only check what is present: a record, a signature, an action read by hash, a DNA property. It cannot prove that something is absent anywhere on the network, so it cannot see a revocation or count today's administrators.
-- An agent's chain can fork in two ways, and what the fork wrote stays valid in both. A branch from an earlier record (two actions with the same previous action) earns a self-proving warrant, and peers block the forking agent. A second chain started from genesis with the same key is not warranted, as there is no shared earlier record, but `get_agent_activity` reports the agent's chain as forked, since two actions share a position.
-- A node takes an agent's chain head from everything it holds. An install that has received the agent's existing chain therefore cannot start a second one (`HeadMoved`); a second chain is made offline, then brought online.
+- An agent's chain can fork in two ways, and what the fork wrote stays valid in both. A branch from an earlier record (two actions with the same previous action) earns a self-proving warrant, and peers block the forking agent. A second chain started from genesis with the same key has no shared earlier record, so Holochain does not warrant it (none appeared in our runs), but `get_agent_activity` reports the agent's chain as forked, since two actions share a position.
+- A node takes an agent's chain head from everything it holds. In our runs, an install that had received the agent's existing chain could not write (`HeadMoved`); a second chain is made offline, then brought online.
 - An action's timestamp is set by its author. Its position (`action_seq`, `prev_action`) is in its header, readable from the record itself.
 
 Three rules follow:
@@ -80,10 +80,10 @@ flowchart LR
   W --> R
   V{{Validation: every peer refuses}}
   W{{Warrant: peers block the forker}}
-  R{{Read side: the agent holds no seat}}
+  R{{Read side: the fork is seen; rule designed}}
 ```
 
-Solid lines are shown by the spike's tests; the dashed line rests on the admin lists, designed but not built. The rule at the read side is designed too; what the spike shows is that its input, the forked status and the warrant, reaches an honest peer.
+Solid lines are shown by the spike's tests: validation refuses, the warrant and block happen, and the fork reaches an honest peer's read. The dashed line rests on the admin lists, designed but not built. The rule applied at the read side, that such an agent holds no seat, is designed, not built.
 
 ### Declared governance and network verification
 
@@ -105,14 +105,14 @@ This branch builds the root as above: `Authority::Founders`, `FoundingSeat`, the
   - an install with `restore_from_dht`, in Holochain 0.7.0, still runs genesis;
   - a copy of a member's data older than her last write, restored offline and written to, is warranted once online, and she is blocked.
 
-Results, one case per process on a home server. With the code as it is here (`49f1c529`): every new case passes three runs out of three, each red leg fails at its named assertion, and the `grants` target passes 40 of 40. Before `chain_standing` and the last three cases were added (`74aff350`): the `grants` and `administration_*` targets passed 56 of 56, and the rest of the suite 127 of 128, the one failure being a timing margin in a `dev` test that fails the same way on `dev` and is fixed separately. The offline steps run on a conductor with a network of its own, whose data folder is then moved to one on the shared network. The draft PR runs the Sweettests in CI as well. The refusal of a grant to a founding key has no Sweettest. Not in the spike: the read-side rule itself, the admin lists with their cut-off, and the co-signed act.
+Results, one case per process on a home server. With the code as tested (`49f1c529`; later commits change only comments and documentation): each of the three newest cases passes three runs out of three, their two red legs fail at the named assertions, and the `grants` target passes 40 of 40. Before `chain_standing` and the last three cases were added (`74aff350`): the four founding cases passed, with three red legs (the counting rule, `first_write`, the expiry check) failing at the named point; the `grants` and `administration_*` targets passed 56 of 56, and the rest of the suite 127 of 128, the one failure being a timing margin in a `dev` test that fails the same way on `dev` and is fixed separately. The offline steps run on a conductor with a network of its own, whose data folder is then moved to one on the shared network. The draft PR runs the Sweettests in CI as well. The refusal of a grant to a founding key has no Sweettest. Not in the spike: the read-side rule itself, the admin lists with their cut-off, and the co-signed act.
 
 ## Limits
 
 - Validation cannot see a revocation or a fork; both are read-side, so a modified client can still write what honest apps then ignore. In a co-signed act it takes enough removed holders acting together to meet the threshold.
 - The expiry rests on the author's own timestamp, so a holder who builds their chain by hand can use signatures after it; they still need a fresh chain, with the seat as its first write.
 - A founding seat must be the holder's first write, so the app takes it as the first step after install; a write before it, or a reinstall with the same key, means a new key and new signatures.
-- An honest member moving to a new machine is caught by the same rules. In Holochain 0.7.0, `restore_from_dht` still runs genesis, so restoring with only their key starts a second chain: it cannot write if it receives their old chain first, and reads as forked if it writes before. A copy of their app data older than their last write, once written to, is warranted and they are blocked. Until Holochain restores chains from the network, a back-up has to be the whole, current app data, and an older copy must never be written to.
+- An honest member moving to a new machine is caught by the same rules. In Holochain 0.7.0, `restore_from_dht` still runs genesis, so restoring with only their key starts a second chain: it cannot write if it receives their old chain first, and reads as forked if it writes before. A copy of their app data older than their last write, once written to, is warranted and they are blocked. Until Holochain restores chains from the network, a backup has to be the whole, current app data, and an older copy must never be written to.
 - Collusion among administrators is a human matter; at a majority threshold it leaves provable evidence.
 - A single key, kept or ephemeral, is a single point of theft or loss, which is why the network declares it.
 
@@ -120,7 +120,7 @@ Results, one case per process on a home server. With the code as it is here (`49
 
 1. Thresholds per act and their floors (Sacha).
 2. Who co-signs, how stewards are chosen, and whether a suspension must cite its evidence (Anita).
-3. Roster links for founding seats; the admin-list (cadre) records; the removal cut-off and warrant reading on the read side; the co-signed act on 0.7, starting from the parked `Motion` / `Concurrence` (`park/stewarding-c1`).
+3. Roster links for founding seats; the admin-list (cadre) records; the removal cut-off, and acting on forks and warrants on the read side; the co-signed act on 0.7, starting from the parked `Motion` / `Concurrence` (`park/stewarding-c1`).
 4. Which list honest apps follow if two valid lists appear at the same number, while the evidence is dealt with: neither, with the founders deciding, is the candidate.
 5. hAppenings' own founding ceremony: who holds the three keys, and where.
 6. Release tooling (`progenitor-steward.ts`, `release-manifest.ts`) reads a hApp without a progenitor key as a development build; it must recognise a founded one.

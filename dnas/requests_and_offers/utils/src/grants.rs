@@ -91,8 +91,8 @@ pub enum Authority {
   /// Spike for #616: a quorum of the network's founding keys (DNA properties) signed this
   /// grant's [`GrantBody`]. Who may be seated rests on signatures and the DNA's properties
   /// alone, so one leaked key seats nobody (1 of 1 aside). Against replay, the seat must be
-  /// the holder's first write, read from the holder's own chain; a fork of that chain
-  /// defeats it, and is warranted. Admin only.
+  /// the holder's first write, read from the holder's own chain; a second chain made with
+  /// the same key defeats it, and is seen on read as a fork. Admin only.
   Founders {
     signatures: Vec<FounderSignature>,
     not_after: Timestamp,

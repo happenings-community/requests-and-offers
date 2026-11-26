@@ -383,3 +383,44 @@ pub fn take_founding_seat(input: TakeFoundingSeatInput) -> ExternResult<ActionHa
     },
   )
 }
+
+/// How an agent's chain looks from here: the read-side rule's input. A grant by
+/// an agent whose chain reads as forked or invalid, or who is warranted, counts
+/// for nothing (#616 spike). A second chain for the same key, as a reinstall
+/// with that key makes, reads as forked; a branch from a shared earlier action
+/// is also warranted, and peers block its author.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct ChainStanding {
+  pub forked: bool,
+  pub invalid: bool,
+  pub warrants: usize,
+}
+
+impl ChainStanding {
+  pub fn sound(&self) -> bool {
+    !self.forked && !self.invalid && self.warrants == 0
+  }
+}
+
+/// Read from this node's own store and from the authorities it asks: a fork
+/// or a warrant seen by either counts.
+#[hdk_extern]
+pub fn chain_standing(agent: AgentPubKey) -> ExternResult<ChainStanding> {
+  let mut standing = ChainStanding {
+    forked: false,
+    invalid: false,
+    warrants: 0,
+  };
+  for options in [GetOptions::local(), GetOptions::network()] {
+    let activity = get_agent_activity(
+      agent.clone(),
+      ChainQueryFilter::new(),
+      ActivityRequest::Status,
+      options,
+    )?;
+    standing.forked |= matches!(activity.status, ChainStatus::Forked(_));
+    standing.invalid |= matches!(activity.status, ChainStatus::Invalid(_));
+    standing.warrants = standing.warrants.max(activity.warrants.len());
+  }
+  Ok(standing)
+}

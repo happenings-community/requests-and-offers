@@ -478,6 +478,18 @@ pub async fn setup_a_founded_network(
     keys: usize,
     quorum: u8,
 ) -> (SweetConductorBatch, Vec<SweetCell>, SweetCell, Vec<AgentPubKey>) {
+    let (conductors, cells, mallory, founding, _dna) =
+        setup_a_founded_network_with_dna(real, keys, quorum).await;
+    (conductors, cells, mallory, founding)
+}
+
+/// As [`setup_a_founded_network`], with the DNA file, for a test that installs
+/// the app again on another conductor.
+pub async fn setup_a_founded_network_with_dna(
+    real: usize,
+    keys: usize,
+    quorum: u8,
+) -> (SweetConductorBatch, Vec<SweetCell>, SweetCell, Vec<AgentPubKey>, DnaFile) {
     let mut conductors = SweetConductorBatch::from_config_rendezvous(
         real + 1,
         SweetConductorConfig::standard(),
@@ -519,7 +531,7 @@ pub async fn setup_a_founded_network(
         .into_tuple();
 
     conductors.exchange_peer_info().await;
-    (conductors, cells, mallory, founding)
+    (conductors, cells, mallory, founding, dna)
 }
 
 /// An approved service type, written by `admin` (an administrator, such as the

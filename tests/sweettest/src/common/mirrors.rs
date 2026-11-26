@@ -93,6 +93,21 @@ pub struct FounderSignature {
     pub signature: Signature,
 }
 
+/// Mirror of `ChainStanding` from the administration coordinator (spike for #616).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ChainStanding {
+    pub forked: bool,
+    pub invalid: bool,
+    pub warrants: usize,
+}
+
+impl ChainStanding {
+    /// The read-side rule: a grant by this agent counts only if this is true.
+    pub fn sound(&self) -> bool {
+        !self.forked && !self.invalid && self.warrants == 0
+    }
+}
+
 /// Mirror of `RoleGrant` from `utils::grants`, registered in `administration_integrity`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct RoleGrant {

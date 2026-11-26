@@ -3379,6 +3379,301 @@ async fn a_founding_seat_is_taken_in_time_and_first_and_cannot_be_replayed() {
     refused(&replay, "the first thing its holder writes", "a replayed founding seat");
 }
 
+/// The replay that validation cannot refuse, and what an honest app sees of it.
+/// Alice is seated, then removed by Bob. She installs the app again with her
+/// own key on a conductor of her own that can reach nobody, so it starts a
+/// second chain from genesis, and takes her seat there with her signatures,
+/// still in date: on that chain it is her first write, and the removal names
+/// her old seat, so validation accepts it. Her original machine is retired and
+/// the new data folder moved to a conductor on the network, as a backup
+/// restored on a new machine would be.
+/// Bob, reading her chain from the network, sees two actions at the same
+/// positions: her chain reads as forked, which is the read-side rule's input.
+/// No shared earlier action is branched, so no warrant is expected; the count
+/// is printed, not asserted.
+///
+/// (Installing online instead does not get this far in Holochain 0.7.0: her
+/// old chain arrives first, and the new install cannot write, `HeadMoved`.)
+///
+/// **To make it go red:** in `zomes/coordinator/administration/src/grants.rs`,
+/// make `chain_standing` return `forked: false`. Bob never sees the fork.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_removed_founder_who_reinstalls_is_seated_on_a_chain_that_reads_as_forked() {
+    let (conductors, cells, _mallory, founding, dna_file) =
+        setup_a_founded_network_with_dna(2, 3, 2).await;
+    let (alice, bob) = (&cells[0], &cells[1]);
+    let keys = &conductors[0];
+    let dna = alice.cell_id().dna_hash().clone();
+    let until = hours_from_now(1);
+
+    let his = vec![
+        founder_signs(keys, &founding[0], bob.agent_pubkey(), &dna, until).await,
+        founder_signs(keys, &founding[1], bob.agent_pubkey(), &dna, until).await,
+    ];
+    let hers = vec![
+        founder_signs(keys, &founding[1], alice.agent_pubkey(), &dna, until).await,
+        founder_signs(keys, &founding[2], alice.agent_pubkey(), &dna, until).await,
+    ];
+    assert!(take_seat(&conductors[1], bob, &his, until).await.is_ok(), "Bob is seated");
+    let alices = take_seat(&conductors[0], alice, &hers, until).await;
+    assert!(alices.is_ok(), "Alice is seated; got {alices:?}");
+    await_consistency_s(30, [alice, bob]).await.unwrap();
+    let removed: Result<ActionHash, String> = reason(
+        conductors[1]
+            .call_fallible(
+                &bob.zome("administration"),
+                "revoke_role",
+                serde_json::json!({ "grant": alices.unwrap(), "reason": "removed" }),
+            )
+            .await,
+    );
+    assert!(removed.is_ok(), "Bob removes Alice; got {removed:?}");
+    await_consistency_s(30, [alice, bob]).await.unwrap();
+    let before = standing(&conductors[1], bob, alice.agent_pubkey()).await;
+    assert!(before.sound(), "before the reinstall, Bob sees one sound chain for Alice; got {before:?}");
+
+    // Alice installs again with her own key, on a conductor that can reach nobody.
+    let mut alone = isolated_conductor(&conductors[0]).await;
+    let (alice_alone,) = alone
+        .setup_app_for_agent("requests_and_offers", alice.agent_pubkey().clone(), &[dna_file])
+        .await
+        .expect("Alice installs again with her own key")
+        .into_tuple();
+    let replay = take_seat(&alone, &alice_alone, &hers, until).await;
+    assert!(
+        replay.is_ok(),
+        "validation accepts the seat as the first write of her second chain; got {replay:?}"
+    );
+
+    // Her original machine is retired, and the new chain goes online on another.
+    let mut conductors = conductors;
+    conductors[0].shutdown().await;
+    alone.shutdown().await;
+    let online = moved_online(&conductors[0], alone.db_path()).await;
+    meet(&conductors[1], &online).await;
+
+    let after = standing_once_forked(&conductors[1], bob, alice.agent_pubkey(), false).await;
+    println!("Bob's view of Alice's chain after the reinstall: {after:?}");
+    assert!(after.forked, "Bob sees Alice's chain as forked; got {after:?}");
+    assert!(!after.sound(), "the read-side rule would void her grants");
+}
+
+/// Holochain 0.7.0 accepts `restore_from_dht` on install but still runs
+/// genesis: on a conductor that can reach nobody, so that nothing can arrive by
+/// gossip, an install with Alice's key and the flag set leaves a source chain
+/// that has genesis in it. A restore that worked would have suppressed genesis
+/// and waited for her chain (`AwaitingRestore`). So today, restoring a member
+/// with only their key starts a second chain. When Holochain restores, this
+/// fails, and the back-up-and-restore design is updated.
+///
+/// There is no red leg in our code: what this pins is Holochain's behaviour.
+#[tokio::test(flavor = "multi_thread")]
+async fn in_holochain_0_7_0_restore_from_dht_still_runs_genesis() {
+    let (conductors, cells, _mallory, _founding, dna_file) =
+        setup_a_founded_network_with_dna(2, 3, 2).await;
+    let alice = &cells[0];
+    let dna = alice.cell_id().dna_hash().clone();
+
+    let alone = isolated_conductor(&conductors[0]).await;
+    let bundle = app_bundle_from_dnas(&[dna_file], false, None).await;
+    let installed = alone
+        .raw_handle()
+        .install_app_bundle(InstallAppPayload {
+            source: AppBundleSource::Bytes(bundle.pack().expect("the bundle packs")),
+            agent_key: Some(alice.agent_pubkey().clone()),
+            installed_app_id: Some("restored".to_string()),
+            network_seed: None,
+            roles_settings: None,
+            ignore_genesis_failure: false,
+            restore_from_dht: true,
+        })
+        .await;
+    let status = installed.as_ref().map(|app| app.status.clone()).map_err(|e| format!("{e:?}"));
+    println!("install with restore_from_dht: {status:?}");
+    assert!(installed.is_ok(), "the install is accepted; got {status:?}");
+    assert!(
+        !matches!(status, Ok(AppStatus::AwaitingRestore)),
+        "Holochain 0.7.0 does not wait for a restore; got {status:?}"
+    );
+    // Read only once the status shows no restore is pending: an empty chain
+    // would make this read fail.
+    let length = alone.get_agent_source_chain(alice.agent_pubkey(), &dna).await.len();
+    println!("source chain length: {length:?}");
+    assert!(
+        matches!(length, Ok(n) if n > 0),
+        "genesis ran despite restore_from_dht; source chain length {length:?}"
+    );
+}
+
+/// A stale copy of a member's app data, put back and written to, branches her
+/// chain from a record the network already holds: a true fork. Holochain
+/// warrants it, and peers block her. Alice's data is copied while her conductor
+/// is stopped; she then writes her profile. Her conductor is retired, the old
+/// copy is put on a conductor that can reach nobody, and she writes a profile
+/// again there, from the earlier record, as someone restoring a backup while
+/// offline might. That data then goes online. Bob sees her chain as forked, a
+/// warrant against her is held (by Bob or an authority he asks), and Bob has
+/// blocked her.
+///
+/// This is the hazard in backing up by copying app data: a copy older than the
+/// last write must never be used to write. It is also the branch fork the
+/// design leaves to Holochain to warrant.
+///
+/// **To make it go red:** in `zomes/coordinator/administration/src/grants.rs`,
+/// make `chain_standing` return `warrants: 0`.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stale_copy_of_a_members_data_written_to_offline_is_warranted() {
+    let (mut conductors, cells, _mallory, _founding, _dna) =
+        setup_a_founded_network_with_dna(2, 3, 2).await;
+    let (alice, bob) = (cells[0].clone(), cells[1].clone());
+    await_consistency_s(30, [&alice, &bob]).await.unwrap();
+
+    // The copy, taken while Alice's conductor is stopped.
+    let copy = std::env::temp_dir().join(format!("ro-stale-copy-{}", Timestamp::now().as_micros()));
+    conductors[0].shutdown().await;
+    copy_folder(conductors[0].db_path(), &copy);
+    conductors[0].startup().await;
+    conductors.exchange_peer_info().await;
+
+    // Alice writes after the copy was taken, and the network holds it.
+    let _: Record = conductors[0]
+        .call(&alice.zome("users_organizations"), "create_user", sample_user("Alice"))
+        .await;
+    await_consistency_s(60, [&alice, &bob]).await.unwrap();
+    let before = standing(&conductors[1], &bob, alice.agent_pubkey()).await;
+    assert!(before.sound(), "one chain so far; got {before:?}");
+
+    // Her machine is retired; the old copy is restored on one that can reach
+    // nobody, and she writes again from the earlier record.
+    conductors[0].shutdown().await;
+    let mut alone = isolated_conductor(&conductors[0]).await;
+    alone.shutdown().await;
+    empty_folder(alone.db_path());
+    copy_folder(&copy, alone.db_path());
+    let _ = std::fs::remove_dir_all(&copy);
+    alone.startup().await;
+    let alice_alone = alone.get_sweet_cell(alice.cell_id().clone()).expect("her cell, from the copy");
+    let _: Record = alone
+        .call(&alice_alone.zome("users_organizations"), "create_user", sample_user("Alice, from the copy"))
+        .await;
+
+    // That data goes online.
+    alone.shutdown().await;
+    let online = moved_online(&conductors[0], alone.db_path()).await;
+    meet(&conductors[1], &online).await;
+
+    // Poll until Bob sees the fork, holds or is told of a warrant, and has blocked her.
+    let target = BlockTargetId::Cell(CellId::new(
+        alice.cell_id().dna_hash().clone(),
+        alice.agent_pubkey().clone(),
+    ));
+    let mut after = standing(&conductors[1], &bob, alice.agent_pubkey()).await;
+    let mut blocked = false;
+    for _ in 0..180 {
+        blocked = conductors[1].holochain_p2p().is_blocked(target.clone()).await.unwrap();
+        if after.forked && after.warrants > 0 && blocked {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+        after = standing(&conductors[1], &bob, alice.agent_pubkey()).await;
+    }
+    println!("Bob's view of Alice's chain after the stale copy wrote: {after:?}; blocked: {blocked}");
+    assert!(after.forked, "Bob sees Alice's chain as forked; got {after:?}");
+    assert!(after.warrants > 0, "a warrant against Alice is held; got {after:?}");
+    assert!(blocked, "Bob blocks Alice");
+}
+
+/// A conductor sharing `keys_from`'s keystore, on a network of its own: it can
+/// reach no other peer, so nothing arrives by gossip. `keys_from` may be
+/// stopped: its keystore outlives it.
+async fn isolated_conductor(keys_from: &SweetConductor) -> SweetConductor {
+    SweetConductor::create_with_defaults(
+        SweetConductorConfig::standard(),
+        Some(keys_from.keystore()),
+        Some(SweetLocalRendezvous::new().await),
+    )
+    .await
+}
+
+/// A conductor on `like`'s network, sharing its keystore, holding a copy of the
+/// data folder `from`: a backup restored on a machine that is online.
+async fn moved_online(like: &SweetConductor, from: &std::path::Path) -> SweetConductor {
+    let mut online = SweetConductor::create_with_defaults(
+        SweetConductorConfig::standard(),
+        Some(like.keystore()),
+        like.get_rendezvous_config(),
+    )
+    .await;
+    online.shutdown().await;
+    empty_folder(online.db_path());
+    copy_folder(from, online.db_path());
+    online.startup().await;
+    online
+}
+
+/// Tell `a` and `b` about each other, retrying until both have agent info to
+/// share: a conductor just started has none until its relay answers.
+async fn meet(a: &SweetConductor, b: &SweetConductor) {
+    for _ in 0..30 {
+        if SweetConductor::exchange_peer_info([a, b]).await {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    }
+    panic!("the two conductors never exchanged peer info");
+}
+
+/// Bob's reading of `agent`'s chain, once.
+async fn standing(conductor: &SweetConductor, bob: &SweetCell, agent: &AgentPubKey) -> ChainStanding {
+    conductor
+        .call(&bob.zome("administration"), "chain_standing", agent.clone())
+        .await
+}
+
+/// Bob's reading of `agent`'s chain, polled for up to six minutes (longer than
+/// Holochain's five-minute republish interval) until it reads as forked (and,
+/// if `warranted`, until a warrant is held too).
+async fn standing_once_forked(
+    conductor: &SweetConductor,
+    bob: &SweetCell,
+    agent: &AgentPubKey,
+    warranted: bool,
+) -> ChainStanding {
+    let mut seen = standing(conductor, bob, agent).await;
+    for _ in 0..180 {
+        if seen.forked && (!warranted || seen.warrants > 0) {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+        seen = standing(conductor, bob, agent).await;
+    }
+    seen
+}
+
+fn copy_folder(from: &std::path::Path, to: &std::path::Path) {
+    std::fs::create_dir_all(to).expect("the copy's folder");
+    for item in std::fs::read_dir(from).expect("the data folder reads") {
+        let item = item.expect("a data folder entry");
+        let target = to.join(item.file_name());
+        if item.file_type().expect("its type").is_dir() {
+            copy_folder(&item.path(), &target);
+        } else {
+            std::fs::copy(item.path(), &target).expect("the file copies");
+        }
+    }
+}
+
+fn empty_folder(folder: &std::path::Path) {
+    for item in std::fs::read_dir(folder).expect("the data folder reads") {
+        let path = item.expect("a data folder entry").path();
+        if path.is_dir() {
+            std::fs::remove_dir_all(&path).expect("the folder goes");
+        } else {
+            std::fs::remove_file(&path).expect("the file goes");
+        }
+    }
+}
+
 /// One founding key, declared as such, founds a network of one: its signature
 /// seats Alice; a key of Mallory's own seats nobody.
 #[tokio::test(flavor = "multi_thread")]

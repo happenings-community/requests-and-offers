@@ -599,47 +599,56 @@ fn followed() -> ExternResult<Followed> {
   follow(Vec::new(), admin_lists_anchor().into(), &mut budget)
 }
 
-/// One list that comes next, as its index link describes it.
-struct Next {
-  target: ActionHash,
-  tag: AdminListTag,
+/// The lists that come next with one content, as their index links describe them.
+struct Group {
+  content: EntryHash,
+  /// The founders' quorum signed a copy.
+  by_founders: bool,
+  /// A few of its records, to read the list from: one readable record is enough.
+  targets: Vec<ActionHash>,
 }
+
+/// How many records of one content a check keeps to read it from. Copies made by
+/// dropping signatures, or written again under new records, add nothing beyond these.
+const RECORDS_KEPT: usize = 4;
 
 /// The lists that come next after the list at `base`, grouped by content from the index
 /// tags alone, with no record fetched. If the founders signed any of them, only the
 /// groups holding a list they signed.
-fn next_lists(base: &AnyLinkableHash) -> ExternResult<Vec<Vec<Next>>> {
-  let mut groups: Vec<Vec<Next>> = Vec::new();
+fn next_lists(base: &AnyLinkableHash) -> ExternResult<Vec<Group>> {
+  let mut groups: Vec<Group> = Vec::new();
   for link in links_from(base.clone(), LinkTypes::AdminLists)? {
     let (Some(target), Some(tag)) =
       (link.target.into_action_hash(), parse_admin_list_tag(&link.tag))
     else {
       continue;
     };
-    match groups.iter_mut().find(|group| group[0].tag.content == tag.content) {
+    match groups.iter_mut().find(|group| group.content == tag.content) {
       Some(group) => {
-        if !group.iter().any(|next| next.tag.entry == tag.entry) {
-          group.push(Next { target, tag });
+        group.by_founders |= tag.by_founders;
+        if group.targets.len() < RECORDS_KEPT {
+          group.targets.push(target);
         }
       }
-      None => groups.push(vec![Next { target, tag }]),
+      None => groups.push(Group {
+        content: tag.content,
+        by_founders: tag.by_founders,
+        targets: vec![target],
+      }),
     }
   }
-  if groups
-    .iter()
-    .any(|group| group.iter().any(|next| next.tag.by_founders))
-  {
-    groups.retain(|group| group.iter().any(|next| next.tag.by_founders));
+  if groups.iter().any(|group| group.by_founders) {
+    groups.retain(|group| group.by_founders);
   }
   Ok(groups)
 }
 
 /// The list a group says, read from one of its records.
-fn read_group(group: &[Next]) -> ExternResult<Option<(ActionHash, AdminList)>> {
-  for next in group {
-    if let Some(record) = get(next.target.clone(), GetOptions::default())? {
+fn read_group(group: &Group) -> ExternResult<Option<(ActionHash, AdminList)>> {
+  for target in &group.targets {
+    if let Some(record) = get(target.clone(), GetOptions::default())? {
       if let Ok(Some(list)) = record.entry().to_app_option::<AdminList>() {
-        return Ok(Some((next.target.clone(), list)));
+        return Ok(Some((target.clone(), list)));
       }
     }
   }
@@ -666,7 +675,7 @@ fn follow(
     let mut sides: Vec<((ActionHash, AdminList), AnyLinkableHash)> = Vec::new();
     for group in &groups {
       if let Some(read) = read_group(group)? {
-        sides.push((read, group[0].tag.content.clone().into()));
+        sides.push((read, group.content.clone().into()));
       }
     }
     match sides.len() {

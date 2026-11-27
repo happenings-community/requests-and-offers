@@ -3523,7 +3523,7 @@ async fn in_holochain_0_7_0_restore_from_dht_still_runs_genesis() {
 /// design leaves to Holochain to warrant.
 ///
 /// **To make it go red:** in `zomes/coordinator/administration/src/grants.rs`,
-/// make `chain_standing` return `warrants: 0`; or make `seat_allowed` skip
+/// make `chain_standing` return `warrants: 0`; or make `seat_allowed_in` skip
 /// its `chain_standing` check: Alice still holds a seat.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_stale_copy_of_a_members_data_written_to_offline_is_warranted() {
@@ -3607,6 +3607,13 @@ async fn a_stale_copy_of_a_members_data_written_to_offline_is_warranted() {
     assert!(after.forked, "Bob sees Alice's chain as forked; got {after:?}");
     assert!(after.warrants > 0, "a warrant against Alice is held; got {after:?}");
     assert!(blocked, "Bob blocks Alice");
+    let her_grants: Vec<Record> = conductors[1]
+        .call(&bob.zome("administration"), "get_agent_grants", alice.agent_pubkey().clone())
+        .await;
+    assert!(
+        !her_grants.is_empty(),
+        "Bob still sees Alice's grant, so a lost seat is the rule's doing"
+    );
     assert!(
         !seated(&conductors[1], &bob, alice.agent_pubkey()).await,
         "forked, Alice holds no seat, though list 0 names her"
@@ -3712,18 +3719,23 @@ fn empty_folder(folder: &std::path::Path) {
 /// her, with a cut-off at how far her chain had reached as Alice saw it.
 ///
 /// Mallory, with a modified client, then writes herself an admin grant resting
-/// on her revoked seat, indexes it under her key, and grants Bob the member
-/// role on the same seat. Validation accepts all of it: it cannot see a
-/// revocation, as before. But an admin grant on a founded network counts only
-/// while its holder is on the latest list, so honest apps now refuse her: `can`
-/// returns nothing for her, where without lists it returned the fresh grant
+/// on her revoked seat, indexes it under her key, and grants herself the member
+/// role on the same seat. She also tries to pass the seat on through a step:
+/// an org coordinator grant to herself on the seat, then a second one resting
+/// on the first. Validation accepts all of it: it cannot see a
+/// revocation, as before. But on a founded network an admin grant counts only
+/// while its holder is on the latest list, and a grant an administrator made
+/// counts only while it stands, so honest apps now refuse her: `can` returns
+/// nothing for her, where without lists it returned the fresh grant
 /// (`a_removed_administrator_with_a_modified_client`). Her grant to Alice, made
-/// before the cut-off, still stands; her grant to Bob, after it, does not.
+/// before the cut-off, still stands; her grants to herself, after it, do not,
+/// nor does the one resting on them.
 ///
-/// **To make it go red:** in `zomes/coordinator/administration/src/grants.rs`,
-/// make `seat_allowed` return `true` once the chain is sound: Mallory holds a
-/// seat again. Or make `act_stands` skip the `seq > cut.seq` check: her late
-/// grant stands.
+/// **To make it go red** (patches in the brief), in the administration
+/// coordinator: make `seat_allowed_in` return `true` once the chain is sound
+/// and `stands_on_its_authority` return `true`: Mallory holds a seat again.
+/// Or make `stands_on_its_authority` look only at the grant's own parent:
+/// the second org coordinator grant counts, and she may dissolve.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_removed_administrator_who_grants_herself_again_holds_no_seat() {
     let (conductors, cells, mallory, founding, _dna) =
@@ -3770,7 +3782,7 @@ async fn a_removed_administrator_who_grants_herself_again_holds_no_seat() {
         .call(
             &mallory.zome("administration"),
             "grant_role",
-            serde_json::json!({ "role": "member", "holder": a, "scope": null }),
+            serde_json::json!({ "role": "Member", "holder": a, "scope": null }),
         )
         .await;
     await_consistency_s(60, [alice, bob, &mallory]).await.unwrap();
@@ -3804,7 +3816,7 @@ async fn a_removed_administrator_who_grants_herself_again_holds_no_seat() {
     await_consistency_s(60, [alice, bob, &mallory]).await.unwrap();
 
     // Mallory's modified client: a fresh admin grant on her revoked seat, indexed
-    // under her key, and a member grant to Bob on the same seat.
+    // under her key, and a member grant to herself on the same seat.
     let administration = zome_index(&conductors[at], &mallory, "administration_integrity").await;
     let fresh = forge_entry(
         &conductors[at],
@@ -3838,13 +3850,69 @@ async fn a_removed_administrator_who_grants_herself_again_holds_no_seat() {
         ROLE_GRANT,
         RoleGrant {
             role: "member".to_string(),
-            holder: b.clone(),
+            holder: m.clone(),
             scope: None,
             authority: Authority::Grant(seats[2].clone()),
         },
     )
     .await
-    .expect("and a grant to Bob on the revoked seat is written too");
+    .expect("and a member grant to herself on the revoked seat is written too");
+    forge_link(
+        &conductors[at],
+        &mallory,
+        m.clone().into(),
+        late.clone().into(),
+        administration,
+        AGENT_GRANTS_LINK,
+        late.get_raw_39().to_vec(),
+    )
+    .await
+    .expect("indexed under her key");
+
+    // Passing it on through a step: an org coordinator grant on her revoked seat,
+    // then a second one resting on the first, which is not an admin grant.
+    let org = early.clone();
+    let step = forge_entry(
+        &conductors[at],
+        &mallory,
+        administration,
+        ROLE_GRANT,
+        RoleGrant {
+            role: "org_coordinator".to_string(),
+            holder: m.clone(),
+            scope: Some(org.clone()),
+            authority: Authority::Grant(seats[2].clone()),
+        },
+    )
+    .await
+    .expect("an org coordinator grant on the revoked seat is written");
+    let passed = forge_entry(
+        &conductors[at],
+        &mallory,
+        administration,
+        ROLE_GRANT,
+        RoleGrant {
+            role: "org_coordinator".to_string(),
+            holder: m.clone(),
+            scope: Some(org.clone()),
+            authority: Authority::Grant(step.clone()),
+        },
+    )
+    .await
+    .expect("and one resting on it");
+    for grant in [&step, &passed] {
+        forge_link(
+            &conductors[at],
+            &mallory,
+            m.clone().into(),
+            grant.clone().into(),
+            administration,
+            AGENT_GRANTS_LINK,
+            grant.get_raw_39().to_vec(),
+        )
+        .await
+        .expect("indexed under her key");
+    }
     await_consistency_s(60, [alice, bob, &mallory]).await.unwrap();
 
     assert!(!seated(&conductors[0], alice, &m).await, "off the latest list, Mallory holds no seat");
@@ -3857,7 +3925,26 @@ async fn a_removed_administrator_who_grants_herself_again_holds_no_seat() {
     assert!(seated(&conductors[1], bob, &b).await, "Bob holds his seat");
     assert!(stands(&conductors[1], bob, &early).await, "her grant made before the cut-off stands");
     assert!(!stands(&conductors[1], bob, &late).await, "her grant made after it does not");
-    assert!(!stands(&conductors[1], bob, &fresh).await, "nor does the grant she made herself");
+    assert!(
+        !stands(&conductors[1], bob, &fresh).await,
+        "nor does the admin grant she made herself"
+    );
+    let participates: Option<ActionHash> = conductors[0]
+        .call(
+            &alice.zome("administration"),
+            "can",
+            serde_json::json!({ "agent": m, "ability": "Participate", "scope": null }),
+        )
+        .await;
+    assert_eq!(participates, None, "no grant she made after the cut-off lets her act");
+    let dissolves: Option<ActionHash> = conductors[0]
+        .call(
+            &alice.zome("administration"),
+            "can",
+            serde_json::json!({ "agent": m, "ability": "Dissolve", "scope": org }),
+        )
+        .await;
+    assert_eq!(dissolves, None, "nor does one resting on such a grant");
     let _ = cut;
 }
 
@@ -3869,8 +3956,18 @@ async fn a_removed_administrator_who_grants_herself_again_holds_no_seat() {
 /// signing a list 0; Alice and Bob dropping Bob with no cut-off; and dropping
 /// him with a cut-off that names a record of Alice's.
 ///
+/// Then the read side. A copy of list 1, written by Mallory, is the same list:
+/// list 1 is still the latest. A rival list 1, signed by Bob and Mallory (a
+/// majority of list 0, since Bob joins her), forks the lists: they are
+/// contested and seat nobody, but an act by a member of list 0, the last list
+/// agreed, still stands. The founders then sign a copy of the honest list 1,
+/// and it is followed again.
+///
 /// **To make it go red:** in `utils/src/grants.rs`, make `majority` return
-/// `n / 2`: Mallory's rival list 1, one of three, is written.
+/// `n / 2`: Mallory's rival list 1, one of three, is written. Or, in the
+/// administration coordinator, make `same_list` return `false`: the copy
+/// contests the lists. Or make `Followed::standing` return `None` while
+/// contested: Alice's act no longer stands.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_admin_list_needs_a_majority_of_the_list_before_it() {
     let (conductors, cells, mallory, founding, _dna) =
@@ -3909,7 +4006,7 @@ async fn an_admin_list_needs_a_majority_of_the_list_before_it() {
         &dna,
         1,
         vec![a.clone(), b.clone()],
-        vec![cut],
+        vec![cut.clone()],
         Some(list0.clone()),
     )
     .await;
@@ -3953,11 +4050,84 @@ async fn an_admin_list_needs_a_majority_of_the_list_before_it() {
         &dna,
         2,
         vec![a.clone()],
-        vec![CutOff { agent: b.clone(), seq: 0, action: alices_record }],
+        vec![CutOff { agent: b.clone(), seq: 0, action: alices_record.clone() }],
         Some(list1.clone()),
     )
     .await;
     refused(&publish_list(&conductors[0], alice, false_cut).await, "names a record its administrator wrote", "a cut-off naming a record of Alice's");
+
+    // A copy of list 1 is the same list.
+    let copy = admin_list(
+        &[(&conductors[0], &a), (&conductors[1], &b)],
+        &dna,
+        1,
+        vec![a.clone(), b.clone()],
+        vec![cut.clone()],
+        Some(list0.clone()),
+    )
+    .await;
+    assert!(publish_list(&conductors[at], &mallory, copy).await.is_ok(), "a copy is valid");
+    await_consistency_s(60, [alice, bob, &mallory]).await.unwrap();
+    assert!(
+        matches!(latest(&conductors[0], alice).await, LatestAdminList::One { list, .. } if list.members == vec![a.clone(), b.clone()]),
+        "a copy of list 1 is list 1"
+    );
+
+    // A rival list 1, signed by Bob and Mallory, forks the lists.
+    let alices_cut: CutOff = conductors[1]
+        .call::<_, Option<CutOff>>(&bob.zome("administration"), "cut_off_for", a.clone())
+        .await
+        .expect("Bob sees how far Alice's chain has reached");
+    let rival = admin_list(
+        &[(&conductors[1], &b), (&conductors[at], &m)],
+        &dna,
+        1,
+        vec![b.clone(), m.clone()],
+        vec![alices_cut],
+        Some(list0.clone()),
+    )
+    .await;
+    assert!(
+        publish_list(&conductors[at], &mallory, rival).await.is_ok(),
+        "a majority of list 0 may sign a list 1"
+    );
+    await_consistency_s(60, [alice, bob, &mallory]).await.unwrap();
+    assert_eq!(
+        latest(&conductors[0], alice).await,
+        LatestAdminList::Contested { number: 1 },
+        "two different lists follow list 0"
+    );
+    assert!(!seated(&conductors[0], alice, &a).await, "while contested, nobody holds a seat");
+    assert!(
+        stands(&conductors[0], alice, &alices_record).await,
+        "but an act of a member of list 0, the last agreed, still stands"
+    );
+
+    // The founders sign the honest list 1, and it is followed again.
+    let settled = admin_list(
+        &[(keys, &founding[0]), (keys, &founding[1])],
+        &dna,
+        1,
+        vec![a.clone(), b.clone()],
+        vec![cut],
+        Some(list0),
+    )
+    .await;
+    assert!(
+        publish_list(&conductors[0], alice, settled).await.is_ok(),
+        "the founders may sign any list"
+    );
+    await_consistency_s(60, [alice, bob, &mallory]).await.unwrap();
+    assert!(
+        matches!(latest(&conductors[1], bob).await, LatestAdminList::One { list, .. } if list.members == vec![a.clone(), b.clone()]),
+        "the side the founders signed is followed"
+    );
+}
+
+async fn latest(conductor: &SweetConductor, cell: &SweetCell) -> LatestAdminList {
+    conductor
+        .call(&cell.zome("administration"), "latest_admin_list", ())
+        .await
 }
 
 /// An admin list, signed by each `(conductor holding the key, signer)`.

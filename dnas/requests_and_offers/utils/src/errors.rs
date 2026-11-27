@@ -785,6 +785,9 @@ pub enum GrantValidationError {
   #[error("an admin list names at least one administrator")]
   ListEmpty,
 
+  #[error("an admin list names at most 255 administrators")]
+  ListTooLong,
+
   #[error("an admin list names each administrator once")]
   ListMemberTwice,
 
@@ -1389,6 +1392,10 @@ mod validation_reason_tests {
     reads(
       G::FoundingKeySeated,
       "a founding key is never granted a role",
+    );
+    reads(
+      G::ListTooLong,
+      "an admin list names at most 255 administrators",
     );
     reads(
       G::ListEmpty,

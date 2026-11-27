@@ -172,9 +172,12 @@ impl AdminList {
   }
 }
 
-/// A majority of `n` signers: more than half.
+/// The most administrators one list names, so that a majority always fits a `u8`.
+pub const MAX_LIST_MEMBERS: usize = 255;
+
+/// A majority of `n` signers: more than half. Lists hold at most [`MAX_LIST_MEMBERS`].
 pub fn majority(n: usize) -> u8 {
-  (n / 2 + 1).min(u8::MAX as usize) as u8
+  (n.min(MAX_LIST_MEMBERS) / 2 + 1) as u8
 }
 
 /// The fixed base every admin list is linked from.

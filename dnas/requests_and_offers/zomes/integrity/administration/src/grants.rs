@@ -11,6 +11,7 @@ use utils::grants::{
   admin_lists_anchor, grant_from_tag, load_admin_list, load_grant, load_revocation, majority,
   may_grant, quorum_met, role_available, root_is_valid, scope_fits, stewarding_present, AdminList,
   Authority, FoundingSeat, Role, RoleGrant, RoleRevocation, FOUNDING_SEAT_PURPOSE,
+  MAX_LIST_MEMBERS,
 };
 use utils::DnaProperties;
 
@@ -172,12 +173,16 @@ pub fn validate_role_revocation(
 
 /// Spike for #616: an admin list. The first is signed by the founders' quorum; each later
 /// one names the list it follows, has the next number, and is signed by a majority of that
-/// list's members. Every member it drops carries a cut-off: a record of theirs, at the
+/// list's members, or by the founders' quorum, who may settle a fork or replace a sole
+/// administrator. Every member it drops carries a cut-off: a record of theirs, at the
 /// position given. So a removed administrator cannot write a list alone, and a cut-off
-/// cannot be invented.
+/// cannot be invented. Signatures are checked before any cut-off is fetched.
 pub fn validate_admin_list(list: &AdminList) -> ExternResult<ValidateCallbackResult> {
   if list.members.is_empty() {
     return invalid(GrantValidationError::ListEmpty);
+  }
+  if list.members.len() > MAX_LIST_MEMBERS {
+    return invalid(GrantValidationError::ListTooLong);
   }
   for (i, member) in list.members.iter().enumerate() {
     if list.members[..i].contains(member) {
@@ -194,57 +199,66 @@ pub fn validate_admin_list(list: &AdminList) -> ExternResult<ValidateCallbackRes
   {
     return invalid(GrantValidationError::FoundingKeySeated);
   }
-  let (signers, quorum) = match &list.previous {
-    None => {
-      if list.number != 0 {
-        return invalid(GrantValidationError::ListNeedsPrevious);
-      }
-      if !list.removed.is_empty() {
-        return invalid(GrantValidationError::CutOffNotRemoved);
-      }
-      (founding.keys.clone(), founding.quorum)
-    }
-    Some(previous_hash) => {
-      if list.number == 0 {
-        return invalid(GrantValidationError::FirstListHasPrevious);
-      }
-      let Some((previous, _)) = load_admin_list(previous_hash)? else {
-        return invalid(GrantValidationError::NotAnAdminList);
-      };
-      if previous.number.checked_add(1) != Some(list.number) {
-        return invalid(GrantValidationError::ListNotNext);
-      }
-      let dropped: Vec<&AgentPubKey> = previous
-        .members
-        .iter()
-        .filter(|member| !list.members.contains(member))
-        .collect();
-      for cut in &list.removed {
-        let named = list.removed.iter().filter(|c| c.agent == cut.agent).count();
-        if !dropped.contains(&&cut.agent) || named != 1 {
-          return invalid(GrantValidationError::CutOffNotRemoved);
-        }
-        let theirs = must_get_action(cut.action.clone())?;
-        if theirs.action().author() != &cut.agent || theirs.action().action_seq() != cut.seq {
-          return invalid(GrantValidationError::CutOffNotTheirs);
-        }
-      }
-      if dropped
-        .iter()
-        .any(|agent| !list.removed.iter().any(|cut| &&cut.agent == agent))
-      {
-        return invalid(GrantValidationError::RemovalNeedsCutOff);
-      }
-      (previous.members.clone(), majority(previous.members.len()))
-    }
-  };
   let body = list.body(dna_info()?.hash);
-  match quorum_met(&signers, quorum, &list.signatures, |key, signature| {
+  let verify = |key: &AgentPubKey, signature: &Signature| {
     verify_signature(key.clone(), signature.clone(), &body)
-  })? {
-    Ok(()) => Ok(ValidateCallbackResult::Valid),
-    Err(reason) => invalid(reason),
+  };
+  let Some(previous_hash) = &list.previous else {
+    if list.number != 0 {
+      return invalid(GrantValidationError::ListNeedsPrevious);
+    }
+    if !list.removed.is_empty() {
+      return invalid(GrantValidationError::CutOffNotRemoved);
+    }
+    return match quorum_met(&founding.keys, founding.quorum, &list.signatures, verify)? {
+      Ok(()) => Ok(ValidateCallbackResult::Valid),
+      Err(reason) => invalid(reason),
+    };
+  };
+  if list.number == 0 {
+    return invalid(GrantValidationError::FirstListHasPrevious);
   }
+  let Some((previous, _)) = load_admin_list(previous_hash)? else {
+    return invalid(GrantValidationError::NotAnAdminList);
+  };
+  if previous.number.checked_add(1) != Some(list.number) {
+    return invalid(GrantValidationError::ListNotNext);
+  }
+  // Signed by one kind or the other, not a mix: `quorum_met` refuses more signatures than
+  // the keys it checks against, so a copy the founders sign to settle a fork carries
+  // their signatures alone.
+  if let Err(reason) = quorum_met(
+    &previous.members,
+    majority(previous.members.len()),
+    &list.signatures,
+    verify,
+  )? {
+    if quorum_met(&founding.keys, founding.quorum, &list.signatures, verify)?.is_err() {
+      return invalid(reason);
+    }
+  }
+  let dropped: Vec<&AgentPubKey> = previous
+    .members
+    .iter()
+    .filter(|member| !list.members.contains(member))
+    .collect();
+  for cut in &list.removed {
+    let named = list.removed.iter().filter(|c| c.agent == cut.agent).count();
+    if !dropped.contains(&&cut.agent) || named != 1 {
+      return invalid(GrantValidationError::CutOffNotRemoved);
+    }
+    let theirs = must_get_action(cut.action.clone())?;
+    if theirs.action().author() != &cut.agent || theirs.action().action_seq() != cut.seq {
+      return invalid(GrantValidationError::CutOffNotTheirs);
+    }
+  }
+  if dropped
+    .iter()
+    .any(|agent| !list.removed.iter().any(|cut| &&cut.agent == agent))
+  {
+    return invalid(GrantValidationError::RemovalNeedsCutOff);
+  }
+  Ok(ValidateCallbackResult::Valid)
 }
 
 /// An admin list index link: from the fixed anchor, to an admin list, written by the

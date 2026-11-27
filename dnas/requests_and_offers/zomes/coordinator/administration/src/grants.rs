@@ -114,6 +114,17 @@ pub fn live_administrators() -> ExternResult<HashSet<AgentPubKey>> {
       holders.insert(grant.holder);
     }
   }
+  // On a founded network (spike for #616), only those who hold a seat.
+  if DnaProperties::get_founding_quorum()?.is_some() {
+    let lists = followed()?;
+    let mut seated = HashSet::new();
+    for holder in holders {
+      if seat_allowed_in(&lists, &holder)? {
+        seated.insert(holder);
+      }
+    }
+    return Ok(seated);
+  }
   Ok(holders)
 }
 
@@ -165,25 +176,40 @@ pub fn can_local(
   scope: &Option<ActionHash>,
 ) -> ExternResult<Option<ActionHash>> {
   // On a founded network (spike for #616) an admin grant counts only while its holder
-  // holds a seat: see `seat_allowed`. Asked once, and only if an admin grant covers.
+  // holds a seat (`seat_allowed_in`), and a grant counts only while what it rests on
+  // stands (`stands_on_its_authority`). The lists are read once, and only if a grant covers.
   let founded = DnaProperties::get_founding_quorum()?.is_some();
+  let mut lists: Option<Followed> = None;
   let mut seat: Option<bool> = None;
   for (hash, grant) in live_grants_of(agent)? {
     let Ok(role) = grant.parsed_role() else {
       continue;
     };
-    if grant_covers(role, &grant.scope, ability, scope) {
-      if founded && role == Role::Admin {
-        let allowed = match seat {
-          Some(allowed) => allowed,
-          None => *seat.insert(seat_allowed(agent)?),
-        };
-        if !allowed {
-          continue;
-        }
-      }
+    if !grant_covers(role, &grant.scope, ability, scope) {
+      continue;
+    }
+    if !founded {
       return Ok(Some(hash));
     }
+    if lists.is_none() {
+      lists = Some(followed()?);
+    }
+    let Some(lists) = &lists else {
+      continue;
+    };
+    if role == Role::Admin {
+      let allowed = match seat {
+        Some(allowed) => allowed,
+        None => *seat.insert(seat_allowed_in(lists, agent)?),
+      };
+      if !allowed {
+        continue;
+      }
+    }
+    if !stands_on_its_authority(lists, &hash, &grant)? {
+      continue;
+    }
+    return Ok(Some(hash));
   }
   Ok(None)
 }
@@ -398,9 +424,9 @@ pub fn take_founding_seat(input: TakeFoundingSeatInput) -> ExternResult<ActionHa
   )
 }
 
-/// How an agent's chain looks from here: the input to a read-side rule, designed
-/// and not yet applied, under which an agent whose chain reads as forked or
-/// invalid, or who is warranted, holds no seat (#616 spike). A second chain for
+/// How an agent's chain looks from here: the input to the read-side rule, applied
+/// in `seat_allowed_in`, under which an agent whose chain reads as forked or invalid,
+/// or who is warranted, holds no seat (#616 spike). A second chain for
 /// the same key, as a reinstall with that key makes, reads as forked; a branch
 /// from a shared earlier action is also warranted, and peers block its author.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -439,6 +465,32 @@ pub fn chain_standing(agent: AgentPubKey) -> ExternResult<ChainStanding> {
   Ok(standing)
 }
 
+/// Whether a grant still stands on what authorised it (spike for #616). Walk up the
+/// chain of grants to the first one made on an admin's authority: that act must stand
+/// (`act_stands_in`), so an administrator removed with a cut-off cannot pass authority on
+/// through a grant she made later, however many steps below it. A grant above that cannot
+/// be fetched counts as not standing.
+fn stands_on_its_authority(
+  lists: &Followed,
+  hash: &ActionHash,
+  grant: &RoleGrant,
+) -> ExternResult<bool> {
+  let (mut at, mut current) = (hash.clone(), grant.clone());
+  loop {
+    let Authority::Grant(parent) = &current.authority else {
+      return Ok(true);
+    };
+    let Ok(above) = grant_at(parent) else {
+      return Ok(false);
+    };
+    if above.parsed_role() == Ok(Role::Admin) {
+      return act_stands_in(lists, &at);
+    }
+    at = parent.clone();
+    current = above;
+  }
+}
+
 /// Where the admin lists stand (spike for #616).
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub enum LatestAdminList {
@@ -448,8 +500,9 @@ pub enum LatestAdminList {
     hash: ActionHash,
     list: AdminList,
   },
-  /// Two different lists share the highest number. Nobody holds a seat by the lists until
-  /// the founders settle it.
+  /// Two different lists follow the same list (or two different first lists exist), and
+  /// the founders have signed neither or both. Nobody holds a seat by the lists until the
+  /// founders sign one side.
   Contested {
     number: u32,
   },
@@ -472,17 +525,122 @@ fn admin_lists() -> ExternResult<Vec<(ActionHash, AdminList)>> {
   Ok(lists)
 }
 
-fn latest_list() -> ExternResult<LatestAdminList> {
-  let lists = admin_lists()?;
-  let Some(top) = lists.iter().map(|(_, list)| list.number).max() else {
-    return Ok(LatestAdminList::NoneYet);
+/// Two lists that follow the same list say the same thing: a copy of a list is the same
+/// list. Which copy of the list before each one names does not matter, since copies agree.
+fn same_list(a: &AdminList, b: &AdminList) -> bool {
+  a.number == b.number && a.members == b.members && a.removed == b.removed
+}
+
+/// Whether the founders' quorum signed this list. Validation checked that a quorum of one
+/// kind or the other signed it; here each founder's signature is checked.
+fn founders_signed(list: &AdminList) -> ExternResult<bool> {
+  let Some(founding) = DnaProperties::get_founding_quorum()? else {
+    return Ok(false);
   };
-  let mut at_top = lists.into_iter().filter(|(_, list)| list.number == top);
-  let (hash, list) = at_top.next().expect("a list has the highest number");
-  if at_top.any(|(other, _)| other != hash) {
-    return Ok(LatestAdminList::Contested { number: top });
+  let body = list.body(dna_info()?.hash);
+  let mut signed: Vec<&AgentPubKey> = Vec::new();
+  for signature in &list.signatures {
+    if founding.keys.contains(&signature.key)
+      && !signed.contains(&&signature.key)
+      && verify_signature(signature.key.clone(), signature.signature.clone(), &body)?
+    {
+      signed.push(&signature.key);
+    }
   }
-  Ok(LatestAdminList::One { hash, list })
+  Ok(signed.len() >= founding.quorum as usize)
+}
+
+/// The line of admin lists this network follows (spike for #616).
+struct Followed {
+  /// From list 0 to the last list everyone agrees on, one record of each.
+  line: Vec<(ActionHash, AdminList)>,
+  /// The number at which two different lists follow the last list of the line, if any.
+  contested: Option<u32>,
+}
+
+impl Followed {
+  fn latest(&self) -> LatestAdminList {
+    match (self.contested, self.line.last()) {
+      (Some(number), _) => LatestAdminList::Contested { number },
+      (None, Some((hash, list))) => LatestAdminList::One {
+        hash: hash.clone(),
+        list: list.clone(),
+      },
+      (None, None) => LatestAdminList::NoneYet,
+    }
+  }
+
+  /// The list whose members' acts stand: the latest, or while the lists are contested,
+  /// the last one agreed before the fork.
+  fn standing(&self) -> Option<&AdminList> {
+    self.line.last().map(|(_, list)| list)
+  }
+}
+
+/// The lists form a tree, each naming the one it follows. From the first, follow the one
+/// list that comes next; copies of a list count as that list. Where two different lists
+/// follow the same one, the side holding a list the founders' quorum signed is followed;
+/// the founders settle a fork by signing a copy of one side at that level, since only that
+/// level is read. If neither side or both carry the founders' signatures, the lists are
+/// contested from there: a limit of this spike, as nothing undoes the founders signing
+/// both. A rival line, started from an old list by a majority of that list, is such a
+/// fork, however long it grows.
+fn followed() -> ExternResult<Followed> {
+  let lists = admin_lists()?;
+  let mut line: Vec<(ActionHash, AdminList)> = Vec::new();
+  // The records of the list followed so far: the first lists have none.
+  let mut parents: Option<Vec<ActionHash>> = None;
+  loop {
+    let children: Vec<&(ActionHash, AdminList)> = lists
+      .iter()
+      .filter(|(_, list)| match (&list.previous, &parents) {
+        (None, None) => true,
+        (Some(previous), Some(records)) => records.contains(previous),
+        _ => false,
+      })
+      .collect();
+    let Some(first) = children.first() else {
+      return Ok(Followed {
+        line,
+        contested: None,
+      });
+    };
+    let number = first.1.number;
+    let mut sides: Vec<Vec<&(ActionHash, AdminList)>> = Vec::new();
+    for child in &children {
+      match sides.iter_mut().find(|side| same_list(&side[0].1, &child.1)) {
+        Some(side) => side.push(child),
+        None => sides.push(vec![child]),
+      }
+    }
+    let chosen = if sides.len() == 1 {
+      sides.remove(0)
+    } else {
+      let mut signed = Vec::new();
+      for side in sides {
+        let mut by_founders = false;
+        for (_, list) in &side {
+          by_founders |= founders_signed(list)?;
+        }
+        if by_founders {
+          signed.push(side);
+        }
+      }
+      if signed.len() != 1 {
+        return Ok(Followed {
+          line,
+          contested: Some(number),
+        });
+      }
+      signed.remove(0)
+    };
+    line.push(chosen[0].clone());
+    parents = Some(chosen.iter().map(|(hash, _)| hash.clone()).collect());
+  }
+}
+
+fn latest_list() -> ExternResult<LatestAdminList> {
+  Ok(followed()?.latest())
 }
 
 #[hdk_extern]
@@ -514,22 +672,46 @@ pub fn cut_off_for(agent: AgentPubKey) -> ExternResult<Option<CutOff>> {
     ActivityRequest::Full,
     GetOptions::network(),
   )?;
-  Ok(activity.highest_observed.and_then(|highest| {
-    highest.hash.first().cloned().map(|action| CutOff {
-      agent,
-      seq: highest.action_seq,
-      action,
-    })
-  }))
+  let cut = |seq: u32, action: ActionHash| CutOff {
+    agent: agent.clone(),
+    seq,
+    action,
+  };
+  Ok(match activity.status {
+    // A sound chain is cut at its head.
+    ChainStatus::Valid(head) => Some(cut(head.action_seq, head.hash)),
+    // A forked chain is cut where its branches last agree, so no act on either branch
+    // after the fork stands. A second chain from genesis shares nothing: cut at its first
+    // record, so nothing after it stands.
+    ChainStatus::Forked(fork) if fork.fork_seq == 0 => Some(cut(0, fork.first_action)),
+    ChainStatus::Forked(fork) => {
+      let Some(record) = get(fork.first_action, GetOptions::network())? else {
+        return Ok(None);
+      };
+      record
+        .action()
+        .prev_action()
+        .cloned()
+        .map(|previous| cut(fork.fork_seq - 1, previous))
+    }
+    // Otherwise only an unambiguous highest record will do.
+    _ => activity
+      .highest_observed
+      .and_then(|highest| match highest.hash.as_slice() {
+        [only] => Some(cut(highest.action_seq, only.clone())),
+        _ => None,
+      }),
+  })
 }
 
 /// Whether an agent's admin grant may count now, on a founded network: their chain reads
-/// sound, and, once a list exists, the latest list names them. The read-side rule.
-pub fn seat_allowed(agent: &AgentPubKey) -> ExternResult<bool> {
+/// sound, and, once a list exists, the latest list names them. While the lists are
+/// contested, nobody holds a seat by them. The read-side rule.
+fn seat_allowed_in(lists: &Followed, agent: &AgentPubKey) -> ExternResult<bool> {
   if !chain_standing(agent.clone())?.sound() {
     return Ok(false);
   }
-  Ok(match latest_list()? {
+  Ok(match lists.latest() {
     LatestAdminList::NoneYet => true,
     LatestAdminList::One { list, .. } => list.members.contains(agent),
     LatestAdminList::Contested { .. } => false,
@@ -547,27 +729,33 @@ pub fn holds_seat(agent: AgentPubKey) -> ExternResult<bool> {
 /// the cut-off names. Acts after the cut-off, or on another branch, count for nothing.
 #[hdk_extern]
 pub fn act_stands(act: ActionHash) -> ExternResult<bool> {
+  act_stands_in(&followed()?, &act)
+}
+
+/// Whether an act counts: its author's chain is sound and they are on the standing list
+/// (the latest, or while contested the last agreed), or the act comes at or before the
+/// cut-off the followed line recorded when it dropped them, on the branch that cut-off
+/// names. Cut-offs on a rival line are not read.
+fn act_stands_in(lists: &Followed, act: &ActionHash) -> ExternResult<bool> {
   let Some(record) = get(act.clone(), GetOptions::default())? else {
     return Ok(false);
   };
   let author = record.action().author().clone();
   let seq = record.action().action_seq();
-  if let LatestAdminList::One { list, .. } = latest_list()? {
-    if list.members.contains(&author) && chain_standing(author.clone())?.sound() {
-      return Ok(true);
+  match lists.standing() {
+    // Before any list, an act stands while its author's chain is sound, as before lists.
+    None => return Ok(chain_standing(author)?.sound()),
+    Some(list) if list.members.contains(&author) => {
+      return Ok(chain_standing(author)?.sound());
     }
+    Some(_) => {}
   }
-  let cut = admin_lists()?
-    .into_iter()
-    .filter_map(|(_, list)| {
-      list
-        .removed
-        .iter()
-        .find(|cut| cut.agent == author)
-        .map(|cut| (list.number, cut.clone()))
-    })
-    .max_by_key(|(number, _)| *number)
-    .map(|(_, cut)| cut);
+  let cut = lists
+    .line
+    .iter()
+    .rev()
+    .find_map(|(_, list)| list.removed.iter().find(|cut| cut.agent == author))
+    .cloned();
   let Some(cut) = cut else {
     return Ok(false);
   };
@@ -581,7 +769,7 @@ pub fn act_stands(act: ActionHash) -> ExternResult<bool> {
       return Ok(false);
     };
     if step.action().action_seq() <= seq {
-      return Ok(at == act);
+      return Ok(&at == act);
     }
     match step.action().prev_action() {
       Some(previous) => at = previous.clone(),

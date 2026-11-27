@@ -123,6 +123,14 @@ pub struct AdminListBody {
     pub previous: Option<ActionHash>,
 }
 
+/// Mirror of `LatestAdminList` from the administration coordinator (spike for #616).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub enum LatestAdminList {
+    NoneYet,
+    One { hash: ActionHash, list: AdminList },
+    Contested { number: u32 },
+}
+
 /// Mirror of `utils::grants::ADMIN_LIST_PURPOSE`.
 pub const ADMIN_LIST_PURPOSE: &str = "requests-and-offers admin list";
 

@@ -224,9 +224,9 @@ pub fn validate_admin_list(list: &AdminList) -> ExternResult<ValidateCallbackRes
   if previous.number.checked_add(1) != Some(list.number) {
     return invalid(GrantValidationError::ListNotNext);
   }
-  // Signed by one kind or the other, not a mix: `quorum_met` refuses more signatures than
-  // the keys it checks against, so a copy the founders sign to settle a fork carries
-  // their signatures alone.
+  // Either kind of quorum will do. `quorum_met` refuses more signatures than the keys it
+  // checks against, so a list carrying both kinds can be refused: a copy the founders sign
+  // to settle a fork is safest carrying their signatures alone.
   if let Err(reason) = quorum_met(
     &previous.members,
     majority(previous.members.len()),

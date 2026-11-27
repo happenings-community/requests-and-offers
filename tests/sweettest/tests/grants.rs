@@ -3959,15 +3959,19 @@ async fn a_removed_administrator_who_grants_herself_again_holds_no_seat() {
 /// Then the read side. A copy of list 1, written by Mallory, is the same list:
 /// list 1 is still the latest. A rival list 1, signed by Bob and Mallory (a
 /// majority of list 0, since Bob joins her), forks the lists: they are
-/// contested and seat nobody, but an act by a member of list 0, the last list
-/// agreed, still stands. The founders then sign a copy of the honest list 1,
-/// and it is followed again.
+/// contested and seat nobody. While they are, an act stands only if it
+/// stands on both sides: Alice's early act does, and the rival list Mallory
+/// wrote after list 1 dropped her does not. The founders then sign a copy of
+/// the honest list 1, and it is followed again. Last, Alice and Bob name
+/// Mallory again in a list 2: a dropped key stays dropped, and her act after
+/// the cut-off still does not stand.
 ///
 /// **To make it go red:** in `utils/src/grants.rs`, make `majority` return
 /// `n / 2`: Mallory's rival list 1, one of three, is written. Or, in the
 /// administration coordinator, make `same_list` return `false`: the copy
-/// contests the lists. Or make `Followed::standing` return `None` while
-/// contested: Alice's act no longer stands.
+/// contests the lists. Or make `stands_on` accept an act that stands on any
+/// side of a contest: Mallory's rival list stands. Or make it skip the
+/// cut-off for an author the latest list names: named again, her act stands.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_admin_list_needs_a_majority_of_the_list_before_it() {
     let (conductors, cells, mallory, founding, _dna) =
@@ -4087,10 +4091,9 @@ async fn an_admin_list_needs_a_majority_of_the_list_before_it() {
         Some(list0.clone()),
     )
     .await;
-    assert!(
-        publish_list(&conductors[at], &mallory, rival).await.is_ok(),
-        "a majority of list 0 may sign a list 1"
-    );
+    let rival = publish_list(&conductors[at], &mallory, rival)
+        .await
+        .expect("a majority of list 0 may sign a list 1");
     await_consistency_s(60, [alice, bob, &mallory]).await.unwrap();
     assert_eq!(
         latest(&conductors[0], alice).await,
@@ -4100,7 +4103,11 @@ async fn an_admin_list_needs_a_majority_of_the_list_before_it() {
     assert!(!seated(&conductors[0], alice, &a).await, "while contested, nobody holds a seat");
     assert!(
         stands(&conductors[0], alice, &alices_record).await,
-        "but an act of a member of list 0, the last agreed, still stands"
+        "an act Alice made before either side's cut-off still stands"
+    );
+    assert!(
+        !stands(&conductors[0], alice, &rival).await,
+        "an act Mallory made after list 1 dropped her does not, though the rival names her"
     );
 
     // The founders sign the honest list 1, and it is followed again.
@@ -4121,6 +4128,30 @@ async fn an_admin_list_needs_a_majority_of_the_list_before_it() {
     assert!(
         matches!(latest(&conductors[1], bob).await, LatestAdminList::One { list, .. } if list.members == vec![a.clone(), b.clone()]),
         "the side the founders signed is followed"
+    );
+
+    // Alice and Bob name Mallory again in a list 2: a dropped key stays dropped.
+    let again = admin_list(
+        &[(&conductors[0], &a), (&conductors[1], &b)],
+        &dna,
+        2,
+        vec![a.clone(), b.clone(), m.clone()],
+        vec![],
+        Some(list1),
+    )
+    .await;
+    assert!(
+        publish_list(&conductors[0], alice, again).await.is_ok(),
+        "a majority of list 1 writes list 2"
+    );
+    await_consistency_s(60, [alice, bob, &mallory]).await.unwrap();
+    assert!(
+        matches!(latest(&conductors[1], bob).await, LatestAdminList::One { list, .. } if list.number == 2),
+        "list 2 is the latest"
+    );
+    assert!(
+        !stands(&conductors[1], bob, &rival).await,
+        "named again, Mallory's act after her cut-off still does not stand"
     );
 }
 

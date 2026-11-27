@@ -15,7 +15,7 @@ use hdk::prelude::*;
 use utils::{
   errors::{AdministrationError, CommonError},
   grants::{
-    admin_list_tag, admin_lists_anchor, grant_covers, AdminListTag, grant_tag, parse_admin_list_tag, Ability, AdminList, Authority, CanInput, CutOff,
+    admin_list_tag, admin_lists_anchor, founders_signed_list, grant_covers, AdminListTag, grant_tag, parse_admin_list_tag, Ability, AdminList, Authority, CanInput, CutOff,
     FounderSignature, GrantBody, GrantRoleInput, RevokeRolesOfInput, Role, RoleGrant,
     RoleRevocation,
   },
@@ -535,20 +535,10 @@ pub enum LatestAdminList {
 /// Whether the founders' quorum signed this list. Validation checked that a quorum of one
 /// kind or the other signed it; here each founder's signature is checked.
 fn founders_signed(list: &AdminList) -> ExternResult<bool> {
-  let Some(founding) = DnaProperties::get_founding_quorum()? else {
-    return Ok(false);
-  };
-  let body = list.body(dna_info()?.hash);
-  let mut signed: Vec<&AgentPubKey> = Vec::new();
-  for signature in &list.signatures {
-    if founding.keys.contains(&signature.key)
-      && !signed.contains(&&signature.key)
-      && verify_signature(signature.key.clone(), signature.signature.clone(), &body)?
-    {
-      signed.push(&signature.key);
-    }
+  match DnaProperties::get_founding_quorum()? {
+    Some(founding) => founders_signed_list(list, &founding, dna_info()?.hash),
+    None => Ok(false),
   }
-  Ok(signed.len() >= founding.quorum as usize)
 }
 
 /// The line of admin lists this network follows (spike for #616).
@@ -606,7 +596,7 @@ impl Followed {
 /// list, is such a fork, however long it grows.
 fn followed() -> ExternResult<Followed> {
   let mut budget = MAX_LISTS_FOLLOWED;
-  follow(Vec::new(), vec![admin_lists_anchor().into()], &mut budget)
+  follow(Vec::new(), admin_lists_anchor().into(), &mut budget)
 }
 
 /// One list that comes next, as its index link describes it.
@@ -615,26 +605,24 @@ struct Next {
   tag: AdminListTag,
 }
 
-/// The lists that come next after one of `bases`, grouped by content from the index
+/// The lists that come next after the list at `base`, grouped by content from the index
 /// tags alone, with no record fetched. If the founders signed any of them, only the
 /// groups holding a list they signed.
-fn next_lists(bases: &[AnyLinkableHash]) -> ExternResult<Vec<Vec<Next>>> {
+fn next_lists(base: &AnyLinkableHash) -> ExternResult<Vec<Vec<Next>>> {
   let mut groups: Vec<Vec<Next>> = Vec::new();
-  for base in bases {
-    for link in links_from(base.clone(), LinkTypes::AdminLists)? {
-      let (Some(target), Some(tag)) =
-        (link.target.into_action_hash(), parse_admin_list_tag(&link.tag))
-      else {
-        continue;
-      };
-      match groups.iter_mut().find(|group| group[0].tag.content == tag.content) {
-        Some(group) => {
-          if !group.iter().any(|next| next.tag.entry == tag.entry) {
-            group.push(Next { target, tag });
-          }
+  for link in links_from(base.clone(), LinkTypes::AdminLists)? {
+    let (Some(target), Some(tag)) =
+      (link.target.into_action_hash(), parse_admin_list_tag(&link.tag))
+    else {
+      continue;
+    };
+    match groups.iter_mut().find(|group| group[0].tag.content == tag.content) {
+      Some(group) => {
+        if !group.iter().any(|next| next.tag.entry == tag.entry) {
+          group.push(Next { target, tag });
         }
-        None => groups.push(vec![Next { target, tag }]),
       }
+      None => groups.push(vec![Next { target, tag }]),
     }
   }
   if groups
@@ -660,13 +648,13 @@ fn read_group(group: &[Next]) -> ExternResult<Option<(ActionHash, AdminList)>> {
 
 fn follow(
   mut line: Vec<(ActionHash, AdminList)>,
-  // Where the lists that come next are indexed: the anchor, then the entries of every
-  // copy of the list followed so far.
-  mut bases: Vec<AnyLinkableHash>,
+  // Where the lists that come next are indexed: the anchor, then the content of the list
+  // followed so far, which every copy of it shares.
+  mut base: AnyLinkableHash,
   budget: &mut usize,
 ) -> ExternResult<Followed> {
   loop {
-    let groups = next_lists(&bases)?;
+    let groups = next_lists(&base)?;
     if groups.len() > *budget {
       return Ok(Followed {
         line,
@@ -675,11 +663,10 @@ fn follow(
       });
     }
     *budget -= groups.len();
-    let mut sides: Vec<((ActionHash, AdminList), Vec<AnyLinkableHash>)> = Vec::new();
+    let mut sides: Vec<((ActionHash, AdminList), AnyLinkableHash)> = Vec::new();
     for group in &groups {
       if let Some(read) = read_group(group)? {
-        let entries = group.iter().map(|next| next.tag.entry.clone().into()).collect();
-        sides.push((read, entries));
+        sides.push((read, group[0].tag.content.clone().into()));
       }
     }
     match sides.len() {
@@ -691,17 +678,17 @@ fn follow(
         })
       }
       1 => {
-        let (read, entries) = sides.remove(0);
+        let (read, content) = sides.remove(0);
         line.push(read);
-        bases = entries;
+        base = content;
       }
       _ => {
         let number = sides[0].0 .1.number;
         let mut each = Vec::new();
-        for (read, entries) in sides {
+        for (read, content) in sides {
           let mut own = line.clone();
           own.push(read);
-          each.push(follow(own, entries, budget)?);
+          each.push(follow(own, content, budget)?);
         }
         return Ok(Followed {
           line,
@@ -729,8 +716,9 @@ pub fn publish_admin_list(list: AdminList) -> ExternResult<ActionHash> {
   let base: AnyLinkableHash = match &list.previous {
     None => admin_lists_anchor().into(),
     Some(previous) => get(previous.clone(), GetOptions::network())?
-      .and_then(|record| record.action().entry_hash().cloned())
+      .and_then(|record| record.entry().to_app_option::<AdminList>().ok().flatten())
       .ok_or(CommonError::RecordNotFound("the list this one follows".to_string()))?
+      .content()?
       .into(),
   };
   let tag = admin_list_tag(&AdminListTag {

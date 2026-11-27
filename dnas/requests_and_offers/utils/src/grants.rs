@@ -540,6 +540,27 @@ impl AdminList {
   }
 }
 
+/// Whether the founders' quorum signed this list: that many founding keys each signed its
+/// body validly. One function for validation and the coordinator, so the flag a link
+/// carries is the flag validation expects.
+pub fn founders_signed_list(
+  list: &AdminList,
+  founding: &crate::dna_properties::FoundingQuorum,
+  dna_hash: DnaHash,
+) -> ExternResult<bool> {
+  let body = list.body(dna_hash);
+  let mut signed: Vec<&AgentPubKey> = Vec::new();
+  for signature in &list.signatures {
+    if founding.keys.contains(&signature.key)
+      && !signed.contains(&&signature.key)
+      && verify_signature(signature.key.clone(), signature.signature.clone(), &body)?
+    {
+      signed.push(&signature.key);
+    }
+  }
+  Ok(signed.len() >= founding.quorum as usize)
+}
+
 /// The parts of an admin list link's tag, each checked by validation.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AdminListTag {

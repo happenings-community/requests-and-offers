@@ -791,6 +791,9 @@ pub enum GrantValidationError {
   #[error("an admin list carries its signatures in key order, each key once")]
   ListSignaturesOutOfOrder,
 
+  #[error("every signature on an admin list is valid and from a key that may sign it")]
+  ListSignatureNotValid,
+
   #[error("an admin list names each administrator once")]
   ListMemberTwice,
 
@@ -1403,6 +1406,10 @@ mod validation_reason_tests {
     reads(
       G::ListSignaturesOutOfOrder,
       "an admin list carries its signatures in key order, each key once",
+    );
+    reads(
+      G::ListSignatureNotValid,
+      "every signature on an admin list is valid and from a key that may sign it",
     );
     reads(
       G::ListEmpty,

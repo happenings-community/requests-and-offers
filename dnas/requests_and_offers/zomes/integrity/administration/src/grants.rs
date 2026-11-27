@@ -8,7 +8,7 @@
 use hdi::prelude::*;
 use utils::errors::{invalid, GrantValidationError};
 use utils::grants::{
-  admin_list_tag, admin_lists_anchor, AdminListTag, grant_from_tag, load_admin_list, load_admin_list_record,
+  admin_list_tag, admin_lists_anchor, founders_signed_list, AdminListTag, grant_from_tag, load_admin_list, load_admin_list_record,
   load_grant, load_revocation, majority,
   may_grant, quorum_met, role_available, root_is_valid, scope_fits, stewarding_present, AdminList,
   Authority, FoundingSeat, Role, RoleGrant, RoleRevocation, FOUNDING_SEAT_PURPOSE,
@@ -208,43 +208,81 @@ pub fn validate_admin_list(list: &AdminList) -> ExternResult<ValidateCallbackRes
   {
     return invalid(GrantValidationError::FoundingKeySeated);
   }
-  let body = list.body(dna_info()?.hash);
-  let verify = |key: &AgentPubKey, signature: &Signature| {
-    verify_signature(key.clone(), signature.clone(), &body)
-  };
-  let Some(previous_hash) = &list.previous else {
-    if list.number != 0 {
-      return invalid(GrantValidationError::ListNeedsPrevious);
-    }
-    if !list.removed.is_empty() {
-      return invalid(GrantValidationError::CutOffNotRemoved);
-    }
-    return match quorum_met(&founding.keys, founding.quorum, &list.signatures, verify)? {
-      Ok(()) => Ok(ValidateCallbackResult::Valid),
-      Err(reason) => invalid(reason),
+  let (previous, signers, needed): (Option<AdminList>, Vec<AgentPubKey>, u8) =
+    match &list.previous {
+      None => {
+        if list.number != 0 {
+          return invalid(GrantValidationError::ListNeedsPrevious);
+        }
+        if !list.removed.is_empty() {
+          return invalid(GrantValidationError::CutOffNotRemoved);
+        }
+        (None, Vec::new(), 0)
+      }
+      Some(previous_hash) => {
+        if list.number == 0 {
+          return invalid(GrantValidationError::FirstListHasPrevious);
+        }
+        let Some((previous, _)) = load_admin_list(previous_hash)? else {
+          return invalid(GrantValidationError::NotAnAdminList);
+        };
+        if previous.number.checked_add(1) != Some(list.number) {
+          return invalid(GrantValidationError::ListNotNext);
+        }
+        let needed = majority(previous.members.len());
+        let signers = previous.members.clone();
+        (Some(previous), signers, needed)
+      }
     };
-  };
-  if list.number == 0 {
-    return invalid(GrantValidationError::FirstListHasPrevious);
+  // Signed by a majority of the list before, or by the founders' quorum (only they sign a
+  // first list). Every signature must verify and come from one of those keys, so nobody
+  // can make another copy of a list by adding a signature that was never given.
+  let may_sign = signers.len() + founding.keys.len();
+  if list.signatures.len() > may_sign {
+    return invalid(GrantValidationError::TooManySignatures {
+      got: list.signatures.len(),
+      keys: may_sign,
+    });
   }
-  let Some((previous, _)) = load_admin_list(previous_hash)? else {
-    return invalid(GrantValidationError::NotAnAdminList);
-  };
-  if previous.number.checked_add(1) != Some(list.number) {
-    return invalid(GrantValidationError::ListNotNext);
-  }
-  // Either kind of quorum will do. `quorum_met` refuses more signatures than the keys it
-  // checks against, so a list carrying both kinds can be refused: a copy the founders sign
-  // to settle a fork is safest carrying their signatures alone.
-  if let Err(reason) = quorum_met(
-    &previous.members,
-    majority(previous.members.len()),
-    &list.signatures,
-    verify,
-  )? {
-    if quorum_met(&founding.keys, founding.quorum, &list.signatures, verify)?.is_err() {
-      return invalid(reason);
+  let body = list.body(dna_info()?.hash);
+  let (mut by_members, mut by_founders, mut stray) = (0usize, 0usize, false);
+  for signature in &list.signatures {
+    let member = signers.contains(&signature.key);
+    let founder = founding.keys.contains(&signature.key);
+    if !(member || founder)
+      || !verify_signature(signature.key.clone(), signature.signature.clone(), &body)?
+    {
+      stray = true;
+      continue;
     }
+    if member {
+      by_members += 1;
+    }
+    if founder {
+      by_founders += 1;
+    }
+  }
+  let by_founders_enough = by_founders >= founding.quorum as usize;
+  let Some(previous) = previous else {
+    if !by_founders_enough {
+      return invalid(GrantValidationError::BelowQuorum {
+        got: by_founders,
+        needed: founding.quorum,
+      });
+    }
+    if stray {
+      return invalid(GrantValidationError::ListSignatureNotValid);
+    }
+    return Ok(ValidateCallbackResult::Valid);
+  };
+  if by_members < needed as usize && !by_founders_enough {
+    return invalid(GrantValidationError::BelowQuorum {
+      got: by_members,
+      needed,
+    });
+  }
+  if stray {
+    return invalid(GrantValidationError::ListSignatureNotValid);
   }
   let dropped: Vec<&AgentPubKey> = previous
     .members
@@ -271,8 +309,8 @@ pub fn validate_admin_list(list: &AdminList) -> ExternResult<ValidateCallbackRes
 }
 
 /// A link to an admin list is indexed under the list it follows: the fixed anchor for a
-/// first list, otherwise the entry hash of the list it names, so every copy of that list
-/// shares one index. Its author is the list's author, and its tag says truly whether the
+/// first list, otherwise the content hash of the list it names, so every copy of that
+/// list, whatever its signatures, shares one index. Its author is the list's author, and its tag says truly whether the
 /// founders' quorum signed the list, and what its entry and its content hash to.
 pub fn validate_admin_list_link(
   link_author: &AgentPubKey,
@@ -291,8 +329,8 @@ pub fn validate_admin_list_link(
   }
   let expected: AnyLinkableHash = match &list.previous {
     None => admin_lists_anchor().into(),
-    Some(previous) => match load_admin_list_record(previous)? {
-      Some((_, _, previous_entry)) => previous_entry.into(),
+    Some(previous) => match load_admin_list(previous)? {
+      Some((previous_list, _)) => previous_list.content()?.into(),
       None => return invalid(GrantValidationError::AdminListLink),
     },
   };
@@ -302,11 +340,7 @@ pub fn validate_admin_list_link(
   let Some(founding) = DnaProperties::get_founding_quorum()? else {
     return invalid(GrantValidationError::NoFoundingKeys);
   };
-  let body = list.body(dna_info()?.hash);
-  let verify = |key: &AgentPubKey, signature: &Signature| {
-    verify_signature(key.clone(), signature.clone(), &body)
-  };
-  let by_founders = quorum_met(&founding.keys, founding.quorum, &list.signatures, verify)?.is_ok();
+  let by_founders = founders_signed_list(&list, &founding, dna_info()?.hash)?;
   let expected = AdminListTag {
     by_founders,
     entry,

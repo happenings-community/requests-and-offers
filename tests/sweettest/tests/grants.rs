@@ -3953,8 +3953,9 @@ async fn a_removed_administrator_who_grants_herself_again_holds_no_seat() {
 /// where list 0 names Alice, Bob and Mallory, and list 1 (signed by Alice and
 /// Bob) drops Mallory, each of these is refused: Mallory alone signing a list 2
 /// that puts her back; Mallory alone signing a rival list 1; one founder alone
-/// signing a list 0; Alice and Bob's signatures out of key order; Alice and
-/// Bob dropping Bob with no cut-off; and dropping him with a cut-off that names
+/// signing a list 0; Alice and Bob's signatures out of key order; a copy of
+/// list 1 that Mallory pads with a junk signature; Alice and Bob dropping Bob
+/// with no cut-off; and dropping him with a cut-off that names
 /// a record of Alice's.
 ///
 /// Then the read side. A copy of list 1, written by Mallory, is the same list:
@@ -4065,6 +4066,19 @@ async fn an_admin_list_needs_a_majority_of_the_list_before_it() {
     .await;
     reordered.signatures.reverse();
     refused(&publish_list(&conductors[0], alice, reordered).await, "in key order", "signatures out of key order");
+    // A copy of list 1 with a signature Mallory never had: a junk one under her key.
+    let mut padded = admin_list(
+        &[(&conductors[0], &a), (&conductors[1], &b)],
+        &dna,
+        1,
+        vec![a.clone(), b.clone()],
+        vec![cut.clone()],
+        Some(list0.clone()),
+    )
+    .await;
+    padded.signatures.push(FounderSignature { key: m.clone(), signature: Signature([0; 64]) });
+    padded.signatures.sort_by(|x, y| x.key.cmp(&y.key));
+    refused(&publish_list(&conductors[at], &mallory, padded).await, "every signature on an admin list is valid", "a copy padded with a junk signature");
     let no_cut = admin_list(
         &[(&conductors[0], &a), (&conductors[1], &b)],
         &dna,

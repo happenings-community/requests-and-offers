@@ -108,7 +108,7 @@ pub fn live_administrators() -> ExternResult<HashSet<AgentPubKey>> {
       continue;
     };
     let grant = grant_at(&hash)?;
-    if grant.parsed_role() != Ok(Role::Admin) || grant.scope.is_some() || holders.contains(&grant.holder) {
+    if grant.parsed_role() != Ok(Role::Admin) || grant.scope.is_some() {
       continue;
     }
     if !is_revoked(&hash)? {
@@ -469,10 +469,11 @@ pub fn chain_standing(agent: AgentPubKey) -> ExternResult<ChainStanding> {
 }
 
 /// Whether a grant still stands on what authorised it (spike for #616). Walk up the
-/// chain of grants to the first one made on an admin's authority: that act must stand
+/// chain of grants: every grant made on an admin's authority must stand
 /// (`act_stands_in`), so an administrator removed with a cut-off cannot pass authority on
-/// through a grant she made later, however many steps below it. A grant above that cannot
-/// be fetched counts as not standing. The lists are read only if an admin act is found.
+/// through a grant she made later, however many steps below it, and an administrator's
+/// grant counts only while the grant that made her one does. A grant above that cannot be
+/// fetched counts as not standing. The lists are read only if an admin act is found.
 fn stands_on_its_authority(
   lists: &mut Option<Followed>,
   hash: &ActionHash,
@@ -486,8 +487,8 @@ fn stands_on_its_authority(
     let Ok(above) = grant_at(parent) else {
       return Ok(false);
     };
-    if above.parsed_role() == Ok(Role::Admin) {
-      return act_stands_in(loaded(lists)?, &at);
+    if above.parsed_role() == Ok(Role::Admin) && !act_stands_in(loaded(lists)?, &at)? {
+      return Ok(false);
     }
     at = parent.clone();
     current = above;
@@ -522,9 +523,14 @@ pub enum LatestAdminList {
   },
 }
 
-fn admin_lists() -> ExternResult<Vec<(ActionHash, AdminList)>> {
+/// Every admin list, or `None` when there are more than a check will read.
+fn admin_lists() -> ExternResult<Option<Vec<(ActionHash, AdminList)>>> {
+  let links = links_from(admin_lists_anchor(), LinkTypes::AdminLists)?;
+  if links.len() > MAX_ADMIN_LISTS {
+    return Ok(None);
+  }
   let mut lists = Vec::new();
-  for link in links_from(admin_lists_anchor(), LinkTypes::AdminLists)? {
+  for link in links {
     let Some(hash) = link.target.into_action_hash() else {
       continue;
     };
@@ -536,13 +542,18 @@ fn admin_lists() -> ExternResult<Vec<(ActionHash, AdminList)>> {
       lists.push((hash, list));
     }
   }
-  Ok(lists)
+  Ok(Some(lists))
 }
 
 /// Two lists that follow the same list say the same thing: a copy of a list is the same
-/// list. Which copy of the list before each one names does not matter, since copies agree.
+/// list. Which copy of the list before each one names does not matter, since copies agree,
+/// nor does the order members are named in. Cut-offs must match exactly, since they decide
+/// which acts stand.
 fn same_list(a: &AdminList, b: &AdminList) -> bool {
-  a.number == b.number && a.members == b.members && a.removed == b.removed
+  fn set(list: &AdminList) -> HashSet<&AgentPubKey> {
+    list.members.iter().collect()
+  }
+  a.number == b.number && set(a) == set(b) && a.removed == b.removed
 }
 
 /// Whether the founders' quorum signed this list. Validation checked that a quorum of one
@@ -571,10 +582,24 @@ struct Followed {
   /// Where two different lists follow the last list of the line, the number at which
   /// they do and each side followed on down as a line of its own.
   contest: Option<(u32, Vec<Followed>)>,
+  /// More lists than a check will read or follow: then nobody holds a seat by the lists,
+  /// and no act resting on an administrator stands. Failing closed, an attacker who
+  /// writes lists without end can stop administration, never take it.
+  over_budget: bool,
 }
+
+/// The most admin lists a check reads, and the most it follows down the tree, contests
+/// included. Spike values.
+const MAX_ADMIN_LISTS: usize = 256;
+const MAX_LISTS_FOLLOWED: usize = 128;
 
 impl Followed {
   fn latest(&self) -> LatestAdminList {
+    if self.over_budget {
+      return LatestAdminList::Contested {
+        number: self.line.len() as u32,
+      };
+    }
     match (&self.contest, self.line.last()) {
       (Some((number, _)), _) => LatestAdminList::Contested { number: *number },
       (None, Some((hash, list))) => LatestAdminList::One {
@@ -585,12 +610,12 @@ impl Followed {
     }
   }
 
-  /// The cut-off the latest list on this line that dropped the agent recorded for them.
+  /// The cut-off the first list on this line to drop the agent recorded for them. A key
+  /// dropped twice is held to the first: nothing it did after that stands.
   fn cut_off_of(&self, agent: &AgentPubKey) -> Option<&CutOff> {
     self
       .line
       .iter()
-      .rev()
       .find_map(|(_, list)| list.removed.iter().find(|cut| &cut.agent == agent))
   }
 }
@@ -605,7 +630,15 @@ impl Followed {
 /// limit of this spike. A rival line, started from an old list by a majority of that
 /// list, is such a fork, however long it grows.
 fn followed() -> ExternResult<Followed> {
-  follow(&admin_lists()?, Vec::new(), None)
+  let Some(lists) = admin_lists()? else {
+    return Ok(Followed {
+      line: Vec::new(),
+      contest: None,
+      over_budget: true,
+    });
+  };
+  let mut budget = MAX_LISTS_FOLLOWED;
+  follow(&lists, Vec::new(), None, &mut budget)
 }
 
 fn follow(
@@ -613,6 +646,7 @@ fn follow(
   mut line: Vec<(ActionHash, AdminList)>,
   // The records of the list followed so far: the first lists have none.
   mut parents: Option<Vec<ActionHash>>,
+  budget: &mut usize,
 ) -> ExternResult<Followed> {
   loop {
     let children: Vec<&(ActionHash, AdminList)> = lists
@@ -627,8 +661,17 @@ fn follow(
       return Ok(Followed {
         line,
         contest: None,
+        over_budget: false,
       });
     };
+    if children.len() > *budget {
+      return Ok(Followed {
+        line,
+        contest: None,
+        over_budget: true,
+      });
+    }
+    *budget -= children.len();
     let number = first.1.number;
     let mut sides: Vec<Vec<&(ActionHash, AdminList)>> = Vec::new();
     for child in &children {
@@ -659,11 +702,12 @@ fn follow(
           let mut own = line.clone();
           own.push(side[0].clone());
           let records = side.iter().map(|(hash, _)| hash.clone()).collect();
-          each.push(follow(lists, own, Some(records))?);
+          each.push(follow(lists, own, Some(records), budget)?);
         }
         return Ok(Followed {
           line,
           contest: Some((number, each)),
+          over_budget: false,
         });
       }
     };
@@ -791,6 +835,9 @@ fn stands_on(
   seq: u32,
   sound: &mut Option<bool>,
 ) -> ExternResult<bool> {
+  if lists.over_budget {
+    return Ok(false);
+  }
   if let Some((_, sides)) = &lists.contest {
     for side in sides {
       if !stands_on(side, act, author, seq, sound)? {
@@ -813,24 +860,19 @@ fn stands_on(
   })
 }
 
-/// Whether an act at `seq` is the cut-off or one of its ancestors: walk back from the
-/// cut-off to the act's position. One fetch per record walked.
+/// Whether an act at `seq` is the cut-off or one of its ancestors: one query to the
+/// author's activity authorities for the records from the cut-off back to the act's
+/// position. If they cannot answer, the act does not stand.
 fn at_or_before(cut: &CutOff, act: &ActionHash, seq: u32) -> ExternResult<bool> {
   if seq > cut.seq {
     return Ok(false);
   }
-  let mut at = cut.action.clone();
-  loop {
-    let Some(step) = get(at.clone(), GetOptions::default())? else {
-      return Ok(false);
-    };
-    if step.action().action_seq() <= seq {
-      return Ok(&at == act);
-    }
-    match step.action().prev_action() {
-      Some(previous) => at = previous.clone(),
-      None => return Ok(false),
-    }
-  }
+  let filter = ChainFilter::take(cut.action.clone(), cut.seq - seq + 1);
+  let Ok(activity) = must_get_agent_activity(cut.agent.clone(), filter) else {
+    return Ok(false);
+  };
+  Ok(activity.iter().any(|record| {
+    record.action.hashed.content.action_seq() == seq && &record.action.hashed.hash == act
+  }))
 }
 

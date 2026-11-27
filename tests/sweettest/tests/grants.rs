@@ -3514,20 +3514,45 @@ async fn in_holochain_0_7_0_restore_from_dht_still_runs_genesis() {
 /// again there, from the earlier record, as someone restoring a backup while
 /// offline might. That data then goes online. Bob sees her chain as forked, a
 /// warrant against her is held (by Bob or an authority he asks), and Bob has
-/// blocked her.
+/// blocked her. Alice and Bob were seated by the founders, and the founders'
+/// list 0 names both: once her chain reads as forked, Alice holds no seat
+/// though the list still names her, and Bob keeps his.
 ///
 /// This is the hazard in backing up by copying app data: a copy older than the
 /// last write must never be used to write. It is also the branch fork the
 /// design leaves to Holochain to warrant.
 ///
 /// **To make it go red:** in `zomes/coordinator/administration/src/grants.rs`,
-/// make `chain_standing` return `warrants: 0`.
+/// make `chain_standing` return `warrants: 0`; or make `seat_allowed` skip
+/// its `chain_standing` check: Alice still holds a seat.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_stale_copy_of_a_members_data_written_to_offline_is_warranted() {
-    let (mut conductors, cells, _mallory, _founding, _dna) =
+    let (mut conductors, cells, _mallory, founding, _dna) =
         setup_a_founded_network_with_dna(2, 3, 2).await;
     let (alice, bob) = (cells[0].clone(), cells[1].clone());
-    await_consistency_s(30, [&alice, &bob]).await.unwrap();
+    let dna = alice.cell_id().dna_hash().clone();
+    let until = hours_from_now(1);
+    for (i, cell) in [(0, &alice), (1, &bob)] {
+        let signatures = vec![
+            founder_signs(&conductors[0], &founding[0], cell.agent_pubkey(), &dna, until).await,
+            founder_signs(&conductors[0], &founding[1], cell.agent_pubkey(), &dna, until).await,
+        ];
+        let seat = take_seat(&conductors[i], cell, &signatures, until).await;
+        assert!(seat.is_ok(), "the founders seat each; got {seat:?}");
+    }
+    let list0 = admin_list(
+        &[(&conductors[0], &founding[0]), (&conductors[0], &founding[1])],
+        &dna,
+        0,
+        vec![alice.agent_pubkey().clone(), bob.agent_pubkey().clone()],
+        vec![],
+        None,
+    )
+    .await;
+    let list0 = publish_list(&conductors[1], &bob, list0).await;
+    assert!(list0.is_ok(), "the founders' list 0 is written; got {list0:?}");
+    await_consistency_s(60, [&alice, &bob]).await.unwrap();
+    assert!(seated(&conductors[1], &bob, alice.agent_pubkey()).await, "on list 0, Alice holds a seat");
 
     // The copy, taken while Alice's conductor is stopped.
     let copy = std::env::temp_dir().join(format!("ro-stale-copy-{}", Timestamp::now().as_micros()));
@@ -3582,6 +3607,11 @@ async fn a_stale_copy_of_a_members_data_written_to_offline_is_warranted() {
     assert!(after.forked, "Bob sees Alice's chain as forked; got {after:?}");
     assert!(after.warrants > 0, "a warrant against Alice is held; got {after:?}");
     assert!(blocked, "Bob blocks Alice");
+    assert!(
+        !seated(&conductors[1], &bob, alice.agent_pubkey()).await,
+        "forked, Alice holds no seat, though list 0 names her"
+    );
+    assert!(seated(&conductors[1], &bob, bob.agent_pubkey()).await, "Bob keeps his seat");
 }
 
 /// A conductor sharing `keys_from`'s keystore, on a network of its own: it can
@@ -3673,6 +3703,311 @@ fn empty_folder(folder: &std::path::Path) {
             std::fs::remove_file(&path).expect("the file goes");
         }
     }
+}
+
+/// The last gap: a removed administrator who grants herself again. Alice, Bob
+/// and Mallory are seated by the founders, and the founders' list 0 names all
+/// three. Mallory, still seated, grants Alice the member role. Alice revokes
+/// Mallory's seat, and Alice and Bob, a majority of list 0, sign list 1 without
+/// her, with a cut-off at how far her chain had reached as Alice saw it.
+///
+/// Mallory, with a modified client, then writes herself an admin grant resting
+/// on her revoked seat, indexes it under her key, and grants Bob the member
+/// role on the same seat. Validation accepts all of it: it cannot see a
+/// revocation, as before. But an admin grant on a founded network counts only
+/// while its holder is on the latest list, so honest apps now refuse her: `can`
+/// returns nothing for her, where without lists it returned the fresh grant
+/// (`a_removed_administrator_with_a_modified_client`). Her grant to Alice, made
+/// before the cut-off, still stands; her grant to Bob, after it, does not.
+///
+/// **To make it go red:** in `zomes/coordinator/administration/src/grants.rs`,
+/// make `seat_allowed` return `true` once the chain is sound: Mallory holds a
+/// seat again. Or make `act_stands` skip the `seq > cut.seq` check: her late
+/// grant stands.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_removed_administrator_who_grants_herself_again_holds_no_seat() {
+    let (conductors, cells, mallory, founding, _dna) =
+        setup_a_founded_network_with_dna(2, 3, 2).await;
+    let (alice, bob) = (&cells[0], &cells[1]);
+    let at = conductors.len() - 1;
+    let keys = &conductors[0];
+    let dna = alice.cell_id().dna_hash().clone();
+    let until = hours_from_now(1);
+    let (a, b, m) = (
+        alice.agent_pubkey().clone(),
+        bob.agent_pubkey().clone(),
+        mallory.agent_pubkey().clone(),
+    );
+
+    let mut seats = Vec::new();
+    for (conductor, cell) in [(&conductors[0], alice), (&conductors[1], bob), (&conductors[at], &mallory)] {
+        let signatures = vec![
+            founder_signs(keys, &founding[0], cell.agent_pubkey(), &dna, until).await,
+            founder_signs(keys, &founding[1], cell.agent_pubkey(), &dna, until).await,
+        ];
+        let seat = take_seat(conductor, cell, &signatures, until).await;
+        assert!(seat.is_ok(), "the founders seat each; got {seat:?}");
+        seats.push(seat.unwrap());
+    }
+    await_consistency_s(60, [alice, bob, &mallory]).await.unwrap();
+
+    let list0 = admin_list(
+        &[(keys, &founding[0]), (keys, &founding[1])],
+        &dna,
+        0,
+        vec![a.clone(), b.clone(), m.clone()],
+        vec![],
+        None,
+    )
+    .await;
+    let list0 = publish_list(&conductors[1], bob, list0).await;
+    assert!(list0.is_ok(), "the founders' list 0 is written; got {list0:?}");
+    await_consistency_s(60, [alice, bob, &mallory]).await.unwrap();
+    assert!(seated(&conductors[0], alice, &m).await, "on list 0, Mallory holds a seat");
+
+    // Before her removal, Mallory grants Alice the member role.
+    let early: ActionHash = conductors[at]
+        .call(
+            &mallory.zome("administration"),
+            "grant_role",
+            serde_json::json!({ "role": "member", "holder": a, "scope": null }),
+        )
+        .await;
+    await_consistency_s(60, [alice, bob, &mallory]).await.unwrap();
+
+    // Alice revokes Mallory's seat; Alice and Bob sign list 1 without her.
+    let revoked: Result<ActionHash, String> = reason(
+        conductors[0]
+            .call_fallible(
+                &alice.zome("administration"),
+                "revoke_role",
+                serde_json::json!({ "grant": seats[2], "reason": "removed" }),
+            )
+            .await,
+    );
+    assert!(revoked.is_ok(), "Alice revokes Mallory's seat; got {revoked:?}");
+    let cut: Option<CutOff> = conductors[0]
+        .call(&alice.zome("administration"), "cut_off_for", m.clone())
+        .await;
+    let cut = cut.expect("Alice sees how far Mallory's chain has reached");
+    let list1 = admin_list(
+        &[(&conductors[0], &a), (&conductors[1], &b)],
+        &dna,
+        1,
+        vec![a.clone(), b.clone()],
+        vec![cut.clone()],
+        Some(list0.unwrap()),
+    )
+    .await;
+    let list1 = publish_list(&conductors[0], alice, list1).await;
+    assert!(list1.is_ok(), "a majority of list 0 writes list 1; got {list1:?}");
+    await_consistency_s(60, [alice, bob, &mallory]).await.unwrap();
+
+    // Mallory's modified client: a fresh admin grant on her revoked seat, indexed
+    // under her key, and a member grant to Bob on the same seat.
+    let administration = zome_index(&conductors[at], &mallory, "administration_integrity").await;
+    let fresh = forge_entry(
+        &conductors[at],
+        &mallory,
+        administration,
+        ROLE_GRANT,
+        RoleGrant {
+            role: "admin".to_string(),
+            holder: m.clone(),
+            scope: None,
+            authority: Authority::Grant(seats[2].clone()),
+        },
+    )
+    .await
+    .expect("validation cannot see the revocation, so the grant is written");
+    forge_link(
+        &conductors[at],
+        &mallory,
+        m.clone().into(),
+        fresh.clone().into(),
+        administration,
+        AGENT_GRANTS_LINK,
+        fresh.get_raw_39().to_vec(),
+    )
+    .await
+    .expect("the index link carries a valid grant written by its author");
+    let late = forge_entry(
+        &conductors[at],
+        &mallory,
+        administration,
+        ROLE_GRANT,
+        RoleGrant {
+            role: "member".to_string(),
+            holder: b.clone(),
+            scope: None,
+            authority: Authority::Grant(seats[2].clone()),
+        },
+    )
+    .await
+    .expect("and a grant to Bob on the revoked seat is written too");
+    await_consistency_s(60, [alice, bob, &mallory]).await.unwrap();
+
+    assert!(!seated(&conductors[0], alice, &m).await, "off the latest list, Mallory holds no seat");
+    assert_eq!(
+        admin_grant_of(&conductors[0], alice, &m).await,
+        None,
+        "`can` no longer returns her fresh grant"
+    );
+    assert!(seated(&conductors[0], alice, &a).await, "Alice holds her seat");
+    assert!(seated(&conductors[1], bob, &b).await, "Bob holds his seat");
+    assert!(stands(&conductors[1], bob, &early).await, "her grant made before the cut-off stands");
+    assert!(!stands(&conductors[1], bob, &late).await, "her grant made after it does not");
+    assert!(!stands(&conductors[1], bob, &fresh).await, "nor does the grant she made herself");
+    let _ = cut;
+}
+
+/// A list needs a majority of the list before it, signing a list bound to this
+/// network, and every member it drops needs a genuine cut-off. On a network
+/// where list 0 names Alice, Bob and Mallory, and list 1 (signed by Alice and
+/// Bob) drops Mallory, each of these is refused: Mallory alone signing a list 2
+/// that puts her back; Mallory alone signing a rival list 1; one founder alone
+/// signing a list 0; Alice and Bob dropping Bob with no cut-off; and dropping
+/// him with a cut-off that names a record of Alice's.
+///
+/// **To make it go red:** in `utils/src/grants.rs`, make `majority` return
+/// `n / 2`: Mallory's rival list 1, one of three, is written.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_admin_list_needs_a_majority_of_the_list_before_it() {
+    let (conductors, cells, mallory, founding, _dna) =
+        setup_a_founded_network_with_dna(2, 3, 2).await;
+    let (alice, bob) = (&cells[0], &cells[1]);
+    let at = conductors.len() - 1;
+    let keys = &conductors[0];
+    let dna = alice.cell_id().dna_hash().clone();
+    let (a, b, m) = (
+        alice.agent_pubkey().clone(),
+        bob.agent_pubkey().clone(),
+        mallory.agent_pubkey().clone(),
+    );
+    let first: Record = conductors[0]
+        .call(&alice.zome("users_organizations"), "create_user", sample_user("Alice"))
+        .await;
+    let alices_record = first.signed_action.hashed.hash.clone();
+
+    let list0 = admin_list(
+        &[(keys, &founding[0]), (keys, &founding[1])],
+        &dna,
+        0,
+        vec![a.clone(), b.clone(), m.clone()],
+        vec![],
+        None,
+    )
+    .await;
+    let list0 = publish_list(&conductors[1], bob, list0).await.expect("the founders' list 0");
+    await_consistency_s(60, [alice, bob, &mallory]).await.unwrap();
+    let cut: CutOff = conductors[1]
+        .call::<_, Option<CutOff>>(&bob.zome("administration"), "cut_off_for", m.clone())
+        .await
+        .expect("Bob sees how far Mallory's chain has reached");
+    let list1 = admin_list(
+        &[(&conductors[0], &a), (&conductors[1], &b)],
+        &dna,
+        1,
+        vec![a.clone(), b.clone()],
+        vec![cut],
+        Some(list0.clone()),
+    )
+    .await;
+    let list1 = publish_list(&conductors[1], bob, list1).await.expect("list 1, signed by Alice and Bob");
+    await_consistency_s(60, [alice, bob, &mallory]).await.unwrap();
+
+    let back = admin_list(
+        &[(&conductors[at], &m)],
+        &dna,
+        2,
+        vec![a.clone(), b.clone(), m.clone()],
+        vec![],
+        Some(list1.clone()),
+    )
+    .await;
+    refused(&publish_list(&conductors[at], &mallory, back).await, "below its quorum: 0 valid, 2 needed", "Mallory alone putting herself back");
+    let rival = admin_list(
+        &[(&conductors[at], &m)],
+        &dna,
+        1,
+        vec![a.clone(), b.clone(), m.clone()],
+        vec![],
+        Some(list0.clone()),
+    )
+    .await;
+    refused(&publish_list(&conductors[at], &mallory, rival).await, "below its quorum: 1 valid, 2 needed", "Mallory alone signing a rival list 1");
+    let one_founder = admin_list(&[(keys, &founding[0])], &dna, 0, vec![m.clone()], vec![], None).await;
+    refused(&publish_list(&conductors[at], &mallory, one_founder).await, "below its quorum: 1 valid, 2 needed", "one founder alone signing a list 0");
+    let no_cut = admin_list(
+        &[(&conductors[0], &a), (&conductors[1], &b)],
+        &dna,
+        2,
+        vec![a.clone()],
+        vec![],
+        Some(list1.clone()),
+    )
+    .await;
+    refused(&publish_list(&conductors[0], alice, no_cut).await, "records a cut-off for each administrator it drops", "dropping Bob with no cut-off");
+    let false_cut = admin_list(
+        &[(&conductors[0], &a), (&conductors[1], &b)],
+        &dna,
+        2,
+        vec![a.clone()],
+        vec![CutOff { agent: b.clone(), seq: 0, action: alices_record }],
+        Some(list1.clone()),
+    )
+    .await;
+    refused(&publish_list(&conductors[0], alice, false_cut).await, "names a record its administrator wrote", "a cut-off naming a record of Alice's");
+}
+
+/// An admin list, signed by each `(conductor holding the key, signer)`.
+async fn admin_list(
+    signers: &[(&SweetConductor, &AgentPubKey)],
+    dna: &DnaHash,
+    number: u32,
+    members: Vec<AgentPubKey>,
+    removed: Vec<CutOff>,
+    previous: Option<ActionHash>,
+) -> AdminList {
+    let body = AdminListBody {
+        dna_hash: dna.clone(),
+        purpose: ADMIN_LIST_PURPOSE.to_string(),
+        number,
+        members: members.clone(),
+        removed: removed.clone(),
+        previous: previous.clone(),
+    };
+    let bytes = holochain_serialized_bytes::encode(&body).expect("the list serialises");
+    let mut signatures = Vec::new();
+    for (conductor, signer) in signers {
+        let signature = conductor
+            .keystore()
+            .sign((*signer).clone(), bytes.clone().into())
+            .await
+            .expect("the signer signs");
+        signatures.push(FounderSignature { key: (*signer).clone(), signature });
+    }
+    AdminList { number, members, removed, previous, signatures }
+}
+
+async fn publish_list(conductor: &SweetConductor, cell: &SweetCell, list: AdminList) -> Result<ActionHash, String> {
+    reason(
+        conductor
+            .call_fallible(&cell.zome("administration"), "publish_admin_list", list)
+            .await,
+    )
+}
+
+async fn seated(conductor: &SweetConductor, cell: &SweetCell, agent: &AgentPubKey) -> bool {
+    conductor
+        .call(&cell.zome("administration"), "holds_seat", agent.clone())
+        .await
+}
+
+async fn stands(conductor: &SweetConductor, cell: &SweetCell, act: &ActionHash) -> bool {
+    conductor
+        .call(&cell.zome("administration"), "act_stands", act.clone())
+        .await
 }
 
 /// One founding key, declared as such, founds a network of one: its signature

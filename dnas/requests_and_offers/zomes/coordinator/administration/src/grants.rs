@@ -15,8 +15,9 @@ use hdk::prelude::*;
 use utils::{
   errors::{AdministrationError, CommonError},
   grants::{
-    grant_covers, grant_tag, Ability, Authority, CanInput, FounderSignature, GrantBody,
-    GrantRoleInput, RevokeRolesOfInput, Role, RoleGrant, RoleRevocation,
+    admin_lists_anchor, grant_covers, grant_tag, Ability, AdminList, Authority, CanInput, CutOff,
+    FounderSignature, GrantBody, GrantRoleInput, RevokeRolesOfInput, Role, RoleGrant,
+    RoleRevocation,
   },
   DnaProperties,
 };
@@ -163,11 +164,24 @@ pub fn can_local(
   ability: &Ability,
   scope: &Option<ActionHash>,
 ) -> ExternResult<Option<ActionHash>> {
+  // On a founded network (spike for #616) an admin grant counts only while its holder
+  // holds a seat: see `seat_allowed`. Asked once, and only if an admin grant covers.
+  let founded = DnaProperties::get_founding_quorum()?.is_some();
+  let mut seat: Option<bool> = None;
   for (hash, grant) in live_grants_of(agent)? {
     let Ok(role) = grant.parsed_role() else {
       continue;
     };
     if grant_covers(role, &grant.scope, ability, scope) {
+      if founded && role == Role::Admin {
+        let allowed = match seat {
+          Some(allowed) => allowed,
+          None => *seat.insert(seat_allowed(agent)?),
+        };
+        if !allowed {
+          continue;
+        }
+      }
       return Ok(Some(hash));
     }
   }
@@ -423,4 +437,155 @@ pub fn chain_standing(agent: AgentPubKey) -> ExternResult<ChainStanding> {
     standing.warrants = standing.warrants.max(activity.warrants.len());
   }
   Ok(standing)
+}
+
+/// Where the admin lists stand (spike for #616).
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub enum LatestAdminList {
+  /// No list yet: the grants alone decide, as before lists.
+  NoneYet,
+  One {
+    hash: ActionHash,
+    list: AdminList,
+  },
+  /// Two different lists share the highest number. Nobody holds a seat by the lists until
+  /// the founders settle it.
+  Contested {
+    number: u32,
+  },
+}
+
+fn admin_lists() -> ExternResult<Vec<(ActionHash, AdminList)>> {
+  let mut lists = Vec::new();
+  for link in links_from(admin_lists_anchor(), LinkTypes::AdminLists)? {
+    let Some(hash) = link.target.into_action_hash() else {
+      continue;
+    };
+    let Some(record) = get(hash.clone(), GetOptions::default())? else {
+      continue;
+    };
+    // The link rule admits only admin lists as targets.
+    if let Ok(Some(list)) = record.entry().to_app_option::<AdminList>() {
+      lists.push((hash, list));
+    }
+  }
+  Ok(lists)
+}
+
+fn latest_list() -> ExternResult<LatestAdminList> {
+  let lists = admin_lists()?;
+  let Some(top) = lists.iter().map(|(_, list)| list.number).max() else {
+    return Ok(LatestAdminList::NoneYet);
+  };
+  let mut at_top = lists.into_iter().filter(|(_, list)| list.number == top);
+  let (hash, list) = at_top.next().expect("a list has the highest number");
+  if at_top.any(|(other, _)| other != hash) {
+    return Ok(LatestAdminList::Contested { number: top });
+  }
+  Ok(LatestAdminList::One { hash, list })
+}
+
+#[hdk_extern]
+pub fn latest_admin_list(_: ()) -> ExternResult<LatestAdminList> {
+  latest_list()
+}
+
+/// Writes an admin list and indexes it. Its signatures carry its authority; validation
+/// checks them.
+#[hdk_extern]
+pub fn publish_admin_list(list: AdminList) -> ExternResult<ActionHash> {
+  let hash = create_entry(EntryTypes::AdminList(list))?;
+  create_link(
+    admin_lists_anchor(),
+    hash.clone(),
+    LinkTypes::AdminLists,
+    (),
+  )?;
+  Ok(hash)
+}
+
+/// How far an agent's chain has reached, as this node sees it: the cut-off a list
+/// records when it drops them. A stale view gives an earlier point, which is stricter.
+#[hdk_extern]
+pub fn cut_off_for(agent: AgentPubKey) -> ExternResult<Option<CutOff>> {
+  let activity = get_agent_activity(
+    agent.clone(),
+    ChainQueryFilter::new(),
+    ActivityRequest::Full,
+    GetOptions::network(),
+  )?;
+  Ok(activity.highest_observed.and_then(|highest| {
+    highest.hash.first().cloned().map(|action| CutOff {
+      agent,
+      seq: highest.action_seq,
+      action,
+    })
+  }))
+}
+
+/// Whether an agent's admin grant may count now, on a founded network: their chain reads
+/// sound, and, once a list exists, the latest list names them. The read-side rule.
+pub fn seat_allowed(agent: &AgentPubKey) -> ExternResult<bool> {
+  if !chain_standing(agent.clone())?.sound() {
+    return Ok(false);
+  }
+  Ok(match latest_list()? {
+    LatestAdminList::NoneYet => true,
+    LatestAdminList::One { list, .. } => list.members.contains(agent),
+    LatestAdminList::Contested { .. } => false,
+  })
+}
+
+/// Whether an agent holds an administrator's seat now: a live admin grant that counts.
+#[hdk_extern]
+pub fn holds_seat(agent: AgentPubKey) -> ExternResult<bool> {
+  Ok(can_local(&agent, &Ability::Administer, &None)?.is_some())
+}
+
+/// Whether an administrator's act still stands (spike for #616): its author holds a seat
+/// now, or a list dropped them and the act lies at or before the cut-off, on the branch
+/// the cut-off names. Acts after the cut-off, or on another branch, count for nothing.
+#[hdk_extern]
+pub fn act_stands(act: ActionHash) -> ExternResult<bool> {
+  let Some(record) = get(act.clone(), GetOptions::default())? else {
+    return Ok(false);
+  };
+  let author = record.action().author().clone();
+  let seq = record.action().action_seq();
+  if let LatestAdminList::One { list, .. } = latest_list()? {
+    if list.members.contains(&author) && chain_standing(author.clone())?.sound() {
+      return Ok(true);
+    }
+  }
+  let cut = admin_lists()?
+    .into_iter()
+    .filter_map(|(_, list)| {
+      list
+        .removed
+        .iter()
+        .find(|cut| cut.agent == author)
+        .map(|cut| (list.number, cut.clone()))
+    })
+    .max_by_key(|(number, _)| *number)
+    .map(|(_, cut)| cut);
+  let Some(cut) = cut else {
+    return Ok(false);
+  };
+  if seq > cut.seq {
+    return Ok(false);
+  }
+  // On the recorded branch: walk back from the cut-off to the act's position.
+  let mut at = cut.action.clone();
+  loop {
+    let Some(step) = get(at.clone(), GetOptions::default())? else {
+      return Ok(false);
+    };
+    if step.action().action_seq() <= seq {
+      return Ok(at == act);
+    }
+    match step.action().prev_action() {
+      Some(previous) => at = previous.clone(),
+      None => return Ok(false),
+    }
+  }
 }

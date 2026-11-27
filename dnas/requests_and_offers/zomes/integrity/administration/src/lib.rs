@@ -2,7 +2,7 @@ use grants::*;
 use hdi::prelude::*;
 use status::*;
 use utils::errors::{invalid, CommonValidationError, GrantValidationError, StatusValidationError};
-use utils::grants::{Role, RoleGrant, RoleRevocation};
+use utils::grants::{AdminList, Role, RoleGrant, RoleRevocation};
 
 pub mod grants;
 pub mod status;
@@ -28,6 +28,10 @@ pub enum EntryTypes {
 
   /// A grant withdrawn. The grant and the acts made under it stand.
   RoleRevocation(RoleRevocation),
+
+  /// Who holds an administrator's seat now (spike for #616), at the index
+  /// `utils::grants::ADMIN_LIST_ENTRY_INDEX`.
+  AdminList(AdminList),
 }
 
 /// Registry of all link types defined in this integrity zome.
@@ -75,6 +79,9 @@ pub enum LinkTypes {
   /// Index link from a grant to a revocation of it. `can` treats a grant with one as
   /// withdrawn.
   GrantRevocations,
+
+  /// Index link from the admin lists anchor to an admin list (spike for #616).
+  AdminLists,
 }
 
 #[hdk_extern]
@@ -143,9 +150,9 @@ fn deleted_entry(
 fn validate_delete(action: &TypedAction<DeleteData>) -> ExternResult<ValidateCallbackResult> {
   match deleted_entry(action)? {
     Ok(Some(EntryTypes::Status(_))) => invalid(StatusValidationError::DeleteRefused),
-    Ok(Some(EntryTypes::RoleGrant(_))) | Ok(Some(EntryTypes::RoleRevocation(_))) => {
-      invalid(GrantValidationError::DeleteRefused)
-    }
+    Ok(Some(EntryTypes::RoleGrant(_)))
+    | Ok(Some(EntryTypes::RoleRevocation(_)))
+    | Ok(Some(EntryTypes::AdminList(_))) => invalid(GrantValidationError::DeleteRefused),
     // Not this zome's entry: nothing here to refuse.
     Ok(None) => Ok(ValidateCallbackResult::Valid),
     Err(reason) => invalid(reason),
@@ -171,11 +178,14 @@ fn validate_entry(
     EntryTypes::Status(status) => validate_status(status, author, is_update, at),
     // A grant or a revocation is a record: never updated, as it is never
     // deleted. An update would be the other way to rewrite one.
-    EntryTypes::RoleGrant(_) | EntryTypes::RoleRevocation(_) if is_update => {
+    EntryTypes::RoleGrant(_) | EntryTypes::RoleRevocation(_) | EntryTypes::AdminList(_)
+      if is_update =>
+    {
       invalid(GrantValidationError::UpdateRefused)
     }
     EntryTypes::RoleGrant(grant) => validate_role_grant(author, prev_action, seq, at, &grant),
     EntryTypes::RoleRevocation(revocation) => validate_role_revocation(author, &revocation),
+    EntryTypes::AdminList(list) => validate_admin_list(&list),
   }
 }
 
@@ -288,6 +298,7 @@ pub fn validate(op: Op) -> ExternResult<ValidateCallbackResult> {
           tag.clone(),
         ),
         LinkTypes::AllStatuses => Ok(ValidateCallbackResult::Valid),
+        LinkTypes::AdminLists => validate_admin_list_link(author, base, target),
       }
     }
     FlatOp::Link(OpLink::DeleteLink {
@@ -306,9 +317,10 @@ pub fn validate(op: Op) -> ExternResult<ValidateCallbackResult> {
       // index would hide their grant from every reader; one on a revocation
       // link would bring a revoked grant back. No coordinator tombstones
       // them, so every such delete is a forgery.
-      LinkTypes::AgentGrants | LinkTypes::AllGrants | LinkTypes::GrantRevocations => {
-        invalid(GrantValidationError::IndexTombstoneRefused)
-      }
+      LinkTypes::AgentGrants
+      | LinkTypes::AllGrants
+      | LinkTypes::GrantRevocations
+      | LinkTypes::AdminLists => invalid(GrantValidationError::IndexTombstoneRefused),
       // The administrator roster links are tombstoned by `remove_administrator`,
       // by another administrator; a tombstone carries no grant, so who may
       // write one is still open (#234's list). `can` does not read them.

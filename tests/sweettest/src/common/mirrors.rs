@@ -93,6 +93,39 @@ pub struct FounderSignature {
     pub signature: Signature,
 }
 
+/// Mirror of `AdminList` from `utils::grants` (spike for #616).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct AdminList {
+    pub number: u32,
+    pub members: Vec<AgentPubKey>,
+    pub removed: Vec<CutOff>,
+    pub previous: Option<ActionHash>,
+    pub signatures: Vec<FounderSignature>,
+}
+
+/// Mirror of `CutOff` from `utils::grants` (spike for #616).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct CutOff {
+    pub agent: AgentPubKey,
+    pub seq: u32,
+    pub action: ActionHash,
+}
+
+/// Mirror of `AdminListBody` from `utils::grants` (spike for #616): what a list's
+/// signers sign.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct AdminListBody {
+    pub dna_hash: DnaHash,
+    pub purpose: String,
+    pub number: u32,
+    pub members: Vec<AgentPubKey>,
+    pub removed: Vec<CutOff>,
+    pub previous: Option<ActionHash>,
+}
+
+/// Mirror of `utils::grants::ADMIN_LIST_PURPOSE`.
+pub const ADMIN_LIST_PURPOSE: &str = "requests-and-offers admin list";
+
 /// Mirror of `ChainStanding` from the administration coordinator (spike for #616).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct ChainStanding {

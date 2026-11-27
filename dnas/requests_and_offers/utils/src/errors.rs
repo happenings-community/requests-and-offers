@@ -781,6 +781,38 @@ pub enum GrantValidationError {
 
   #[error("a founding key is never granted a role")]
   FoundingKeySeated,
+
+  #[error("an admin list names at least one administrator")]
+  ListEmpty,
+
+  #[error("an admin list names each administrator once")]
+  ListMemberTwice,
+
+  #[error("the first admin list follows no other")]
+  FirstListHasPrevious,
+
+  #[error("an admin list after the first names the list it follows")]
+  ListNeedsPrevious,
+
+  #[error("the list followed is not an admin list")]
+  NotAnAdminList,
+
+  #[error("an admin list's number is one more than the list it follows")]
+  ListNotNext,
+
+  #[error("an admin list records a cut-off for each administrator it drops")]
+  RemovalNeedsCutOff,
+
+  #[error("a cut-off names an administrator the list drops, once")]
+  CutOffNotRemoved,
+
+  #[error("a cut-off names a record its administrator wrote, at the position given")]
+  CutOffNotTheirs,
+
+  #[error(
+    "an admin list index link runs from the admin lists anchor to an admin list its author wrote"
+  )]
+  AdminListLink,
 }
 
 /// The reasons the messaging integrity zome gives.
@@ -1357,6 +1389,43 @@ mod validation_reason_tests {
     reads(
       G::FoundingKeySeated,
       "a founding key is never granted a role",
+    );
+    reads(
+      G::ListEmpty,
+      "an admin list names at least one administrator",
+    );
+    reads(
+      G::ListMemberTwice,
+      "an admin list names each administrator once",
+    );
+    reads(
+      G::FirstListHasPrevious,
+      "the first admin list follows no other",
+    );
+    reads(
+      G::ListNeedsPrevious,
+      "an admin list after the first names the list it follows",
+    );
+    reads(G::NotAnAdminList, "the list followed is not an admin list");
+    reads(
+      G::ListNotNext,
+      "an admin list's number is one more than the list it follows",
+    );
+    reads(
+      G::RemovalNeedsCutOff,
+      "an admin list records a cut-off for each administrator it drops",
+    );
+    reads(
+      G::CutOffNotRemoved,
+      "a cut-off names an administrator the list drops, once",
+    );
+    reads(
+      G::CutOffNotTheirs,
+      "a cut-off names a record its administrator wrote, at the position given",
+    );
+    reads(
+      G::AdminListLink,
+      "an admin list index link runs from the admin lists anchor to an admin list its author wrote",
     );
   }
 

@@ -40,6 +40,9 @@ pub const ROLE_GRANT_ENTRY_INDEX: u8 = 1;
 /// `RoleRevocation`'s position in `administration_integrity::EntryTypes`.
 pub const ROLE_REVOCATION_ENTRY_INDEX: u8 = 2;
 
+/// `AdminList`'s position in `administration_integrity::EntryTypes` (spike for #616).
+pub const ADMIN_LIST_ENTRY_INDEX: u8 = 3;
+
 /// The roles the chain of grants knows so far. Stored on the entry as a string, like
 /// `Status.status_type`, so the schema does not change when a role is added.
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
@@ -115,6 +118,71 @@ pub struct FoundingSeat {
 
 /// The `purpose` every founding signature carries.
 pub const FOUNDING_SEAT_PURPOSE: &str = "requests-and-offers founding seat";
+
+/// Spike for #616: who holds an administrator's seat now. The first list is signed by the
+/// founders' quorum, each later one by a majority of the previous list's members, so a
+/// removed administrator cannot write one alone. Validation cannot know a list has been
+/// superseded: honest apps read the latest.
+#[hdk_entry_helper]
+#[derive(Clone, PartialEq)]
+pub struct AdminList {
+  pub number: u32,
+  pub members: Vec<AgentPubKey>,
+  /// For each member of the previous list that this one drops, how far their chain had
+  /// reached: their acts up to there, on that branch, stand.
+  pub removed: Vec<CutOff>,
+  pub previous: Option<ActionHash>,
+  pub signatures: Vec<FounderSignature>,
+}
+
+/// Where a removed administrator's chain had reached when a list dropped them: a record of
+/// theirs, by hash, at the position given.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct CutOff {
+  pub agent: AgentPubKey,
+  pub seq: u32,
+  pub action: ActionHash,
+}
+
+/// What each signer of an admin list signs: the list without its signatures, bound to this
+/// network's DNA hash and to this purpose.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct AdminListBody {
+  pub dna_hash: DnaHash,
+  pub purpose: String,
+  pub number: u32,
+  pub members: Vec<AgentPubKey>,
+  pub removed: Vec<CutOff>,
+  pub previous: Option<ActionHash>,
+}
+
+/// The `purpose` every admin list signature carries.
+pub const ADMIN_LIST_PURPOSE: &str = "requests-and-offers admin list";
+
+impl AdminList {
+  pub fn body(&self, dna_hash: DnaHash) -> AdminListBody {
+    AdminListBody {
+      dna_hash,
+      purpose: ADMIN_LIST_PURPOSE.to_string(),
+      number: self.number,
+      members: self.members.clone(),
+      removed: self.removed.clone(),
+      previous: self.previous.clone(),
+    }
+  }
+}
+
+/// A majority of `n` signers: more than half.
+pub fn majority(n: usize) -> u8 {
+  (n / 2 + 1).min(u8::MAX as usize) as u8
+}
+
+/// The fixed base every admin list is linked from.
+pub const ADMIN_LISTS_ANCHOR: [u8; 32] = *b"requests-and-offers admin lists.";
+
+pub fn admin_lists_anchor() -> ExternalHash {
+  ExternalHash::from_raw_32(ADMIN_LISTS_ANCHOR.to_vec())
+}
 
 /// One founding key's signature over a [`FoundingSeat`].
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -420,6 +488,19 @@ pub fn load_revocation(hash: &ActionHash) -> ExternResult<Option<(RoleRevocation
   }
 }
 
+/// A valid `AdminList` and the agent who wrote it, or `None` when the record is anything
+/// else. By entry type, as for [`load_revocation`].
+pub fn load_admin_list(hash: &ActionHash) -> ExternResult<Option<(AdminList, AgentPubKey)>> {
+  let record = must_get_valid_record(hash.clone())?;
+  if !is_administration_entry(record.action(), ADMIN_LIST_ENTRY_INDEX)? {
+    return Ok(None);
+  }
+  match record.entry().to_app_option::<AdminList>() {
+    Ok(Some(list)) => Ok(Some((list, record.action().author().clone()))),
+    _ => Ok(None),
+  }
+}
+
 /// The check every role-gated write runs: the carried grant exists and is
 /// valid, its holder is this act's author, and its role covers this ability in
 /// this scope. `Ok(Ok(hash))` is the grant to trust; `Ok(Err(reason))` is the
@@ -618,6 +699,22 @@ mod tests {
     let hash = ActionHash::from_raw_36(vec![7; 36]);
     assert_eq!(grant_from_tag(&grant_tag(&hash)), Ok(hash));
     assert!(grant_from_tag(&LinkTag::new(vec![1, 2, 3])).is_err());
+  }
+}
+
+#[cfg(test)]
+mod majority_tests {
+  use super::majority;
+
+  /// More than half: one alone decides only a list of one; two of two; two of three.
+  /// Taking `n / 2` instead (half, not more) fails the even rows.
+  #[test]
+  fn a_majority_is_more_than_half() {
+    assert_eq!(majority(1), 1);
+    assert_eq!(majority(2), 2);
+    assert_eq!(majority(3), 2);
+    assert_eq!(majority(4), 3);
+    assert_eq!(majority(5), 3);
   }
 }
 

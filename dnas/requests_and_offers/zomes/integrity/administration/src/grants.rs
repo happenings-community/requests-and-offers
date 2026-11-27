@@ -8,9 +8,9 @@
 use hdi::prelude::*;
 use utils::errors::{invalid, GrantValidationError};
 use utils::grants::{
-  grant_from_tag, load_grant, load_revocation, may_grant, quorum_met, role_available,
-  root_is_valid, scope_fits, stewarding_present, Authority, FoundingSeat, Role, RoleGrant,
-  RoleRevocation, FOUNDING_SEAT_PURPOSE,
+  admin_lists_anchor, grant_from_tag, load_admin_list, load_grant, load_revocation, majority,
+  may_grant, quorum_met, role_available, root_is_valid, scope_fits, stewarding_present, AdminList,
+  Authority, FoundingSeat, Role, RoleGrant, RoleRevocation, FOUNDING_SEAT_PURPOSE,
 };
 use utils::DnaProperties;
 
@@ -168,6 +168,102 @@ pub fn validate_role_revocation(
     });
   }
   Ok(ValidateCallbackResult::Valid)
+}
+
+/// Spike for #616: an admin list. The first is signed by the founders' quorum; each later
+/// one names the list it follows, has the next number, and is signed by a majority of that
+/// list's members. Every member it drops carries a cut-off: a record of theirs, at the
+/// position given. So a removed administrator cannot write a list alone, and a cut-off
+/// cannot be invented.
+pub fn validate_admin_list(list: &AdminList) -> ExternResult<ValidateCallbackResult> {
+  if list.members.is_empty() {
+    return invalid(GrantValidationError::ListEmpty);
+  }
+  for (i, member) in list.members.iter().enumerate() {
+    if list.members[..i].contains(member) {
+      return invalid(GrantValidationError::ListMemberTwice);
+    }
+  }
+  let Some(founding) = DnaProperties::get_founding_quorum()? else {
+    return invalid(GrantValidationError::NoFoundingKeys);
+  };
+  if list
+    .members
+    .iter()
+    .any(|member| founding.keys.contains(member))
+  {
+    return invalid(GrantValidationError::FoundingKeySeated);
+  }
+  let (signers, quorum) = match &list.previous {
+    None => {
+      if list.number != 0 {
+        return invalid(GrantValidationError::ListNeedsPrevious);
+      }
+      if !list.removed.is_empty() {
+        return invalid(GrantValidationError::CutOffNotRemoved);
+      }
+      (founding.keys.clone(), founding.quorum)
+    }
+    Some(previous_hash) => {
+      if list.number == 0 {
+        return invalid(GrantValidationError::FirstListHasPrevious);
+      }
+      let Some((previous, _)) = load_admin_list(previous_hash)? else {
+        return invalid(GrantValidationError::NotAnAdminList);
+      };
+      if previous.number.checked_add(1) != Some(list.number) {
+        return invalid(GrantValidationError::ListNotNext);
+      }
+      let dropped: Vec<&AgentPubKey> = previous
+        .members
+        .iter()
+        .filter(|member| !list.members.contains(member))
+        .collect();
+      for cut in &list.removed {
+        let named = list.removed.iter().filter(|c| c.agent == cut.agent).count();
+        if !dropped.contains(&&cut.agent) || named != 1 {
+          return invalid(GrantValidationError::CutOffNotRemoved);
+        }
+        let theirs = must_get_action(cut.action.clone())?;
+        if theirs.action().author() != &cut.agent || theirs.action().action_seq() != cut.seq {
+          return invalid(GrantValidationError::CutOffNotTheirs);
+        }
+      }
+      if dropped
+        .iter()
+        .any(|agent| !list.removed.iter().any(|cut| &&cut.agent == agent))
+      {
+        return invalid(GrantValidationError::RemovalNeedsCutOff);
+      }
+      (previous.members.clone(), majority(previous.members.len()))
+    }
+  };
+  let body = list.body(dna_info()?.hash);
+  match quorum_met(&signers, quorum, &list.signatures, |key, signature| {
+    verify_signature(key.clone(), signature.clone(), &body)
+  })? {
+    Ok(()) => Ok(ValidateCallbackResult::Valid),
+    Err(reason) => invalid(reason),
+  }
+}
+
+/// An admin list index link: from the fixed anchor, to an admin list, written by the
+/// list's author.
+pub fn validate_admin_list_link(
+  link_author: &AgentPubKey,
+  base: &AnyLinkableHash,
+  target: &AnyLinkableHash,
+) -> ExternResult<ValidateCallbackResult> {
+  if base != &AnyLinkableHash::from(admin_lists_anchor()) {
+    return invalid(GrantValidationError::AdminListLink);
+  }
+  let Some(target_hash) = target.clone().into_action_hash() else {
+    return invalid(GrantValidationError::AdminListLink);
+  };
+  match load_admin_list(&target_hash)? {
+    Some((_, author)) if &author == link_author => Ok(ValidateCallbackResult::Valid),
+    _ => invalid(GrantValidationError::AdminListLink),
+  }
 }
 
 /// Whether an action at `seq`, after `prev_action`, is the first thing `author` writes:
@@ -404,6 +500,13 @@ mod tests {
   #[test]
   fn the_entry_indexes_other_zomes_rely_on_are_right() {
     assert_eq!(UnitEntryTypes::RoleGrant as u8, ROLE_GRANT_ENTRY_INDEX);
-    assert_eq!(UnitEntryTypes::RoleRevocation as u8, ROLE_REVOCATION_ENTRY_INDEX);
+    assert_eq!(
+      UnitEntryTypes::RoleRevocation as u8,
+      ROLE_REVOCATION_ENTRY_INDEX
+    );
+    assert_eq!(
+      UnitEntryTypes::AdminList as u8,
+      utils::grants::ADMIN_LIST_ENTRY_INDEX
+    );
   }
 }

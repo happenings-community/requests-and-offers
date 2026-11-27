@@ -129,6 +129,7 @@ pub enum LatestAdminList {
     NoneYet,
     One { hash: ActionHash, list: AdminList },
     Contested { number: u32 },
+    TooMany,
 }
 
 /// Mirror of `utils::grants::ADMIN_LIST_PURPOSE`.

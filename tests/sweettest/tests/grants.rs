@@ -3953,8 +3953,9 @@ async fn a_removed_administrator_who_grants_herself_again_holds_no_seat() {
 /// where list 0 names Alice, Bob and Mallory, and list 1 (signed by Alice and
 /// Bob) drops Mallory, each of these is refused: Mallory alone signing a list 2
 /// that puts her back; Mallory alone signing a rival list 1; one founder alone
-/// signing a list 0; Alice and Bob dropping Bob with no cut-off; and dropping
-/// him with a cut-off that names a record of Alice's.
+/// signing a list 0; Alice and Bob's signatures out of key order; Alice and
+/// Bob dropping Bob with no cut-off; and dropping him with a cut-off that names
+/// a record of Alice's.
 ///
 /// Then the read side. A copy of list 1, written by Mallory, is the same list:
 /// list 1 is still the latest. A rival list 1, signed by Bob and Mallory (a
@@ -3970,12 +3971,12 @@ async fn a_removed_administrator_who_grants_herself_again_holds_no_seat() {
 ///
 /// **To make it go red:** in `utils/src/grants.rs`, make `majority` return
 /// `n / 2`: the first refusal reads `0 valid, 1 needed`, the halved majority. Or, in the
-/// administration coordinator, make `same_list` return `false`: the copy
-/// contests the lists. Or make `stands_on` accept an act that stands on any
+/// administration coordinator, make `next_lists` group by record, not by
+/// content: the copy contests the lists. Or make `stands_on` accept an act that stands on any
 /// side of a contest: Mallory's rival list stands. Or make it skip the
 /// cut-off for an author the latest list names: named again, her act stands.
-/// Or make `cut_off_of` take the last cut-off on the line, not the first:
-/// dropped again, her act stands.
+/// Or make `cut_offs_of` keep only the last cut-off on the line: dropped
+/// again, her act stands.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_admin_list_needs_a_majority_of_the_list_before_it() {
     let (conductors, cells, mallory, founding, _dna) =
@@ -4053,6 +4054,17 @@ async fn an_admin_list_needs_a_majority_of_the_list_before_it() {
     refused(&publish_list(&conductors[at], &mallory, rival).await, "below its quorum: 1 valid, 2 needed", "Mallory alone signing a rival list 1");
     let one_founder = admin_list(&[(keys, &founding[0])], &dna, 0, vec![m.clone()], vec![], None).await;
     refused(&publish_list(&conductors[at], &mallory, one_founder).await, "below its quorum: 1 valid, 2 needed", "one founder alone signing a list 0");
+    let mut reordered = admin_list(
+        &[(&conductors[0], &a), (&conductors[1], &b)],
+        &dna,
+        2,
+        vec![a.clone(), b.clone()],
+        vec![],
+        Some(list1.clone()),
+    )
+    .await;
+    reordered.signatures.reverse();
+    refused(&publish_list(&conductors[0], alice, reordered).await, "in key order", "signatures out of key order");
     let no_cut = admin_list(
         &[(&conductors[0], &a), (&conductors[1], &b)],
         &dna,
@@ -4226,6 +4238,8 @@ async fn admin_list(
             .expect("the signer signs");
         signatures.push(FounderSignature { key: (*signer).clone(), signature });
     }
+    // A list carries its signatures in key order.
+    signatures.sort_by(|x, y| x.key.cmp(&y.key));
     AdminList { number, members, removed, previous, signatures }
 }
 

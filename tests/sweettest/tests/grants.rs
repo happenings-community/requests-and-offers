@@ -3964,14 +3964,18 @@ async fn a_removed_administrator_who_grants_herself_again_holds_no_seat() {
 /// wrote after list 1 dropped her does not. The founders then sign a copy of
 /// the honest list 1, and it is followed again. Last, Alice and Bob name
 /// Mallory again in a list 2: a dropped key stays dropped, and her act after
-/// the cut-off still does not stand.
+/// the cut-off still does not stand. Nor does it when list 3 drops her again
+/// with a later cut-off. Alice, seated by the founders, holds her seat on
+/// list 1, none while the lists are contested, and hers again once settled.
 ///
 /// **To make it go red:** in `utils/src/grants.rs`, make `majority` return
-/// `n / 2`: Mallory's rival list 1, one of three, is written. Or, in the
+/// `n / 2`: the first refusal reads `0 valid, 1 needed`, the halved majority. Or, in the
 /// administration coordinator, make `same_list` return `false`: the copy
 /// contests the lists. Or make `stands_on` accept an act that stands on any
 /// side of a contest: Mallory's rival list stands. Or make it skip the
 /// cut-off for an author the latest list names: named again, her act stands.
+/// Or make `cut_off_of` take the last cut-off on the line, not the first:
+/// dropped again, her act stands.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_admin_list_needs_a_majority_of_the_list_before_it() {
     let (conductors, cells, mallory, founding, _dna) =
@@ -3985,6 +3989,15 @@ async fn an_admin_list_needs_a_majority_of_the_list_before_it() {
         bob.agent_pubkey().clone(),
         mallory.agent_pubkey().clone(),
     );
+    // The founders seat Alice; a seat is the holder's first write.
+    let until = hours_from_now(1);
+    let signatures = vec![
+        founder_signs(keys, &founding[0], &a, &dna, until).await,
+        founder_signs(keys, &founding[1], &a, &dna, until).await,
+    ];
+    take_seat(&conductors[0], alice, &signatures, until)
+        .await
+        .expect("the founders seat Alice");
     let first: Record = conductors[0]
         .call(&alice.zome("users_organizations"), "create_user", sample_user("Alice"))
         .await;
@@ -4016,6 +4029,7 @@ async fn an_admin_list_needs_a_majority_of_the_list_before_it() {
     .await;
     let list1 = publish_list(&conductors[1], bob, list1).await.expect("list 1, signed by Alice and Bob");
     await_consistency_s(60, [alice, bob, &mallory]).await.unwrap();
+    assert!(seated(&conductors[1], bob, &a).await, "on list 1, Alice holds her seat");
 
     let back = admin_list(
         &[(&conductors[at], &m)],
@@ -4129,6 +4143,7 @@ async fn an_admin_list_needs_a_majority_of_the_list_before_it() {
         matches!(latest(&conductors[1], bob).await, LatestAdminList::One { list, .. } if list.members == vec![a.clone(), b.clone()]),
         "the side the founders signed is followed"
     );
+    assert!(seated(&conductors[1], bob, &a).await, "settled, Alice holds her seat again");
 
     // Alice and Bob name Mallory again in a list 2: a dropped key stays dropped.
     let again = admin_list(
@@ -4140,10 +4155,9 @@ async fn an_admin_list_needs_a_majority_of_the_list_before_it() {
         Some(list1),
     )
     .await;
-    assert!(
-        publish_list(&conductors[0], alice, again).await.is_ok(),
-        "a majority of list 1 writes list 2"
-    );
+    let list2 = publish_list(&conductors[0], alice, again)
+        .await
+        .expect("a majority of list 1 writes list 2");
     await_consistency_s(60, [alice, bob, &mallory]).await.unwrap();
     assert!(
         matches!(latest(&conductors[1], bob).await, LatestAdminList::One { list, .. } if list.number == 2),
@@ -4152,6 +4166,30 @@ async fn an_admin_list_needs_a_majority_of_the_list_before_it() {
     assert!(
         !stands(&conductors[1], bob, &rival).await,
         "named again, Mallory's act after her cut-off still does not stand"
+    );
+
+    // Dropped a second time, with a later cut-off: she is held to the first.
+    let later: CutOff = conductors[1]
+        .call::<_, Option<CutOff>>(&bob.zome("administration"), "cut_off_for", m.clone())
+        .await
+        .expect("Bob sees how far Mallory's chain has reached");
+    let list3 = admin_list(
+        &[(&conductors[0], &a), (&conductors[1], &b)],
+        &dna,
+        3,
+        vec![a.clone(), b.clone()],
+        vec![later],
+        Some(list2),
+    )
+    .await;
+    assert!(
+        publish_list(&conductors[0], alice, list3).await.is_ok(),
+        "a majority of list 2 writes list 3"
+    );
+    await_consistency_s(60, [alice, bob, &mallory]).await.unwrap();
+    assert!(
+        !stands(&conductors[1], bob, &rival).await,
+        "dropped again, her act after the first cut-off still does not stand"
     );
 }
 

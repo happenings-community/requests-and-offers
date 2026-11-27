@@ -15,7 +15,7 @@ use hdk::prelude::*;
 use utils::{
   errors::{AdministrationError, CommonError},
   grants::{
-    admin_lists_anchor, grant_covers, grant_tag, Ability, AdminList, Authority, CanInput, CutOff,
+    admin_list_tag, admin_lists_anchor, grant_covers, AdminListTag, grant_tag, parse_admin_list_tag, Ability, AdminList, Authority, CanInput, CutOff,
     FounderSignature, GrantBody, GrantRoleInput, RevokeRolesOfInput, Role, RoleGrant,
     RoleRevocation,
   },
@@ -120,14 +120,21 @@ pub fn live_administrators() -> ExternResult<HashSet<AgentPubKey>> {
   // holder holds a seat, and their grant stands on what authorised it.
   if DnaProperties::get_founding_quorum()?.is_some() {
     let mut lists: Option<Followed> = None;
+    let mut seat: std::collections::HashMap<AgentPubKey, bool> = Default::default();
     let mut seated = HashSet::new();
     for (hash, grant) in standing_candidates {
       if seated.contains(&grant.holder) {
         continue;
       }
-      if seat_allowed_in(loaded(&mut lists)?, &grant.holder)?
-        && stands_on_its_authority(&mut lists, &hash, &grant)?
-      {
+      let allowed = match seat.get(&grant.holder) {
+        Some(allowed) => *allowed,
+        None => {
+          let allowed = seat_allowed_in(loaded(&mut lists)?, &grant.holder)?;
+          seat.insert(grant.holder.clone(), allowed);
+          allowed
+        }
+      };
+      if allowed && stands_on_its_authority(&mut lists, &hash, &grant)? {
         seated.insert(grant.holder);
       }
     }
@@ -521,39 +528,8 @@ pub enum LatestAdminList {
   Contested {
     number: u32,
   },
-}
-
-/// Every admin list, or `None` when there are more than a check will read.
-fn admin_lists() -> ExternResult<Option<Vec<(ActionHash, AdminList)>>> {
-  let links = links_from(admin_lists_anchor(), LinkTypes::AdminLists)?;
-  if links.len() > MAX_ADMIN_LISTS {
-    return Ok(None);
-  }
-  let mut lists = Vec::new();
-  for link in links {
-    let Some(hash) = link.target.into_action_hash() else {
-      continue;
-    };
-    let Some(record) = get(hash.clone(), GetOptions::default())? else {
-      continue;
-    };
-    // The link rule admits only admin lists as targets.
-    if let Ok(Some(list)) = record.entry().to_app_option::<AdminList>() {
-      lists.push((hash, list));
-    }
-  }
-  Ok(Some(lists))
-}
-
-/// Two lists that follow the same list say the same thing: a copy of a list is the same
-/// list. Which copy of the list before each one names does not matter, since copies agree,
-/// nor does the order members are named in. Cut-offs must match exactly, since they decide
-/// which acts stand.
-fn same_list(a: &AdminList, b: &AdminList) -> bool {
-  fn set(list: &AdminList) -> HashSet<&AgentPubKey> {
-    list.members.iter().collect()
-  }
-  a.number == b.number && set(a) == set(b) && a.removed == b.removed
+  /// More lists than a check will follow: nobody holds a seat by them.
+  TooMany,
 }
 
 /// Whether the founders' quorum signed this list. Validation checked that a quorum of one
@@ -588,17 +564,16 @@ struct Followed {
   over_budget: bool,
 }
 
-/// The most admin lists a check reads, and the most it follows down the tree, contests
-/// included. Spike values.
-const MAX_ADMIN_LISTS: usize = 256;
+/// The most distinct admin lists a check reads on its way down the tree, contests
+/// included. A spike value. Copies of a list count once, and once the founders sign a
+/// side at a level only that side is read, so this binds only a contest the founders
+/// have not settled.
 const MAX_LISTS_FOLLOWED: usize = 128;
 
 impl Followed {
   fn latest(&self) -> LatestAdminList {
     if self.over_budget {
-      return LatestAdminList::Contested {
-        number: self.line.len() as u32,
-      };
+      return LatestAdminList::TooMany;
     }
     match (&self.contest, self.line.last()) {
       (Some((number, _)), _) => LatestAdminList::Contested { number: *number },
@@ -610,99 +585,123 @@ impl Followed {
     }
   }
 
-  /// The cut-off the first list on this line to drop the agent recorded for them. A key
-  /// dropped twice is held to the first: nothing it did after that stands.
-  fn cut_off_of(&self, agent: &AgentPubKey) -> Option<&CutOff> {
+  /// Every cut-off a list on this line recorded for the agent. A key dropped more than
+  /// once is held to each: an act stands only at or before all of them.
+  fn cut_offs_of(&self, agent: &AgentPubKey) -> Vec<&CutOff> {
     self
       .line
       .iter()
-      .find_map(|(_, list)| list.removed.iter().find(|cut| &cut.agent == agent))
+      .filter_map(|(_, list)| list.removed.iter().find(|cut| &cut.agent == agent))
+      .collect()
   }
 }
 
-/// The lists form a tree, each naming the one it follows. From the first, follow the one
-/// list that comes next; copies of a list count as that list. Where two different lists
-/// follow the same one, the side holding a list the founders' quorum signed is followed;
-/// the founders settle a fork by signing a copy of one side at that level, since only that
-/// level is read. If neither side carries the founders' signatures, or more than one does,
-/// the lists are contested from there, and each side (of those the founders signed, if
-/// any) is followed on as a line of its own. Nothing undoes the founders signing both: a
+/// The lists form a tree, each naming the one it follows and indexed under it. From the
+/// first, follow the one list that comes next; copies of a list count as that list. Where
+/// the founders' quorum signed any list at a level, only those lists are read, so the
+/// founders settle a fork by signing a copy of one side at that level. If two different
+/// lists remain, the lists are contested from there, and each side is followed on as a
+/// line of its own. Nothing undoes the founders signing both: a
 /// limit of this spike. A rival line, started from an old list by a majority of that
 /// list, is such a fork, however long it grows.
 fn followed() -> ExternResult<Followed> {
-  let Some(lists) = admin_lists()? else {
-    return Ok(Followed {
-      line: Vec::new(),
-      contest: None,
-      over_budget: true,
-    });
-  };
   let mut budget = MAX_LISTS_FOLLOWED;
-  follow(&lists, Vec::new(), None, &mut budget)
+  follow(Vec::new(), vec![admin_lists_anchor().into()], &mut budget)
+}
+
+/// One list that comes next, as its index link describes it.
+struct Next {
+  target: ActionHash,
+  tag: AdminListTag,
+}
+
+/// The lists that come next after one of `bases`, grouped by content from the index
+/// tags alone, with no record fetched. If the founders signed any of them, only the
+/// groups holding a list they signed.
+fn next_lists(bases: &[AnyLinkableHash]) -> ExternResult<Vec<Vec<Next>>> {
+  let mut groups: Vec<Vec<Next>> = Vec::new();
+  for base in bases {
+    for link in links_from(base.clone(), LinkTypes::AdminLists)? {
+      let (Some(target), Some(tag)) =
+        (link.target.into_action_hash(), parse_admin_list_tag(&link.tag))
+      else {
+        continue;
+      };
+      match groups.iter_mut().find(|group| group[0].tag.content == tag.content) {
+        Some(group) => {
+          if !group.iter().any(|next| next.tag.entry == tag.entry) {
+            group.push(Next { target, tag });
+          }
+        }
+        None => groups.push(vec![Next { target, tag }]),
+      }
+    }
+  }
+  if groups
+    .iter()
+    .any(|group| group.iter().any(|next| next.tag.by_founders))
+  {
+    groups.retain(|group| group.iter().any(|next| next.tag.by_founders));
+  }
+  Ok(groups)
+}
+
+/// The list a group says, read from one of its records.
+fn read_group(group: &[Next]) -> ExternResult<Option<(ActionHash, AdminList)>> {
+  for next in group {
+    if let Some(record) = get(next.target.clone(), GetOptions::default())? {
+      if let Ok(Some(list)) = record.entry().to_app_option::<AdminList>() {
+        return Ok(Some((next.target.clone(), list)));
+      }
+    }
+  }
+  Ok(None)
 }
 
 fn follow(
-  lists: &[(ActionHash, AdminList)],
   mut line: Vec<(ActionHash, AdminList)>,
-  // The records of the list followed so far: the first lists have none.
-  mut parents: Option<Vec<ActionHash>>,
+  // Where the lists that come next are indexed: the anchor, then the entries of every
+  // copy of the list followed so far.
+  mut bases: Vec<AnyLinkableHash>,
   budget: &mut usize,
 ) -> ExternResult<Followed> {
   loop {
-    let children: Vec<&(ActionHash, AdminList)> = lists
-      .iter()
-      .filter(|(_, list)| match (&list.previous, &parents) {
-        (None, None) => true,
-        (Some(previous), Some(records)) => records.contains(previous),
-        _ => false,
-      })
-      .collect();
-    let Some(first) = children.first() else {
-      return Ok(Followed {
-        line,
-        contest: None,
-        over_budget: false,
-      });
-    };
-    if children.len() > *budget {
+    let groups = next_lists(&bases)?;
+    if groups.len() > *budget {
       return Ok(Followed {
         line,
         contest: None,
         over_budget: true,
       });
     }
-    *budget -= children.len();
-    let number = first.1.number;
-    let mut sides: Vec<Vec<&(ActionHash, AdminList)>> = Vec::new();
-    for child in &children {
-      match sides.iter_mut().find(|side| same_list(&side[0].1, &child.1)) {
-        Some(side) => side.push(child),
-        None => sides.push(vec![child]),
+    *budget -= groups.len();
+    let mut sides: Vec<((ActionHash, AdminList), Vec<AnyLinkableHash>)> = Vec::new();
+    for group in &groups {
+      if let Some(read) = read_group(group)? {
+        let entries = group.iter().map(|next| next.tag.entry.clone().into()).collect();
+        sides.push((read, entries));
       }
     }
-    let chosen = if sides.len() == 1 {
-      sides.remove(0)
-    } else {
-      let mut signed = Vec::new();
-      for side in &sides {
-        let mut by_founders = false;
-        for (_, list) in side {
-          by_founders |= founders_signed(list)?;
-        }
-        if by_founders {
-          signed.push(side.clone());
-        }
+    match sides.len() {
+      0 => {
+        return Ok(Followed {
+          line,
+          contest: None,
+          over_budget: false,
+        })
       }
-      if signed.len() == 1 {
-        signed.remove(0)
-      } else {
-        let open = if signed.is_empty() { sides } else { signed };
+      1 => {
+        let (read, entries) = sides.remove(0);
+        line.push(read);
+        bases = entries;
+      }
+      _ => {
+        let number = sides[0].0 .1.number;
         let mut each = Vec::new();
-        for side in open {
+        for (read, entries) in sides {
           let mut own = line.clone();
-          own.push(side[0].clone());
-          let records = side.iter().map(|(hash, _)| hash.clone()).collect();
-          each.push(follow(lists, own, Some(records), budget)?);
+          own.push(read);
+          each.push(follow(own, entries, budget)?);
         }
         return Ok(Followed {
           line,
@@ -710,9 +709,7 @@ fn follow(
           over_budget: false,
         });
       }
-    };
-    line.push(chosen[0].clone());
-    parents = Some(chosen.iter().map(|(hash, _)| hash.clone()).collect());
+    }
   }
 }
 
@@ -729,13 +726,20 @@ pub fn latest_admin_list(_: ()) -> ExternResult<LatestAdminList> {
 /// checks them.
 #[hdk_extern]
 pub fn publish_admin_list(list: AdminList) -> ExternResult<ActionHash> {
+  let base: AnyLinkableHash = match &list.previous {
+    None => admin_lists_anchor().into(),
+    Some(previous) => get(previous.clone(), GetOptions::network())?
+      .and_then(|record| record.action().entry_hash().cloned())
+      .ok_or(CommonError::RecordNotFound("the list this one follows".to_string()))?
+      .into(),
+  };
+  let tag = admin_list_tag(&AdminListTag {
+    by_founders: founders_signed(&list)?,
+    entry: hash_entry(&list)?,
+    content: list.content()?,
+  });
   let hash = create_entry(EntryTypes::AdminList(list))?;
-  create_link(
-    admin_lists_anchor(),
-    hash.clone(),
-    LinkTypes::AdminLists,
-    (),
-  )?;
+  create_link(base, hash.clone(), LinkTypes::AdminLists, tag)?;
   Ok(hash)
 }
 
@@ -793,9 +797,9 @@ fn seat_allowed_in(lists: &Followed, agent: &AgentPubKey) -> ExternResult<bool> 
   Ok(match lists.latest() {
     LatestAdminList::NoneYet => true,
     LatestAdminList::One { list, .. } => {
-      list.members.contains(agent) && lists.cut_off_of(agent).is_none()
+      list.members.contains(agent) && lists.cut_offs_of(agent).is_empty()
     }
-    LatestAdminList::Contested { .. } => false,
+    LatestAdminList::Contested { .. } | LatestAdminList::TooMany => false,
   })
 }
 
@@ -846,8 +850,14 @@ fn stands_on(
     }
     return Ok(true);
   }
-  if let Some(cut) = lists.cut_off_of(author) {
-    return at_or_before(cut, act, seq);
+  let cuts = lists.cut_offs_of(author);
+  if !cuts.is_empty() {
+    for cut in cuts {
+      if !at_or_before(cut, act, seq)? {
+        return Ok(false);
+      }
+    }
+    return Ok(true);
   }
   if let Some((_, list)) = lists.line.last() {
     if !list.members.contains(author) {
@@ -861,18 +871,17 @@ fn stands_on(
 }
 
 /// Whether an act at `seq` is the cut-off or one of its ancestors: one query to the
-/// author's activity authorities for the records from the cut-off back to the act's
-/// position. If they cannot answer, the act does not stand.
+/// author's activity authorities for the records from the cut-off back to the act, which
+/// reads no further than the act. The query follows the cut-off's own branch, so a record
+/// on another branch is never found. If they cannot answer, the act does not stand.
 fn at_or_before(cut: &CutOff, act: &ActionHash, seq: u32) -> ExternResult<bool> {
   if seq > cut.seq {
     return Ok(false);
   }
-  let filter = ChainFilter::take(cut.action.clone(), cut.seq - seq + 1);
+  let filter = ChainFilter::until_hash(cut.action.clone(), act.clone());
   let Ok(activity) = must_get_agent_activity(cut.agent.clone(), filter) else {
     return Ok(false);
   };
-  Ok(activity.iter().any(|record| {
-    record.action.hashed.content.action_seq() == seq && &record.action.hashed.hash == act
-  }))
+  Ok(activity.iter().any(|record| &record.action.hashed.hash == act))
 }
 

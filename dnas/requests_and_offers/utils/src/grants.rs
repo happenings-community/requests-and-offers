@@ -494,14 +494,88 @@ pub fn load_revocation(hash: &ActionHash) -> ExternResult<Option<(RoleRevocation
 /// A valid `AdminList` and the agent who wrote it, or `None` when the record is anything
 /// else. By entry type, as for [`load_revocation`].
 pub fn load_admin_list(hash: &ActionHash) -> ExternResult<Option<(AdminList, AgentPubKey)>> {
+  Ok(load_admin_list_record(hash)?.map(|(list, author, _)| (list, author)))
+}
+
+/// An admin list, its author and its entry hash, if the record holds one.
+pub fn load_admin_list_record(
+  hash: &ActionHash,
+) -> ExternResult<Option<(AdminList, AgentPubKey, EntryHash)>> {
   let record = must_get_valid_record(hash.clone())?;
   if !is_administration_entry(record.action(), ADMIN_LIST_ENTRY_INDEX)? {
     return Ok(None);
   }
+  let Some(entry) = record.action().entry_hash().cloned() else {
+    return Ok(None);
+  };
   match record.entry().to_app_option::<AdminList>() {
-    Ok(Some(list)) => Ok(Some((list, record.action().author().clone()))),
+    Ok(Some(list)) => Ok(Some((list, record.action().author().clone(), entry))),
     _ => Ok(None),
   }
+}
+
+/// What an admin list says, apart from who signed it and which copy of the list before it
+/// it names: its number, its members and its cut-offs, each set in one order. Two lists
+/// with the same content are the same list.
+#[hdk_entry_helper]
+#[derive(Clone, PartialEq)]
+pub struct AdminListContent {
+  pub number: u32,
+  pub members: Vec<AgentPubKey>,
+  pub removed: Vec<CutOff>,
+}
+
+impl AdminList {
+  /// The hash of this list's content (see [`AdminListContent`]).
+  pub fn content(&self) -> ExternResult<EntryHash> {
+    let mut members = self.members.clone();
+    members.sort();
+    let mut removed = self.removed.clone();
+    removed.sort_by(|a, b| a.agent.cmp(&b.agent));
+    hash_entry(AdminListContent {
+      number: self.number,
+      members,
+      removed,
+    })
+  }
+}
+
+/// The parts of an admin list link's tag, each checked by validation.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AdminListTag {
+  /// The founders' quorum signed the list.
+  pub by_founders: bool,
+  /// The list's entry: copies with the same signatures share it.
+  pub entry: EntryHash,
+  /// The list's content: copies with any signatures share it.
+  pub content: EntryHash,
+}
+
+/// The tag on a link to an admin list, so a reader can group copies of a list, and find
+/// the side the founders signed, without fetching each record.
+pub fn admin_list_tag(tag: &AdminListTag) -> LinkTag {
+  let mut bytes = vec![u8::from(tag.by_founders)];
+  bytes.extend_from_slice(tag.entry.get_raw_39());
+  bytes.extend_from_slice(tag.content.get_raw_39());
+  LinkTag::new(bytes)
+}
+
+pub fn parse_admin_list_tag(tag: &LinkTag) -> Option<AdminListTag> {
+  let (flag, rest) = tag.0.split_first()?;
+  let by_founders = match flag {
+    0 => false,
+    1 => true,
+    _ => return None,
+  };
+  if rest.len() != 78 {
+    return None;
+  }
+  let (entry, content) = rest.split_at(39);
+  Some(AdminListTag {
+    by_founders,
+    entry: EntryHash::try_from_raw_39(entry.to_vec()).ok()?,
+    content: EntryHash::try_from_raw_39(content.to_vec()).ok()?,
+  })
 }
 
 /// The check every role-gated write runs: the carried grant exists and is
@@ -707,7 +781,25 @@ mod tests {
 
 #[cfg(test)]
 mod majority_tests {
-  use super::majority;
+  use super::{admin_list_tag, majority, parse_admin_list_tag, AdminListTag};
+  use hdk::prelude::*;
+
+  /// An admin list link's tag reads back as written, and a tag of the wrong length or
+  /// with an unknown flag reads as nothing.
+  #[test]
+  fn an_admin_list_tag_reads_back() {
+    let tag = AdminListTag {
+      by_founders: true,
+      entry: EntryHash::from_raw_36(vec![1; 36]),
+      content: EntryHash::from_raw_36(vec![2; 36]),
+    };
+    let written = admin_list_tag(&tag);
+    assert_eq!(parse_admin_list_tag(&written), Some(tag));
+    let mut flag = written.0.clone();
+    flag[0] = 2;
+    assert_eq!(parse_admin_list_tag(&LinkTag::new(flag)), None);
+    assert_eq!(parse_admin_list_tag(&LinkTag::new(written.0[..40].to_vec())), None);
+  }
 
   /// More than half: one alone decides only a list of one; two of two; two of three.
   /// Taking `n / 2` instead (half, not more) fails the even rows.

@@ -298,7 +298,7 @@ pub fn validate(op: Op) -> ExternResult<ValidateCallbackResult> {
           tag.clone(),
         ),
         LinkTypes::AllStatuses => Ok(ValidateCallbackResult::Valid),
-        LinkTypes::AdminLists => validate_admin_list_link(author, base, target),
+        LinkTypes::AdminLists => validate_admin_list_link(author, base, target, tag),
       }
     }
     FlatOp::Link(OpLink::DeleteLink {

@@ -8,7 +8,8 @@
 use hdi::prelude::*;
 use utils::errors::{invalid, GrantValidationError};
 use utils::grants::{
-  admin_lists_anchor, grant_from_tag, load_admin_list, load_grant, load_revocation, majority,
+  admin_list_tag, admin_lists_anchor, AdminListTag, grant_from_tag, load_admin_list, load_admin_list_record,
+  load_grant, load_revocation, majority,
   may_grant, quorum_met, role_available, root_is_valid, scope_fits, stewarding_present, AdminList,
   Authority, FoundingSeat, Role, RoleGrant, RoleRevocation, FOUNDING_SEAT_PURPOSE,
   MAX_LIST_MEMBERS,
@@ -189,6 +190,14 @@ pub fn validate_admin_list(list: &AdminList) -> ExternResult<ValidateCallbackRes
       return invalid(GrantValidationError::ListMemberTwice);
     }
   }
+  // One order for the signatures, so the same signatures make the same entry.
+  if list
+    .signatures
+    .windows(2)
+    .any(|pair| pair[0].key >= pair[1].key)
+  {
+    return invalid(GrantValidationError::ListSignaturesOutOfOrder);
+  }
   let Some(founding) = DnaProperties::get_founding_quorum()? else {
     return invalid(GrantValidationError::NoFoundingKeys);
   };
@@ -261,23 +270,52 @@ pub fn validate_admin_list(list: &AdminList) -> ExternResult<ValidateCallbackRes
   Ok(ValidateCallbackResult::Valid)
 }
 
-/// An admin list index link: from the fixed anchor, to an admin list, written by the
-/// list's author.
+/// A link to an admin list is indexed under the list it follows: the fixed anchor for a
+/// first list, otherwise the entry hash of the list it names, so every copy of that list
+/// shares one index. Its author is the list's author, and its tag says truly whether the
+/// founders' quorum signed the list, and what its entry and its content hash to.
 pub fn validate_admin_list_link(
   link_author: &AgentPubKey,
   base: &AnyLinkableHash,
   target: &AnyLinkableHash,
+  tag: &LinkTag,
 ) -> ExternResult<ValidateCallbackResult> {
-  if base != &AnyLinkableHash::from(admin_lists_anchor()) {
-    return invalid(GrantValidationError::AdminListLink);
-  }
   let Some(target_hash) = target.clone().into_action_hash() else {
     return invalid(GrantValidationError::AdminListLink);
   };
-  match load_admin_list(&target_hash)? {
-    Some((_, author)) if &author == link_author => Ok(ValidateCallbackResult::Valid),
-    _ => invalid(GrantValidationError::AdminListLink),
+  let Some((list, author, entry)) = load_admin_list_record(&target_hash)? else {
+    return invalid(GrantValidationError::AdminListLink);
+  };
+  if &author != link_author {
+    return invalid(GrantValidationError::AdminListLink);
   }
+  let expected: AnyLinkableHash = match &list.previous {
+    None => admin_lists_anchor().into(),
+    Some(previous) => match load_admin_list_record(previous)? {
+      Some((_, _, previous_entry)) => previous_entry.into(),
+      None => return invalid(GrantValidationError::AdminListLink),
+    },
+  };
+  if base != &expected {
+    return invalid(GrantValidationError::AdminListLink);
+  }
+  let Some(founding) = DnaProperties::get_founding_quorum()? else {
+    return invalid(GrantValidationError::NoFoundingKeys);
+  };
+  let body = list.body(dna_info()?.hash);
+  let verify = |key: &AgentPubKey, signature: &Signature| {
+    verify_signature(key.clone(), signature.clone(), &body)
+  };
+  let by_founders = quorum_met(&founding.keys, founding.quorum, &list.signatures, verify)?.is_ok();
+  let expected = AdminListTag {
+    by_founders,
+    entry,
+    content: list.content()?,
+  };
+  if tag != &admin_list_tag(&expected) {
+    return invalid(GrantValidationError::AdminListLink);
+  }
+  Ok(ValidateCallbackResult::Valid)
 }
 
 /// Whether an action at `seq`, after `prev_action`, is the first thing `author` writes:

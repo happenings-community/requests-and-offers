@@ -788,6 +788,9 @@ pub enum GrantValidationError {
   #[error("an admin list names at most 255 administrators")]
   ListTooLong,
 
+  #[error("an admin list carries its signatures in key order, each key once")]
+  ListSignaturesOutOfOrder,
+
   #[error("an admin list names each administrator once")]
   ListMemberTwice,
 
@@ -1396,6 +1399,10 @@ mod validation_reason_tests {
     reads(
       G::ListTooLong,
       "an admin list names at most 255 administrators",
+    );
+    reads(
+      G::ListSignaturesOutOfOrder,
+      "an admin list carries its signatures in key order, each key once",
     );
     reads(
       G::ListEmpty,

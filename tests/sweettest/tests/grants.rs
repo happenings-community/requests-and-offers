@@ -3559,7 +3559,9 @@ async fn a_stale_copy_of_a_members_data_written_to_offline_is_warranted() {
     conductors[0].shutdown().await;
     copy_folder(conductors[0].db_path(), &copy);
     conductors[0].startup().await;
-    conductors.exchange_peer_info().await;
+    // A restarted conductor cannot dial anyone until its relay has answered, and
+    // has no agent info to share until then: wait for that before it writes.
+    meet(&conductors[0], &conductors[1]).await;
 
     // Alice writes after the copy was taken, and the network holds it.
     let _: Record = conductors[0]

@@ -3559,14 +3559,34 @@ async fn a_stale_copy_of_a_members_data_written_to_offline_is_warranted() {
     conductors[0].shutdown().await;
     copy_folder(conductors[0].db_path(), &copy);
     conductors[0].startup().await;
-    // A restarted conductor cannot dial anyone until its relay has answered, and
-    // has no agent info to share until then: wait for that before it writes.
-    meet(&conductors[0], &conductors[1]).await;
+    conductors.exchange_peer_info().await;
 
-    // Alice writes after the copy was taken, and the network holds it.
-    let _: Record = conductors[0]
-        .call(&alice.zome("users_organizations"), "create_user", sample_user("Alice"))
-        .await;
+    // Alice writes after the copy was taken, and the network holds it. A restarted
+    // conductor cannot dial until its relay has answered, and neither `startup` nor a
+    // peer exchange waits for that (Bob still holds her entry from before), so her
+    // first write is retried while the transport says so. A zome call that fails
+    // writes nothing, so the retry is safe; any other error fails at once.
+    let mut written = false;
+    for _ in 0..60 {
+        match conductors[0]
+            .call_fallible::<_, Record>(
+                &alice.zome("users_organizations"),
+                "create_user",
+                sample_user("Alice"),
+            )
+            .await
+        {
+            Ok(_) => {
+                written = true;
+                break;
+            }
+            Err(error) if format!("{error:?}").contains("home relay URL is known") => {
+                tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+            }
+            Err(error) => panic!("Alice's write after the restart failed: {error:?}"),
+        }
+    }
+    assert!(written, "Alice's restarted conductor never reached its relay");
     await_consistency_s(60, [&alice, &bob]).await.unwrap();
     let before = standing(&conductors[1], &bob, alice.agent_pubkey()).await;
     assert!(before.sound(), "one chain so far; got {before:?}");

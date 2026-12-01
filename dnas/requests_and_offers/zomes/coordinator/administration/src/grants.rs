@@ -66,9 +66,24 @@ fn is_revoked(grant: &ActionHash) -> ExternResult<bool> {
   Ok(false)
 }
 
-/// Whether a revocation stands on the authority it names: an admin act must stand
-/// (`act_stands_in`); any other authority must stand as a grant would.
+/// Whether a revocation stands on the authority it names. The grant it was written on
+/// must stand, as `can_local` asks of any grant; and if that grant is an admin seat, the
+/// revocation itself is an admin act, which must stand (`act_stands_in`).
+///
+/// While the lists are contested or past the read bound, every revocation counts, as on
+/// an unfounded network: failing closed here means a revoked grant stays revoked, so a
+/// suspended member or a removed coordinator does not come back during a dispute.
+///
+/// Not checked: whether the grant it was written on has itself been revoked. A revoked
+/// coordinator's revocations still count, as before the spike: checking would recurse,
+/// and two holders revoking each other would cycle.
 fn revocation_stands(lists: &mut Option<Followed>, revocation: &ActionHash) -> ExternResult<bool> {
+  {
+    let followed = loaded(lists)?;
+    if followed.contest.is_some() || followed.over_budget {
+      return Ok(true);
+    }
+  }
   let Some(record) = get(revocation.clone(), GetOptions::default())? else {
     return Ok(false);
   };
@@ -78,10 +93,13 @@ fn revocation_stands(lists: &mut Option<Followed>, revocation: &ActionHash) -> E
   let Ok(authority) = grant_at(&entry.authority) else {
     return Ok(false);
   };
+  if !stands_on_its_authority(lists, &entry.authority, &authority)? {
+    return Ok(false);
+  }
   if authority.parsed_role() == Ok(Role::Admin) {
     return act_stands_in(loaded(lists)?, revocation);
   }
-  stands_on_its_authority(lists, &entry.authority, &authority)
+  Ok(true)
 }
 
 /// Every grant an agent holds that has not been revoked, newest last.
@@ -361,6 +379,10 @@ pub fn revoke_role(input: RevokeRoleInput) -> ExternResult<ActionHash> {
   let role = grant
     .parsed_role()
     .map_err(|reason| CommonError::InvalidData(reason.to_string()))?;
+  if role == Role::Admin && DnaProperties::get_founding_quorum()?.is_some() {
+    // Validation refuses it too; this says so before anything is written (spike for #616).
+    return Err(AdministrationError::AdminRemovedByList.into());
+  }
   let authority = require(Ability::Grant(role), grant.scope.clone())?;
   if role == Role::Admin && grant.scope.is_none() {
     // Only when this is the holder's last live admin grant does the holder leave.
@@ -454,11 +476,10 @@ pub struct TakeFoundingSeatInput {
 #[hdk_extern]
 pub fn take_founding_seat(input: TakeFoundingSeatInput) -> ExternResult<ActionHash> {
   let me = my_pubkey()?;
-  if let Some(existing) = live_grants_of(&me)?
-    .into_iter()
-    .find(|(_, g)| g.parsed_role() == Ok(Role::Admin) && g.scope.is_none())
-  {
-    return Ok(existing.0);
+  // Already seated: the seat she holds. A seat a list has dropped is not held, so a
+  // dropped administrator's replay goes on to validation, which refuses it.
+  if let Some(existing) = can_local(&me, &Ability::Administer, &None)? {
+    return Ok(existing);
   }
   write_grant(
     Role::Admin,

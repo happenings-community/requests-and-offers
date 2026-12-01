@@ -117,6 +117,9 @@ pub enum AdministrationError {
   #[error("Cannot remove last admin")]
   LastAdmin,
 
+  #[error("On a founded network an administrator is removed by an admin list, not by a revocation")]
+  AdminRemovedByList,
+
   #[error("Entity not accepted: {0}")]
   EntityNotAccepted(String),
 

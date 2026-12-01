@@ -3369,7 +3369,6 @@ async fn a_founding_seat_is_taken_in_time_and_first_and_cannot_be_replayed() {
     await_consistency_s(30, [alice, bob]).await.unwrap();
     // On a founded network a revocation cannot remove her: the founders' list 0
     // names Bob alone, which leaves her without a seat.
-    let _ = alices;
     let list0 = admin_list(
         &[(keys, &founding[0]), (keys, &founding[1])],
         &dna,
@@ -3429,7 +3428,6 @@ async fn a_removed_founder_who_reinstalls_is_seated_on_a_chain_that_reads_as_for
     await_consistency_s(30, [alice, bob]).await.unwrap();
     // On a founded network a revocation cannot remove her: the founders' list 0
     // names Bob alone, which leaves her without a seat.
-    let _ = alices;
     let list0 = admin_list(
         &[(keys, &founding[0]), (keys, &founding[1])],
         &dna,
@@ -3777,7 +3775,8 @@ fn empty_folder(folder: &std::path::Path) {
 /// Or make `stands_on_its_authority` look only at the grant's own parent:
 /// the second org coordinator grant counts, and she may dissolve. Or, in the
 /// administration integrity zome, let a founded network accept a revocation of
-/// an admin grant: Alice's revocation is written. Or make `is_revoked` count
+/// an admin grant: Mallory's revocation of Bob's seat is written. (Alice's is
+/// refused by the app before validation sees it.) Or make `is_revoked` count
 /// any revocation: Alice loses the member grant.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_removed_administrator_who_grants_herself_again_holds_no_seat() {

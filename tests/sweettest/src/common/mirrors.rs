@@ -160,6 +160,15 @@ pub struct RoleGrant {
 }
 holochain_serialized_bytes::holochain_serial!(RoleGrant);
 
+/// Mirror of `RoleRevocation` from `utils::grants`, registered in `administration_integrity`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct RoleRevocation {
+    pub grant: ActionHash,
+    pub authority: ActionHash,
+    pub reason: String,
+}
+holochain_serialized_bytes::holochain_serial!(RoleRevocation);
+
 /// Mirror of `GrantBody` from `utils::grants`: what the progenitor signs.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct GrantBody {

@@ -472,6 +472,8 @@ const ORGANIZATION_COORDINATORS_LINK: u8 = 8;
 const AGENT_ADMINISTRATORS_LINK: u8 = 1;
 /// `AllGrants`, between `AgentGrants` and `GrantRevocations`.
 const ALL_GRANTS_LINK: u8 = 7;
+/// After `RoleGrant`: `RoleRevocation` in `administration_integrity::EntryTypes`.
+const ROLE_REVOCATION: u8 = 2;
 /// `AgentGrants` and `GrantRevocations` in `administration_integrity::LinkTypes`.
 const AGENT_GRANTS_LINK: u8 = 6;
 const GRANT_REVOCATIONS_LINK: u8 = 8;
@@ -3316,16 +3318,18 @@ async fn a_quorum_of_founding_keys_seats_an_administrator_and_one_key_seats_nobo
 /// A founding seat is taken in time and only as the first thing its holder
 /// writes. Bob's signatures have expired: refused. With fresh ones he is
 /// seated (the refused write was never committed, so it is still his first).
-/// Alice is seated, then removed by Bob, and replays her own signatures, still
-/// in date: refused, because her seat is no longer the first thing she writes.
+/// Alice is seated, then left off the founders' list 0, which removes her, and
+/// replays her own signatures, still in date: refused, because her seat is no
+/// longer the first thing she writes.
 ///
 /// What this does not cover: placing the replay first needs a second history
 /// of Alice's chain, a fork, and the forked grant stays valid. A second chain
 /// from genesis reads as forked but is not warranted (see
 /// `a_removed_founder_who_reinstalls_is_seated_on_a_chain_that_reads_as_forked`);
-/// the app does not yet act on forks or warrants (#486). And a removed admin can already grant
-/// herself again resting on her revoked seat, since validation cannot see a
-/// revocation; that needs the read-side cut-off designed for alpha 3.
+/// honest apps give a forked or warranted agent no seat (see
+/// `a_stale_copy_of_a_members_data_written_to_offline_is_warranted`). A removed
+/// admin granting herself again is the admin lists' case
+/// (`a_removed_administrator_who_grants_herself_again_holds_no_seat`).
 ///
 /// **To make it go red:** in `zomes/integrity/administration/src/grants.rs`,
 /// make `first_write` return `Ok(true)` at the top. Alice's replay is then
@@ -3355,7 +3359,7 @@ async fn a_founding_seat_is_taken_in_time_and_first_and_cannot_be_replayed() {
     let bobs = take_seat(&conductors[1], bob, &fresh, until).await;
     assert!(bobs.is_ok(), "Bob is seated in date, as his first write; got {bobs:?}");
 
-    // Alice, seated, then removed by Bob.
+    // Alice, seated, then left off the founders' list 0.
     let hers = vec![
         founder_signs(keys, &founding[1], alice.agent_pubkey(), &dna, until).await,
         founder_signs(keys, &founding[2], alice.agent_pubkey(), &dna, until).await,
@@ -3363,16 +3367,20 @@ async fn a_founding_seat_is_taken_in_time_and_first_and_cannot_be_replayed() {
     let alices = take_seat(&conductors[0], alice, &hers, until).await;
     assert!(alices.is_ok(), "Alice is seated; got {alices:?}");
     await_consistency_s(30, [alice, bob]).await.unwrap();
-    let removed: Result<ActionHash, String> = reason(
-        conductors[1]
-            .call_fallible(
-                &bob.zome("administration"),
-                "revoke_role",
-                serde_json::json!({ "grant": alices.unwrap(), "reason": "removed" }),
-            )
-            .await,
-    );
-    assert!(removed.is_ok(), "Bob removes Alice; got {removed:?}");
+    // On a founded network a revocation cannot remove her: the founders' list 0
+    // names Bob alone, which leaves her without a seat.
+    let _ = alices;
+    let list0 = admin_list(
+        &[(keys, &founding[0]), (keys, &founding[1])],
+        &dna,
+        0,
+        vec![bob.agent_pubkey().clone()],
+        vec![],
+        None,
+    )
+    .await;
+    let removed = publish_list(&conductors[1], bob, list0).await;
+    assert!(removed.is_ok(), "the founders' list 0 names Bob alone; got {removed:?}");
     await_consistency_s(30, [alice, bob]).await.unwrap();
 
     // Alice replays her own signatures, still in date.
@@ -3381,11 +3389,11 @@ async fn a_founding_seat_is_taken_in_time_and_first_and_cannot_be_replayed() {
 }
 
 /// The replay that validation cannot refuse, and what an honest app sees of it.
-/// Alice is seated, then removed by Bob. She installs the app again with her
-/// own key on a conductor of her own that can reach nobody, so it starts a
-/// second chain from genesis, and takes her seat there with her signatures,
-/// still in date: on that chain it is her first write, and the removal names
-/// her old seat, so validation accepts it. Her original machine is retired and
+/// Alice is seated, then left off the founders' list 0. She installs the app
+/// again with her own key on a conductor of her own that can reach nobody, so
+/// it starts a second chain from genesis, and takes her seat there with her
+/// signatures, still in date: on that chain it is her first write, so
+/// validation accepts it. Her original machine is retired and
 /// the new data folder moved to a conductor on the network, as a backup
 /// restored on a new machine would be.
 /// Bob, reading her chain from the network, sees two actions at the same
@@ -3419,16 +3427,20 @@ async fn a_removed_founder_who_reinstalls_is_seated_on_a_chain_that_reads_as_for
     let alices = take_seat(&conductors[0], alice, &hers, until).await;
     assert!(alices.is_ok(), "Alice is seated; got {alices:?}");
     await_consistency_s(30, [alice, bob]).await.unwrap();
-    let removed: Result<ActionHash, String> = reason(
-        conductors[1]
-            .call_fallible(
-                &bob.zome("administration"),
-                "revoke_role",
-                serde_json::json!({ "grant": alices.unwrap(), "reason": "removed" }),
-            )
-            .await,
-    );
-    assert!(removed.is_ok(), "Bob removes Alice; got {removed:?}");
+    // On a founded network a revocation cannot remove her: the founders' list 0
+    // names Bob alone, which leaves her without a seat.
+    let _ = alices;
+    let list0 = admin_list(
+        &[(keys, &founding[0]), (keys, &founding[1])],
+        &dna,
+        0,
+        vec![bob.agent_pubkey().clone()],
+        vec![],
+        None,
+    )
+    .await;
+    let removed = publish_list(&conductors[1], bob, list0).await;
+    assert!(removed.is_ok(), "the founders' list 0 names Bob alone; got {removed:?}");
     await_consistency_s(30, [alice, bob]).await.unwrap();
     let before = standing(&conductors[1], bob, alice.agent_pubkey()).await;
     assert!(before.sound(), "before the reinstall, Bob sees one sound chain for Alice; got {before:?}");
@@ -3736,28 +3748,37 @@ fn empty_folder(folder: &std::path::Path) {
 
 /// The last gap: a removed administrator who grants herself again. Alice, Bob
 /// and Mallory are seated by the founders, and the founders' list 0 names all
-/// three. Mallory, still seated, grants Alice the member role. Alice revokes
-/// Mallory's seat, and Alice and Bob, a majority of list 0, sign list 1 without
-/// her, with a cut-off at how far her chain had reached as Alice saw it.
+/// three. Mallory, still seated, grants Alice the member role. On a founded
+/// network no one administrator removes another, so Alice's revocation of
+/// Mallory's seat is refused. Instead Alice and Bob, a majority of list 0, sign
+/// list 1 without her, with a cut-off at how far her chain had reached as Alice
+/// saw it.
 ///
 /// Mallory, with a modified client, then writes herself an admin grant resting
-/// on her revoked seat, indexes it under her key, and grants herself the member
+/// on her old seat, indexes it under her key, and grants herself the member
 /// role on the same seat. She also tries to pass the seat on through a step:
 /// an org coordinator grant to herself on the seat, then a second one resting
-/// on the first. Validation accepts all of it: it cannot see a
-/// revocation, as before. But on a founded network an admin grant counts only
-/// while its holder is on the latest list, and a grant an administrator made
-/// counts only while it stands, so honest apps now refuse her: `can` returns
-/// nothing for her, where without lists it returned the fresh grant
+/// on the first. Validation accepts all of it, since it cannot see that a list
+/// dropped her. But on a founded network an admin grant counts only while its
+/// holder is on the latest list, and a grant an administrator made counts only
+/// while it stands, so honest apps refuse her: `can` returns nothing for her,
+/// where without lists it returned the fresh grant
 /// (`a_removed_administrator_with_a_modified_client`). Her grant to Alice, made
 /// before the cut-off, still stands; her grants to herself, after it, do not,
 /// nor does the one resting on them.
+///
+/// She also tries to take seats and grants away. Validation refuses her
+/// revocation of Bob's seat. Her revocation of the member grant she gave
+/// Alice is valid, but it comes after her cut-off, so honest apps ignore it.
 ///
 /// **To make it go red** (patches in the brief), in the administration
 /// coordinator: make `seat_allowed_in` return `true` once the chain is sound
 /// and `stands_on_its_authority` return `true`: Mallory holds a seat again.
 /// Or make `stands_on_its_authority` look only at the grant's own parent:
-/// the second org coordinator grant counts, and she may dissolve.
+/// the second org coordinator grant counts, and she may dissolve. Or, in the
+/// administration integrity zome, let a founded network accept a revocation of
+/// an admin grant: Alice's revocation is written. Or make `is_revoked` count
+/// any revocation: Alice loses the member grant.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_removed_administrator_who_grants_herself_again_holds_no_seat() {
     let (conductors, cells, mallory, founding, _dna) =
@@ -3809,7 +3830,8 @@ async fn a_removed_administrator_who_grants_herself_again_holds_no_seat() {
         .await;
     await_consistency_s(60, [alice, bob, &mallory]).await.unwrap();
 
-    // Alice revokes Mallory's seat; Alice and Bob sign list 1 without her.
+    // No one administrator removes another: Alice cannot revoke Mallory's seat.
+    // Alice and Bob sign list 1 without her instead.
     let revoked: Result<ActionHash, String> = reason(
         conductors[0]
             .call_fallible(
@@ -3819,7 +3841,7 @@ async fn a_removed_administrator_who_grants_herself_again_holds_no_seat() {
             )
             .await,
     );
-    assert!(revoked.is_ok(), "Alice revokes Mallory's seat; got {revoked:?}");
+    refused(&revoked, "removed by an admin list", "Alice revoking Mallory's seat");
     let cut: Option<CutOff> = conductors[0]
         .call(&alice.zome("administration"), "cut_off_for", m.clone())
         .await;
@@ -3837,7 +3859,7 @@ async fn a_removed_administrator_who_grants_herself_again_holds_no_seat() {
     assert!(list1.is_ok(), "a majority of list 0 writes list 1; got {list1:?}");
     await_consistency_s(60, [alice, bob, &mallory]).await.unwrap();
 
-    // Mallory's modified client: a fresh admin grant on her revoked seat, indexed
+    // Mallory's modified client: a fresh admin grant on her old seat, indexed
     // under her key, and a member grant to herself on the same seat.
     let administration = zome_index(&conductors[at], &mallory, "administration_integrity").await;
     let fresh = forge_entry(
@@ -3853,7 +3875,7 @@ async fn a_removed_administrator_who_grants_herself_again_holds_no_seat() {
         },
     )
     .await
-    .expect("validation cannot see the revocation, so the grant is written");
+    .expect("validation cannot see that a list dropped her, so the grant is written");
     forge_link(
         &conductors[at],
         &mallory,
@@ -3878,7 +3900,7 @@ async fn a_removed_administrator_who_grants_herself_again_holds_no_seat() {
         },
     )
     .await
-    .expect("and a member grant to herself on the revoked seat is written too");
+    .expect("and a member grant to herself on her old seat is written too");
     forge_link(
         &conductors[at],
         &mallory,
@@ -3891,7 +3913,7 @@ async fn a_removed_administrator_who_grants_herself_again_holds_no_seat() {
     .await
     .expect("indexed under her key");
 
-    // Passing it on through a step: an org coordinator grant on her revoked seat,
+    // Passing it on through a step: an org coordinator grant on her old seat,
     // then a second one resting on the first, which is not an admin grant.
     let org = early.clone();
     let step = forge_entry(
@@ -3907,7 +3929,7 @@ async fn a_removed_administrator_who_grants_herself_again_holds_no_seat() {
         },
     )
     .await
-    .expect("an org coordinator grant on the revoked seat is written");
+    .expect("an org coordinator grant on her old seat is written");
     let passed = forge_entry(
         &conductors[at],
         &mallory,
@@ -3935,6 +3957,37 @@ async fn a_removed_administrator_who_grants_herself_again_holds_no_seat() {
         .await
         .expect("indexed under her key");
     }
+
+    // Taking away: a revocation of Bob's seat, and one of the grant she gave Alice.
+    let unseat = forge_entry(
+        &conductors[at],
+        &mallory,
+        administration,
+        ROLE_REVOCATION,
+        RoleRevocation { grant: seats[1].clone(), authority: seats[2].clone(), reason: "taken".to_string() },
+    )
+    .await;
+    refused(&unseat, "removed by an admin list", "Mallory revoking Bob's seat");
+    let withdrawn = forge_entry(
+        &conductors[at],
+        &mallory,
+        administration,
+        ROLE_REVOCATION,
+        RoleRevocation { grant: early.clone(), authority: seats[2].clone(), reason: "taken".to_string() },
+    )
+    .await
+    .expect("validation cannot see that a list dropped her, so the revocation is written");
+    forge_link(
+        &conductors[at],
+        &mallory,
+        early.clone().into(),
+        withdrawn.into(),
+        administration,
+        GRANT_REVOCATIONS_LINK,
+        vec![],
+    )
+    .await
+    .expect("hung from the grant it revokes");
     await_consistency_s(60, [alice, bob, &mallory]).await.unwrap();
 
     assert!(!seated(&conductors[0], alice, &m).await, "off the latest list, Mallory holds no seat");
@@ -3967,6 +4020,13 @@ async fn a_removed_administrator_who_grants_herself_again_holds_no_seat() {
         )
         .await;
     assert_eq!(dissolves, None, "nor does one resting on such a grant");
+    let alices: Vec<Record> = conductors[1]
+        .call(&bob.zome("administration"), "get_agent_grants", a.clone())
+        .await;
+    assert!(
+        alices.iter().any(|record| record.action_address() == &early),
+        "her revocation after the cut-off does not take Alice's member grant away"
+    );
     let _ = cut;
 }
 

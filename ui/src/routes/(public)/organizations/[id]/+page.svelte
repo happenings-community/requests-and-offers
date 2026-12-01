@@ -82,7 +82,8 @@
     type: 'component',
     component: addMemberModalComponent,
     meta: {
-      organization
+      organization,
+      onChanged: refreshOrganization
     }
   });
 
@@ -91,7 +92,8 @@
     type: 'component',
     component: addCoordinatorModalComponent,
     meta: {
-      organization
+      organization,
+      onChanged: refreshOrganization
     }
   });
 
@@ -113,6 +115,19 @@
       organization = null;
     } finally {
       loading = false;
+    }
+  }
+
+  // After a member or coordinator is added or removed, the organisation as it now is. The
+  // tables and dialogs read `organization` from this page, so until it is fetched again they
+  // show the members as they were when the page opened. No spinner: the open tab stays put.
+  async function refreshOrganization() {
+    if (!organizationHash) return;
+    try {
+      const latest = await runEffect(organizationsStore.getLatestOrganization(organizationHash));
+      if (latest) organization = latest;
+    } catch (e) {
+      console.error('Failed to refresh the organisation:', e);
     }
   }
 
@@ -438,6 +453,7 @@
               </div>
               <OrganizationMembersTable
                 {organization}
+                onChanged={refreshOrganization}
                 searchQuery={memberSearchQuery}
                 sortBy={memberSortBy}
                 sortOrder={memberSortOrder}
@@ -474,6 +490,7 @@
               <OrganizationCoordinatorsTable
                 title="Coordinators"
                 {organization}
+                onChanged={refreshOrganization}
                 searchQuery={coordinatorSearchQuery}
                 sortBy={coordinatorSortBy}
                 sortOrder={coordinatorSortOrder}

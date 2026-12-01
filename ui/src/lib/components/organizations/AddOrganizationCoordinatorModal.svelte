@@ -17,7 +17,11 @@
   import { queueAndReverseModal } from '$lib/utils';
 
   const modalStore = getModalStore();
-  const { organization } = $modalStore[0].meta as { organization: UIOrganization };
+  const { organization, onChanged } = $modalStore[0].meta as {
+    organization: UIOrganization;
+    /** The page fetches the organisation again, so its lists show the change. */
+    onChanged?: () => Promise<void>;
+  };
 
   const toastStore = getToastStore();
 
@@ -102,8 +106,7 @@
     );
 
     if (success) {
-      // Refresh the organization
-      await runEffect(organizationsStore.getLatestOrganization(organization.original_action_hash));
+      await onChanged?.();
 
       toastStore.trigger({
         message: 'Coordinator added successfully',

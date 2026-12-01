@@ -19,6 +19,8 @@
     searchQuery?: string;
     sortBy?: 'name' | 'status';
     sortOrder?: 'asc' | 'desc';
+    /** Fetches the organisation again after a removal, so `organization` is current. */
+    onChanged?: () => Promise<void>;
   };
 
   const {
@@ -26,7 +28,8 @@
     organization,
     searchQuery = '',
     sortBy = 'name',
-    sortOrder = 'asc'
+    sortOrder = 'asc',
+    onChanged
   }: Props = $props();
 
   let agentIsCoordinator = $state(false);
@@ -132,7 +135,10 @@
         background: 'variant-filled-success'
       });
 
-      await loadCoordinators();
+      // With the page's fresh copy the effect above reloads the list; reloading from the
+      // copy this table already has would show it unchanged.
+      if (onChanged) await onChanged();
+      else await loadCoordinators();
     } catch (e) {
       console.error('Error removing coordinator:', e);
       toastStore.trigger({

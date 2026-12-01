@@ -18,6 +18,8 @@
     sortBy?: 'name' | 'role' | 'status';
     sortOrder?: 'asc' | 'desc';
     memberOnly?: boolean;
+    /** Fetches the organisation again after a removal, so `organization` is current. */
+    onChanged?: () => Promise<void>;
   };
 
   const {
@@ -26,7 +28,8 @@
     searchQuery = '',
     sortBy = 'name',
     sortOrder = 'asc',
-    memberOnly = false
+    memberOnly = false,
+    onChanged
   }: Props = $props();
 
   let agentIsCoordinator = $state(false);
@@ -163,7 +166,10 @@
         background: 'variant-filled-success'
       } as any);
 
-      await loadMembers();
+      // With the page's fresh copy the effect above reloads the list; reloading from the
+      // copy this table already has would show it unchanged.
+      if (onChanged) await onChanged();
+      else await loadMembers();
     } catch (e) {
       console.error('Error removing member:', e);
       toastStore.trigger({

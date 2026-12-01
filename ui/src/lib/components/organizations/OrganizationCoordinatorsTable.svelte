@@ -19,7 +19,8 @@
     searchQuery?: string;
     sortBy?: 'name' | 'status';
     sortOrder?: 'asc' | 'desc';
-    /** Fetches the organisation again after a removal, so `organization` is current. */
+    /** Fetches the organisation again after a removal, so `organization` is current.
+     *  Must not throw: it reports its own failure, after a removal that did succeed. */
     onChanged?: () => Promise<void>;
   };
 
@@ -135,10 +136,11 @@
         background: 'variant-filled-success'
       });
 
-      // With the page's fresh copy the effect above reloads the list; reloading from the
-      // copy this table already has would show it unchanged.
-      if (onChanged) await onChanged();
-      else await loadCoordinators();
+      // The page fetches the organisation again first: reloading from the copy this table
+      // already has would show the list unchanged. Reloading here, not only through the
+      // effect, keeps the spinner on until the new list is drawn.
+      await onChanged?.();
+      await loadCoordinators();
     } catch (e) {
       console.error('Error removing coordinator:', e);
       toastStore.trigger({

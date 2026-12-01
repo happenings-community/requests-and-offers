@@ -19,7 +19,8 @@
   const modalStore = getModalStore();
   const { organization, onChanged } = $modalStore[0].meta as {
     organization: UIOrganization;
-    /** The page fetches the organisation again, so its lists show the change. */
+    /** The page fetches the organisation again, so its lists show the change. Must not
+     *  throw: it reports its own failure, after an addition that did succeed. */
     onChanged?: () => Promise<void>;
   };
 

@@ -45,10 +45,9 @@ const h = vi.hoisted(() => {
     org,
     // What the zome returns, call by call; the test sets it.
     fetches: [] as Array<unknown | Error>,
-    setCurrent: [] as unknown[],
     toasts: [] as Array<{ message: string; background?: string }>,
     // Dialogs the page opens (Add Member, Add Coordinator), with the meta it hands them.
-    dialogs: [] as Array<{ meta?: { onChanged?: () => Promise<void> } }>,
+    dialogs: [] as Array<{ meta?: { onChanged?: () => Promise<boolean> } }>,
     names: new Map([
       [1, 'Me'],
       [2, 'Ana'],
@@ -74,7 +73,7 @@ vi.mock('@skeletonlabs/skeleton', async () => ({
     // A confirmation (it has a response) is answered Yes at once; any other dialog is kept
     // for the test to act as.
     trigger: (settings: {
-      meta?: { onChanged?: () => Promise<void> };
+      meta?: { onChanged?: () => Promise<boolean> };
       response?: (r: boolean) => void;
     }) => (settings.response ? settings.response(true) : h.dialogs.push(settings)),
     close: vi.fn(),
@@ -108,7 +107,7 @@ vi.mock('$lib/stores/organizations.store.svelte', async () => {
           const next = h.fetches.shift();
           return next instanceof Error ? E.fail(next) : E.succeed(next ?? null);
         }),
-      setCurrentOrganization: (o: unknown) => E.sync(() => void h.setCurrent.push(o)),
+      setCurrentOrganization: () => E.void,
       isOrganizationCoordinator: () => E.succeed(true),
       getUserOrganizations: () => E.succeed([]),
       leaveOrganization: () => E.succeed(true),
@@ -154,7 +153,6 @@ const { default: OrganizationPage } = await import(
 
 beforeEach(() => {
   h.fetches.length = 0;
-  h.setCurrent.length = 0;
   h.toasts.length = 0;
   h.dialogs.length = 0;
 });

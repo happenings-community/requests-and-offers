@@ -84,7 +84,10 @@ vi.mock('$lib/stores/organizations.store.svelte', async () => {
       removeCoordinator: () => E.sync(() => ++store.removed > 0),
       addMember: () => E.sync(() => ++store.added > 0),
       addCoordinator: () => E.sync(() => ++store.added > 0),
-      getLatestOrganization: () => E.succeed(null)
+      getLatestOrganization: () => E.succeed(null),
+      // A stale copy, as the store held after a coordinator was added: Ana is not in it.
+      // Add Coordinator must not read it.
+      currentCoordinators: [new Uint8Array([132, 41, 36, 1])]
     }
   };
 });
@@ -137,15 +140,31 @@ describe('Organisation members and coordinators refresh after a change (walk 8.5
     expect(store.userFetches - fetchesBefore).toBe(1);
   });
 
-  it('Remove on the coordinators table asks the page for the organisation again', async () => {
-    const onChanged = vi.fn(async () => false);
-    render(OrganizationCoordinatorsTable, {
-      props: { organization: org([ME, CAL], [ME, CAL]), onChanged }
+  it('Remove on the coordinators table asks the page for the organisation again, and the list follows it', async () => {
+    const { rerender, container } = render(OrganizationCoordinatorsTable, {
+      props: { organization: org([ME, CAL], [ME, CAL]), onChanged: undefined }
     });
+    // The page's refresh: it fetches the organisation and hands the new copy down.
+    const onChanged = vi.fn(async () => {
+      await rerender({ organization: org([ME, CAL], [ME]), onChanged });
+      return true;
+    });
+    await rerender({ organization: org([ME, CAL], [ME, CAL]), onChanged });
+
     const remove = await screen.findAllByRole('button', { name: /Remove Cal/ });
+    const fetchesBefore = store.userFetches;
     await fireEvent.click(remove[0]);
+
     await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
     expect(store.removed).toBe(1);
+    await waitFor(() => {
+      expect(screen.getAllByText('Me').length).toBeGreaterThan(0);
+      expect(screen.queryAllByText('Cal')).toHaveLength(0);
+    });
+    // Loaded once after the removal, from the copy the page handed down; spinner ended.
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(store.userFetches - fetchesBefore).toBe(1);
+    expect(container.querySelector('.loading-spinner')).toBeNull();
   });
 
   it('Add Member asks the page for the organisation again once the member is added', async () => {
@@ -162,20 +181,24 @@ describe('Organisation members and coordinators refresh after a change (walk 8.5
     await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
   });
 
-  it('Add Coordinator offers the members who are not coordinators of the organisation it is handed', async () => {
+  it('Add Coordinator offers the members who are not coordinators of the organisation it is handed, and asks for a refresh after adding', async () => {
     (usersStore as unknown as { acceptedUsers: UIUser[] }).acceptedUsers = [
       user(ME),
       user(ANA),
       user(CAL)
     ];
-    h.modal.set([
-      { meta: { organization: org([ME, ANA, CAL], [ME, ANA]), onChanged: async () => true } }
-    ]);
+    const onChanged = vi.fn(async () => true);
+    h.modal.set([{ meta: { organization: org([ME, ANA, CAL], [ME, ANA]), onChanged } }]);
 
     render(AddOrganizationCoordinatorModal);
 
     expect(await screen.findByText('cal@example.org')).toBeTruthy();
     expect(screen.queryByText('me@example.org')).toBeNull();
     expect(screen.queryByText('ana@example.org')).toBeNull();
+
+    // Adding Cal asks the page for the organisation again.
+    await fireEvent.click(screen.getByText('cal@example.org').closest('button')!);
+    await waitFor(() => expect(store.added).toBe(1));
+    await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
   });
 });

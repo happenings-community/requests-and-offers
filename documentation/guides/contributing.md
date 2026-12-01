@@ -12,6 +12,10 @@ Please read and follow our Code of Conduct to maintain a welcoming and inclusive
 2. Clone your fork
 3. Set up the development environment following our [Installation Guide](./installation.md)
 
+## What to expect
+
+Fixes are likely to be merged once they have been reviewed and approved. New features and modules are considered case by case, because each one has to fit the project's direction and be maintained once it is in. Before building one, open a discussion in the [Ideas](https://github.com/happenings-community/requests-and-offers/discussions/categories/ideas) category so it can be talked through first.
+
 ## Development Workflow
 
 ### 1. Branches

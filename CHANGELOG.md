@@ -21,9 +21,9 @@ The enforcement limits are listed under Known gaps in 0.6.0-alpha.2 below.
 - **Exchanges**: a Base Category medium such as Time Banking reads as "Gift, nothing owed" on an exchange; what it should mean is an open product question ([#585](https://github.com/happenings-community/requests-and-offers/issues/585)).
 - **Messages**: a conversation row's "new" count adds exchange cards to messages, so one message after an exchange can read "5 new"; a label that tells them apart is proposed ([#586](https://github.com/happenings-community/requests-and-offers/issues/586)).
 - **Exchanges**: a new interest does not reach the listing owner's open page; the owner sees it after a reload ([#588](https://github.com/happenings-community/requests-and-offers/issues/588)).
-- **hREA, upstream, tracked for alpha 3**: deleting a Proposal leaves its purpose index link behind; latent here, because the app sets no purpose.
-- **hREA, upstream, tracked for alpha 3**: updating a Commitment leaves the `all_commitments` index on its first revision; the app reads each Commitment's latest revision itself until it is fixed.
-- **hREA, upstream, tracked for alpha 3**: there is no way to find a Proposal by an external reference, so the app finds a listing's Proposals by the hash line in their note.
+- **hREA, upstream, tracked for beta 1**: deleting a Proposal leaves its purpose index link behind; latent here, because the app sets no purpose.
+- **hREA, upstream, tracked for beta 1**: updating a Commitment leaves the `all_commitments` index on its first revision; the app reads each Commitment's latest revision itself until it is fixed.
+- **hREA, upstream, tracked for beta 1**: there is no way to find a Proposal by an external reference, so the app finds a listing's Proposals by the hash line in their note.
 
 ### Changed
 
@@ -46,7 +46,7 @@ With the key in the DNA properties, validation refuses any root admin grant the 
 A joining member's profile is pending, whatever their node has received: on the 22 November rehearsal, a build without a key handed the seat to a joiner whose node had not yet synced, which is what #600 closed.
 A test build with no key gives the seat only to the person who ticks "I am creating this network" when creating their profile.
 Moss is out of scope for this release: Moss installs the same webhapp per group, every group would be keyed to the steward, and none would get an administrator, so Moss builds stay unkeyed.
-Alpha 3's Create Network flow (#95) is to bind the creator's own device key as the progenitor at install, with no steward; the join service and onboarding are to arrive with it.
+Beta 1's Create Network flow (#95) is to bind the creator's own device key as the progenitor at install, with no steward; the join service and onboarding are to arrive with it.
 
 ### What testers should know
 

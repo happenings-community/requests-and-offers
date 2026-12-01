@@ -12,7 +12,7 @@ Please read and follow our Code of Conduct to maintain a welcoming and inclusive
 2. Clone your fork
 3. Set up the development environment following our [Installation Guide](./installation.md)
 
-## What to expect
+## What to Expect
 
 Fixes are likely to be merged once they have been reviewed and approved. New features and modules are considered case by case, because each one has to fit the project's direction and be maintained once it is in. Before building one, open a discussion in the [Ideas](https://github.com/happenings-community/requests-and-offers/discussions/categories/ideas) category so it can be talked through first.
 
@@ -339,6 +339,7 @@ We follow a systematic approach to feature development that ensures proper testi
 
 - Join our [Community](https://happenings.community/)
 - Ask questions on [Discord](https://discord.gg/happening)
+- Propose a feature or module in [Ideas](https://github.com/happenings-community/requests-and-offers/discussions/categories/ideas)
 - Check [GitHub Issues](https://github.com/happenings-community/requests-and-offers/issues)
 - Review [Technical Documentation](../technical-specs.md) & [Architecture](../architecture.md)
 

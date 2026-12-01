@@ -119,19 +119,18 @@
   }
 
   // After a member or coordinator is added or removed, the organisation as it now is. The
-  // tables and dialogs read `organization` from this page, and Add Coordinator reads its
-  // candidates from the store's current organisation, so until both are set again they show
-  // the organisation as it was when the page opened. Without loadOrganization's page-wide
-  // spinner, so the open tab stays put (what depends on `organization` still reloads).
-  // Never throws: the change itself succeeded, so a failure here is reported as a warning.
-  async function refreshOrganization() {
-    if (!organizationHash) return;
+  // tables and dialogs read `organization` from this page, so until it is fetched again they
+  // show the organisation as it was when the page opened. Without loadOrganization's
+  // page-wide spinner, so the open tab stays put (what depends on `organization` still
+  // reloads). Resolves true when it handed down a fresh copy. Never throws: the change itself
+  // succeeded, so a failure here is reported as a warning.
+  async function refreshOrganization(): Promise<boolean> {
+    if (!organizationHash) return false;
     try {
       const latest = await runEffect(organizationsStore.getLatestOrganization(organizationHash));
       if (!latest) throw new Error('Organization not found');
-      // The store first: if it fails, nothing is redrawn and the warning is true.
-      await runEffect(organizationsStore.setCurrentOrganization(latest));
       organization = latest;
+      return true;
     } catch (e) {
       console.error('Failed to refresh the organisation:', e);
       toastStore.trigger({
@@ -139,6 +138,7 @@
           "Saved, but the list couldn't be refreshed. Open the organisation again to see it.",
         background: 'variant-filled-warning'
       });
+      return false;
     }
   }
 

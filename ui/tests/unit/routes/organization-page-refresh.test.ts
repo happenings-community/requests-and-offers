@@ -1,11 +1,11 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/svelte';
 import { encodeHashToBase64 } from '@holochain/client';
-import type { UIOrganization, UIUser } from '$lib/types/ui';
+import type { UIUser } from '$lib/types/ui';
 
 /**
- * The organisation page shows a removed member gone at once, and makes the fetched
- * organisation the store's current one, which Add Coordinator offers its candidates from.
+ * The organisation page shows a removed member gone at once, and an added one, because it
+ * fetches the organisation again and hands it down to its tables and dialogs.
  *
  * Found in the alpha 2 walk (section 8, steps 8.5 and 8.8): the page loaded the organisation
  * once, so its members list kept the old members until the page was opened again.
@@ -166,7 +166,7 @@ const removeBea = async () => {
 };
 
 describe('Organisation page: a removed member is gone at once (walk 8.8)', () => {
-  it('fetches the organisation again, draws it, and makes it the current one', async () => {
+  it('fetches the organisation again and draws it', async () => {
     const before = h.org([h.ME, h.ANA, h.BEA]);
     const after = h.org([h.ME, h.ANA]);
     h.fetches.push(before, after);
@@ -180,8 +180,6 @@ describe('Organisation page: a removed member is gone at once (walk 8.8)', () =>
       expect(screen.getAllByText('Ana').length).toBeGreaterThan(0);
       expect(screen.queryAllByText('Bea')).toHaveLength(0);
     });
-    // Add Coordinator reads its candidates from the store's current organisation.
-    expect(h.setCurrent.at(-1)).toBe(after as UIOrganization);
     expect(h.toasts.map((t) => t.message)).toContain('Member removed successfully');
   });
 

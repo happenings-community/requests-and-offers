@@ -19,8 +19,9 @@
     sortOrder?: 'asc' | 'desc';
     memberOnly?: boolean;
     /** Fetches the organisation again after a removal, so `organization` is current.
-     *  Must not throw: it reports its own failure, after a removal that did succeed. */
-    onChanged?: () => Promise<void>;
+     *  Resolves true when it handed down a fresh copy. Must not throw: it reports its own
+     *  failure, after a removal that did succeed. */
+    onChanged?: () => Promise<boolean>;
   };
 
   const {
@@ -134,6 +135,8 @@
   const displayMembers = $derived(getSortedAndFilteredMembers());
 
   async function handleRemoveMember(member: UIUser) {
+    // True once the page has handed down the organisation as it now is.
+    let refreshed = false;
     if (!member.original_action_hash || !organization.original_action_hash) return;
 
     try {
@@ -167,11 +170,11 @@
         background: 'variant-filled-success'
       } as any);
 
-      // The page fetches the organisation again first: reloading from the copy this table
-      // already has would show the list unchanged. Reloading here, not only through the
-      // effect, keeps the spinner on until the new list is drawn.
-      await onChanged?.();
-      await loadMembers();
+      // The page fetches the organisation again and hands it down; the effect above then
+      // reloads the list from it, once, and ends the spinner. Without a fresh copy (no page,
+      // or its fetch failed), reload here from the copy this table has.
+      refreshed = (await onChanged?.()) ?? false;
+      if (!refreshed) await loadMembers();
     } catch (e) {
       console.error('Error removing member:', e);
       toastStore.trigger({
@@ -179,7 +182,8 @@
         background: 'variant-filled-error'
       } as any);
     } finally {
-      loading = false;
+      // After a refresh the effect's reload ends the spinner, once the new list is drawn.
+      if (!refreshed) loading = false;
     }
   }
 

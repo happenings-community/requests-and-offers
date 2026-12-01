@@ -65,12 +65,16 @@ vi.mock('$lib/stores/users.store.svelte', async () => {
     default: {
       currentUser: { original_action_hash: new Uint8Array([132, 41, 36, 1]) },
       acceptedUsers: [] as UIUser[],
-      getUsersByActionHashes: (hs: Uint8Array[]) => E.succeed(hs.map(user)),
+      getUsersByActionHashes: (hs: Uint8Array[]) =>
+        E.sync(() => {
+          store.userFetches += 1;
+          return hs.map(user);
+        }),
       getAcceptedUsers: () => E.succeed([])
     }
   };
 });
-const store = vi.hoisted(() => ({ removed: 0, added: 0 }));
+const store = vi.hoisted(() => ({ removed: 0, added: 0, userFetches: 0 }));
 vi.mock('$lib/stores/organizations.store.svelte', async () => {
   const { Effect: E } = await import('effect');
   return {
@@ -89,6 +93,7 @@ import usersStore from '$lib/stores/users.store.svelte';
 import OrganizationMembersTable from '$lib/components/organizations/OrganizationMembersTable.svelte';
 import OrganizationCoordinatorsTable from '$lib/components/organizations/OrganizationCoordinatorsTable.svelte';
 import AddOrganizationMemberModal from '$lib/components/organizations/AddOrganizationMemberModal.svelte';
+import AddOrganizationCoordinatorModal from '$lib/components/organizations/AddOrganizationCoordinatorModal.svelte';
 
 const org = (members: Uint8Array[], coordinators: Uint8Array[] = [ME]) =>
   ({
@@ -101,6 +106,7 @@ const org = (members: Uint8Array[], coordinators: Uint8Array[] = [ME]) =>
 beforeEach(() => {
   store.removed = 0;
   store.added = 0;
+  store.userFetches = 0;
 });
 afterEach(cleanup);
 
@@ -112,20 +118,27 @@ describe('Organisation members and coordinators refresh after a change (walk 8.5
     // The page's refresh: it fetches the organisation and hands the new copy down.
     const onChanged = vi.fn(async () => {
       await rerender({ organization: org([ME, ANA]), memberOnly: false, onChanged });
+      return true;
     });
     await rerender({ organization: org([ME, ANA, BEA]), memberOnly: false, onChanged });
 
     const remove = await screen.findAllByRole('button', { name: 'Remove Bea from organization' });
+    const fetchesBefore = store.userFetches;
     await fireEvent.click(remove[0]);
 
     await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
     expect(store.removed).toBe(1);
-    await waitFor(() => expect(screen.queryAllByText('Bea')).toHaveLength(0));
-    expect(screen.getAllByText('Ana').length).toBeGreaterThan(0);
+    await waitFor(() => {
+      expect(screen.getAllByText('Ana').length).toBeGreaterThan(0);
+      expect(screen.queryAllByText('Bea')).toHaveLength(0);
+    });
+    // The list is loaded once after the removal, from the copy the page handed down.
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(store.userFetches - fetchesBefore).toBe(1);
   });
 
   it('Remove on the coordinators table asks the page for the organisation again', async () => {
-    const onChanged = vi.fn(async () => {});
+    const onChanged = vi.fn(async () => false);
     render(OrganizationCoordinatorsTable, {
       props: { organization: org([ME, CAL], [ME, CAL]), onChanged }
     });
@@ -136,7 +149,7 @@ describe('Organisation members and coordinators refresh after a change (walk 8.5
   });
 
   it('Add Member asks the page for the organisation again once the member is added', async () => {
-    const onChanged = vi.fn(async () => {});
+    const onChanged = vi.fn(async () => true);
     (usersStore as unknown as { acceptedUsers: UIUser[] }).acceptedUsers = [user(ME), user(BEA)];
     h.modal.set([{ meta: { organization: org([ME]), onChanged } }]);
 
@@ -147,5 +160,22 @@ describe('Organisation members and coordinators refresh after a change (walk 8.5
 
     await waitFor(() => expect(store.added).toBe(1));
     await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
+  });
+
+  it('Add Coordinator offers the members who are not coordinators of the organisation it is handed', async () => {
+    (usersStore as unknown as { acceptedUsers: UIUser[] }).acceptedUsers = [
+      user(ME),
+      user(ANA),
+      user(CAL)
+    ];
+    h.modal.set([
+      { meta: { organization: org([ME, ANA, CAL], [ME, ANA]), onChanged: async () => true } }
+    ]);
+
+    render(AddOrganizationCoordinatorModal);
+
+    expect(await screen.findByText('cal@example.org')).toBeTruthy();
+    expect(screen.queryByText('me@example.org')).toBeNull();
+    expect(screen.queryByText('ana@example.org')).toBeNull();
   });
 });

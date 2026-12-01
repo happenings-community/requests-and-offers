@@ -21,7 +21,7 @@
     organization: UIOrganization;
     /** The page fetches the organisation again, so its lists show the change. Must not
      *  throw: it reports its own failure, after an addition that did succeed. */
-    onChanged?: () => Promise<void>;
+    onChanged?: () => Promise<boolean>;
   };
 
   const toastStore = getToastStore();

@@ -5,7 +5,7 @@ The seven proposals are not seven refactors. They are one refactor with seven la
 ## Thesis
 
 The Requests and Offers frontend coordinates itself implicitly. Eleven stores reach into each other by import, react to each other through subscriptions registered inside store factories, run effects at 161 scattered `run*` call sites and 225 more `runEffect` calls in components, and describe every domain's state with the same three loosely-related fields.
-The counts are those of `f5c799ad` on 20 November 2026; [README](README.md) § Verified baseline gives the `git grep` behind each. Each of those is defensible on its own. Together they mean that no single file answers the question "what happens when a user is accepted", and no type prevents a state that cannot exist.
+The counts are those of `f5c799ad` on 20 November 2026; [README](README.md) § Verified baseline gives the `git grep` behind each, and its re-measure at `fb7092e8` on 30 November reads 157 `run*` call sites and 222 `runEffect` calls. Each of those is defensible on its own. Together they mean that no single file answers the question "what happens when a user is accepted", and no type prevents a state that cannot exist.
 
 The refactor makes coordination explicit along three axes, and nothing else.
 
@@ -71,7 +71,7 @@ An architecture expressed as checks is different in kind. The rule fires at the 
 Each invariant below is written so that a machine, not a memory, decides whether it holds. Each is enforceable by lint, grep, or a test. None requires judgment to evaluate.
 
 1. No file under `src/lib/stores/` imports another `*.store.svelte`.
-2. No `.svelte` file calls `runPromise`, `runSync`, or `runFork`, or calls `runEffect`, which is `E.runPromise` under another name (`ui/src/lib/utils/effect.ts:8`).
+2. No `.svelte` file calls `runPromise`, `runSync`, or `runFork`, or calls `runEffect`, which is `E.runPromise` under another name (`ui/src/lib/utils/effect.ts:9`).
 3. No file under `components/` or `routes/`, `.svelte` or `.ts`, imports `storeEvents`, except under `components/hrea/test-page/`.
 4. Every cross-domain reaction appears in `store-coordination.ts` and nowhere else.
 5. `state.ts` modules import nothing from `svelte`, `effect`, or any service.
@@ -85,7 +85,7 @@ Each invariant below is written so that a machine, not a memory, decides whether
 | # | Mechanism | Fails at |
 |---|---|---|
 | 1 | ESLint `no-restricted-imports`, scoped to `src/lib/stores/**`; until it holds, a ratchet test over store-to-store imports (13 today) | write time, in the editor; the ratchet in `bun run test:unit` |
-| 2 | Ratchet test over `grep -rE "run(Promise\|Sync\|Fork)\|runEffect\(" ui/src --include=*.svelte`: 23 direct calls and 225 `runEffect` calls today, and the ceiling may only fall | `bun run test:unit`, in CI |
+| 2 | Ratchet test over `grep -rE "run(Promise\|Sync\|Fork)\|runEffect\(" ui/src --include=*.svelte`: 23 direct calls and 222 `runEffect` calls at `fb7092e8` (225 at `f5c799ad`, until #542 deleted three with their components), and the ceiling may only fall | `bun run test:unit`, in CI |
 | 3 | ESLint `no-restricted-imports`, scoped to `components/**` and `routes/**`, with a `hrea/test-page` override; until it holds, a ratchet test (7 importing files and 10 subscriptions today) | write time; the ratchet in `bun run test:unit` |
 | 4 | Follows from 1 and 3; no separate check needed | CI, transitively |
 | 5 | ESLint `no-restricted-imports`, scoped to `**/state.ts` | write time |
@@ -103,12 +103,12 @@ That design does not survive contact with the pipeline.
 CI's lint step is non-blocking by design (`.github/workflows/ci.yml`, "errors non-blocking"), so a lint rule cannot fail a pull request, and a script that is red until the sweep ends would block every merge for months.
 The unit step does block merges, and the repository already enforces architecture as tests: `ui/tests/unit/seam/` walks the import graph to keep exchanges from importing messaging.
 
-The check is therefore `ui/tests/unit/seam/invariants.test.ts`, a ratchet.
-It counts invariants 1, 2, 3 and 6 as defined above, against a ceiling equal to today's count, so it is green from the day it lands and fails the moment any count moves.
+The check is therefore `ui/tests/unit/seam/invariants.test.ts`, a ratchet, on `dev` since #539.
+It counts invariants 1, 2, 3 and 6 as defined above, and invariant 9 since #622, against a ceiling equal to today's count, so it is green from the day it lands and fails the moment any count moves.
 A rise names what to remove.
 A fall fails too and names the ceiling to lower, so the slack a conversion leaves cannot be spent on a new violation elsewhere.
 Each conversion pull request lowers its ceiling in the same commit, and an invariant that reaches zero becomes an equality.
-Invariant 2 counts `runEffect` as well as `run*`: leaving it out would make the invariant pass on a technicality while 225 Promise-returning calls remain in components, which is the gap #134 came from.
+Invariant 2 counts `runEffect` as well as `run*`: leaving it out would make the invariant pass on a technicality while 222 Promise-returning calls remain in components, which is the gap #134 came from.
 This departs from the "never before" rule this section used to state, whose reason was a red build; a ratchet is never red.
 
 ### Invariant 9, and the bug that wrote it
@@ -162,7 +162,7 @@ Until then every borrowing here is an idea, never a dependency.
 
 The case is not that the current code is bad. It works, and it shipped an alpha. The case is that the next two drops of committed work each add a domain, and every architectural cost gets paid again per domain rather than once.
 
-See [09-pipeline-alignment.md](09-pipeline-alignment.md) for the mapping from each proposal to the open issues and pull requests it serves. The short version: the messaging work needs live signals and per-conversation resource lifecycles, the stewarding drop adds a tenth domain that will read users and administration, the `@holochain/client` 0.22.0 release adds a signal variant, and three alpha-test bugs (#133, #134, #138) were these designs unbuilt: all three are now closed, but #134's bug class, a detail modal that writes after it unmounts, is still in the code (`UserDetailsModal.svelte:34` awaits `E.runPromise`).
+See [09-pipeline-alignment.md](09-pipeline-alignment.md) for the mapping from each proposal to the open issues and pull requests it serves. The short version: the messaging work needs live signals and per-conversation resource lifecycles, the stewarding drop adds a tenth domain that will read users and administration, the `@holochain/client` 0.22.0 release adds a signal variant, and three alpha-test bugs (#133, #134, #138) were these designs unbuilt: all three are now closed, but #134's bug class, a detail modal that writes after it unmounts, is still in the code (`UserDetailsModal.svelte:35` awaits `E.runPromise` at `fb7092e8`; the open #549 converts it).
 
 ## Sequencing
 

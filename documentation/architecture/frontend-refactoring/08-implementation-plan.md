@@ -55,7 +55,7 @@ The platform move comes first, and any slice that writes Effect code lands after
 | Release | Carries |
 |---|---|
 | **v0.6.0-alpha.2** (tag due 23 November) | Only slices that run no code a member sees: the re-baselined docs, the ratchet test of PR 0.5, and the deletion of the unused Effect and Svelte glue module, the one that exported `useEffectOnMount`, `createStoreInitializer` and ten sibling exports (403 lines, no importer), and the deletion of 11 components (1,135 lines), 4 composables and a guard (1,038 lines) that nothing imports. Nothing else before the UI freeze |
-| **v0.6.0-alpha.3** | The platform upgrade, Kit first: U1 Vite 8 on SvelteKit 2 (#303), U2 SvelteKit 3 (#303), U3 Effect 4 (#228). Then Phase 0 and Phase 1, and Phase 3's observation step, PR 3.2, which decodes zome signals into the event log and changes no store. Coordination (Phase 1) is plain TypeScript over the bus and can run alongside the upgrade. The Foldkit spike (service types rebuilt on Foldkit beside the current stores, measured against the same unit tests) runs after U3 and before Phase 2, and the decision is re-opened with its numbers |
+| **v0.6.0-beta.1** | The platform upgrade, Kit first: U1 Vite 8 on SvelteKit 2 (#303), U2 SvelteKit 3 (#303), U3 Effect 4 (#228). Then Phase 0 and Phase 1, and Phase 3's observation step, PR 3.2, which decodes zome signals into the event log and changes no store. Coordination (Phase 1) is plain TypeScript over the bus and can run alongside the upgrade. The Foldkit spike (service types rebuilt on Foldkit beside the current stores, measured against the same unit tests) runs after U3 and before Phase 2, and the decision is re-opened with its numbers |
 | **v0.6.0 final** | Phase 2, the rest of Phase 3, and any remote-signal work |
 | **After v0.6.0** | Phase 4 |
 
@@ -150,7 +150,7 @@ The compatibility surface is what makes this safe: each store keeps `data` and `
 
 **1.5 weeks, frontend only. Revised down from 3 weeks after an audit correction.**
 
-Only PR 3.2, the observation step, is in alpha 3.
+Only PR 3.2, the observation step, is in beta 1.
 PRs 3.3 to 3.5, and any remote-signal work, are in v0.6.0 final.
 
 Six domain coordinator zomes emit a five-variant `Signal` enum from `post_commit` (`administration`, `mediums_of_exchange`, `offers`, `requests`, `service_types`, `users_organizations`).
@@ -236,16 +236,16 @@ No design work on 4b starts before that answer.
 
 ## Fit with the release train
 
-The project is on v0.6.0-alpha.1 (`package.json`), with alpha 2 due to be tagged on 23 November, and v0.6.0 final to follow alpha 3.
+The project is on v0.6.0-alpha.1 (`package.json`), with alpha 2 due to be tagged on 23 November, and v0.6.0 final to follow beta 1.
 The first revision targeted v0.6.x patches, v0.7.0 and v0.7.x, which predate the alpha naming (D14); the [phase map](#phase-map) above replaces that table.
 Nothing in Phases 0 through 2 changes user-visible behaviour, so all of it can land on `dev` alongside feature work.
 Phase 3 changes behaviour but not the DNA hash (D10), so it needs no network reset on its own account; the reset window matters only for an integrity change.
 
 | Phase | Target |
 |---|---|
-| Platform upgrade (U1 to U3) | v0.6.0-alpha.3 |
-| 0, 1 | v0.6.0-alpha.3, Phase 1 alongside the upgrade |
-| 3, PR 3.2 only | v0.6.0-alpha.3 |
+| Platform upgrade (U1 to U3) | v0.6.0-beta.1 |
+| 0, 1 | v0.6.0-beta.1, Phase 1 alongside the upgrade |
+| 3, PR 3.2 only | v0.6.0-beta.1 |
 | 2 | v0.6.0 final, one domain per pull request |
 | 3, the rest, and any remote-signal work | v0.6.0 final |
 | 4 | after v0.6.0, internal only |

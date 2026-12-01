@@ -2,13 +2,13 @@
 
 **Status:** frame-check draft (v0.2), for endorse-or-redirect, not a build spec
 **Companion:** `documentation/requirements/post-mvp/exchange-process.md` (the hREA-first design this precedes)
-**Related:** #90 (hREA exchange process, alpha.3), #190 (mutual consent on commitments), #51 and #219 (notifications, alpha.2), #184 (chain-root rule), #234 (link validation routing)
+**Related:** #90 (hREA exchange process, beta.1), #190 (mutual consent on commitments), #51 and #219 (notifications, alpha.2), #184 (chain-root rule), #234 (link validation routing)
 
 ---
 
 ## 1. Why now
 
-The bulletin board pivot (`ab462063`) left R&O able to show a listing and the member's contact details, and nothing else. Two members can find each other and talk; the app has no record that they agreed anything or did anything. Alpha testers are being asked to make exchanges, and the product owner needs the release to record them. Messaging is alpha.2 and the hREA process is alpha.3, so this is the smallest thing that records an exchange before either exists.
+The bulletin board pivot (`ab462063`) left R&O able to show a listing and the member's contact details, and nothing else. Two members can find each other and talk; the app has no record that they agreed anything or did anything. Alpha testers are being asked to make exchanges, and the product owner needs the release to record them. Messaging is alpha.2 and the hREA process is beta.1, so this is the smallest thing that records an exchange before either exists.
 
 ## 2. What it is, and is not
 
@@ -95,7 +95,7 @@ The design system's `ExchangeStatus` has nine values. Seven derive from which en
 
 **in-progress** collapses into agreed: nothing happens between agreeing and completing that either party records, so no entry can produce it. The detail screen labels agreed as underway.
 
-**disputed** is out of scope: it is the stewarding case in `post-mvp-dispute-resolution.md` and belongs in alpha.3 with the rest of stewarding. The GitBook rule stands in the interim: concerns go to the administrator.
+**disputed** is out of scope: it is the stewarding case in `post-mvp-dispute-resolution.md` and belongs in beta.1 with the rest of stewarding. The GitBook rule stands in the interim: concerns go to the administrator.
 
 ```mermaid
 stateDiagram-v2
@@ -126,7 +126,7 @@ Routed in the integrity zome's `validate`, every op, from the first commit, per 
 - A Completion, Review or Cancellation's author is the Agreement's provider or receiver.
 - One Response per Agreement.
 - Not yet a rule: that a Completion or a Review follows an accepted Agreement, and that each party writes at most one of each.
-  Validation checks only that the author is a party; the coordinator's guards refuse the rest, so a modified client can still write them (alpha 3, `architecture/validation.md`).
+  Validation checks only that the author is a party; the coordinator's guards refuse the rest, so a modified client can still write them (beta 1, `architecture/validation.md`).
 - One live Interest per member per listing; a withdrawn one does not count.
 - A counter (an Agreement with `counters` set) is written by the countered proposal's counterparty, as the next action after their declining Response to it. It keeps the listing, the interest, the parties, the medium, the terms text and both services, and changes only a quantity or the timeframe, a timeframe compared as a value. A quantity on both sides keeps its unit, so a counter can turn 2 hours into 3 hours but not into 2 days; adding a quantity where there was none, or removing one, is a change of quantity. Amounts are decimal strings compared as numbers, so `"1.5"` and `"1.50"` are the same amount and re-spelling one is not a change. An `AgreementCounters` link is written by the counter's author, from the proposal the counter names (#333).
 - Every listing, interest and agreement hash an entry refers to is a Create, and every link base is a Create.

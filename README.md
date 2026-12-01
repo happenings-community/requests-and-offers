@@ -181,7 +181,7 @@ The CHANGELOG's *Known gaps* and [validation.md](documentation/architecture/vali
 
 ### Next
 
-- **0.6.0-alpha.3, Membrane & Stewarding**: Creating and joining a network with the creator's key bound as progenitor ([#95](https://github.com/happenings-community/requests-and-offers/issues/95)), onboarding, and stewarding
+- **0.6.0-beta.1, Onboarding, Stewarding & Scale**: Creating and joining a network with the creator's key bound as progenitor ([#95](https://github.com/happenings-community/requests-and-offers/issues/95)), onboarding, and stewarding
 - **0.6.0, Stabilization**: Breaking-version migration, so data survives a DNA upgrade ([#144](https://github.com/happenings-community/requests-and-offers/issues/144))
 - **0.7.0**: Holo hosting, reputation built from exchange reviews, chat attachments, and an admin inbox with an audit trail
 - **Later**: Algorithmic request and offer matching

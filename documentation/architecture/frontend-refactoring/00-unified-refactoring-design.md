@@ -134,7 +134,7 @@ Foldkit itself is not adopted, and the reason has changed.
 Its `peerDependencies` once pinned `effect: 4.0.0-rc.109` exactly, while this project is on `^3.14.18`; `foldkit` 0.171.0 now peers `effect: ~4.1.0`, and the Effect blog post "Devin Jameson Joins Effect" (updated 19 November) says Foldkit is coming under the Effect organisation.
 After the Effect 4 migration (U3 in [08](08-implementation-plan.md) § Phase map) the dependency no longer blocks adoption.
 The two architectural refusals below do not depend on the Effect version and still stand.
-Soushi decided that alpha 3 carries a spike, service types rebuilt on Foldkit beside the current stores and measured against the same unit tests, and a decision on its numbers before Phase 2 starts.
+Soushi decided that beta 1 carries a spike, service types rebuilt on Foldkit beside the current stores and measured against the same unit tests, and a decision on its numbers before Phase 2 starts.
 Until then every borrowing here is an idea, never a dependency.
 
 ## Three things the comparison settled that shape this design

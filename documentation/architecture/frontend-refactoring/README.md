@@ -11,7 +11,7 @@ The first revision found an exact pin: Foldkit's `peerDependencies` carried `eff
 That pin is gone.
 `effect@latest` is now 4.1.4 and `foldkit` 0.171.0 peers `effect: ~4.1.0`, so the dependency stops blocking adoption once the app is on Effect 4 (see § Decisions of 20 November).
 The two architectural refusals in [00](00-unified-refactoring-design.md) do not depend on the Effect version and still stand: a single Model does not code-split by route, and Foldkit's virtual DOM ran 2x behind optimised Svelte in Foldkit's own TodoMVC benchmark.
-What follows still borrows ideas, never code, until the alpha 3 spike reports.
+What follows still borrows ideas, never code, until the beta 1 spike reports.
 
 ## The set
 
@@ -71,13 +71,13 @@ Each is recorded where the plan carries it; this section is the index.
 
 | Decision | What it means for the plan | Where it lands |
 |---|---|---|
-| **Platform move.** Alpha 3 upgrades the app to Effect 4 and SvelteKit 3, Kit first | Three steps: U1 Vite 8 on SvelteKit 2, U2 SvelteKit 3, U3 Effect 4. Any slice that writes Effect code lands after U3 and is written once. Coordination (Phase 1) is plain TypeScript over the bus and runs alongside the upgrade. #303 and #228 are never in flight together | [08](08-implementation-plan.md) § Phase map |
-| **Phase map.** Alpha 3 is the upgrade, Phases 0 and 1, and Phase 3's observation step (PR 3.2) | Phase 2, the rest of Phase 3 and any remote-signal work go in the final (0.6.0). Phase 4 comes after 0.6.0 | [08](08-implementation-plan.md) § Phase map and § Fit with the release train |
+| **Platform move.** Beta 1 upgrades the app to Effect 4 and SvelteKit 3, Kit first | Three steps: U1 Vite 8 on SvelteKit 2, U2 SvelteKit 3, U3 Effect 4. Any slice that writes Effect code lands after U3 and is written once. Coordination (Phase 1) is plain TypeScript over the bus and runs alongside the upgrade. #303 and #228 are never in flight together | [08](08-implementation-plan.md) § Phase map |
+| **Phase map.** Beta 1 is the upgrade, Phases 0 and 1, and Phase 3's observation step (PR 3.2) | Phase 2, the rest of Phase 3 and any remote-signal work go in the final (0.6.0). Phase 4 comes after 0.6.0 | [08](08-implementation-plan.md) § Phase map and § Fit with the release train |
 | **Invariant 2 counts `runEffect`, enforced as a ratchet test.** | `runEffect` is `E.runPromise` under another name. The check widens to it and lands now as a ceiling that may only fall, as a unit test, not as the bash script | [00](00-unified-refactoring-design.md) § Invariants, [08](08-implementation-plan.md) Phase 0 |
 | **The application runtime stays deferred**, and is re-decided at PR 3.1 | `HolochainClientService.onZomeSignal` already owns the one signal listener, so the likeliest reason for a runtime is met by a narrow owner | [01](01-application-runtime.md), [08](08-implementation-plan.md) § Deferred |
 | **4b is gated on a Sweettest experiment.** | Whether `get_details` can return a record still pending validation, and what it reports, is answered before any design work on 4b | [04b](04b-dht-validation-status.md), [08](08-implementation-plan.md) § Deferred |
 | **A change on one agent reaches another agent's UI local first, then through nudges for the two flows that poll today, approval and exchange turn.** | Phase 3 first wires the zomes' own `post_commit` signals into the bus for the agent's own UI. Then a coordinator change in `administration` and in `exchanges` sends a `Nudge` carrying one `ActionHash` to the agent concerned (the accepted member, the counterparty), as `messaging` already does, and signal routing turns the hash into a fetch and a `StoreEvents` event. The two polls (`useApprovalWatch`, the exchanges poll) drop to a fallback for an offline receiver. No integrity zome changes, so the DNA hash does not change. The messaging store's handler moves onto the bus in the same phase | [05](05-conductor-signals.md), [08](08-implementation-plan.md) Phase 3 |
-| **A Foldkit spike and a decision in alpha 3.** | Service types, the reference template, rebuilt on Foldkit beside the current stores after U3 and before Phase 2, measured against the same unit tests. The decision is re-opened with the spike's numbers before Phase 2 starts | [00](00-unified-refactoring-design.md) § What deliberately does not change, [08](08-implementation-plan.md) § Phase map |
+| **A Foldkit spike and a decision in beta 1.** | Service types, the reference template, rebuilt on Foldkit beside the current stores after U3 and before Phase 2, measured against the same unit tests. The decision is re-opened with the spike's numbers before Phase 2 starts | [00](00-unified-refactoring-design.md) § What deliberately does not change, [08](08-implementation-plan.md) § Phase map |
 
 ## Verified baseline (2026-11-20, at `f5c799ad`)
 

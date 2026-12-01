@@ -794,6 +794,9 @@ pub enum GrantValidationError {
   #[error("every signature on an admin list is valid and from a key that may sign it")]
   ListSignatureNotValid,
 
+  #[error("on a founded network an administrator is removed by an admin list, not by a revocation")]
+  AdminRemovedByList,
+
   #[error("an admin list names each administrator once")]
   ListMemberTwice,
 
@@ -1410,6 +1413,10 @@ mod validation_reason_tests {
     reads(
       G::ListSignatureNotValid,
       "every signature on an admin list is valid and from a key that may sign it",
+    );
+    reads(
+      G::AdminRemovedByList,
+      "on a founded network an administrator is removed by an admin list, not by a revocation",
     );
     reads(
       G::ListEmpty,

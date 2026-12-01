@@ -44,7 +44,44 @@ fn grant_at(hash: &ActionHash) -> ExternResult<RoleGrant> {
 }
 
 fn is_revoked(grant: &ActionHash) -> ExternResult<bool> {
-  Ok(!links_from(grant.clone(), LinkTypes::GrantRevocations)?.is_empty())
+  let links = links_from(grant.clone(), LinkTypes::GrantRevocations)?;
+  if links.is_empty() {
+    return Ok(false);
+  }
+  if DnaProperties::get_founding_quorum()?.is_none() {
+    return Ok(true);
+  }
+  // On a founded network (spike for #616) a revocation counts only while the authority it
+  // was written on stands, as a grant made on that authority would: an administrator a
+  // list has dropped cannot take away others' grants after her cut-off.
+  let mut lists: Option<Followed> = None;
+  for link in links {
+    let Some(revocation) = link.target.into_action_hash() else {
+      continue;
+    };
+    if revocation_stands(&mut lists, &revocation)? {
+      return Ok(true);
+    }
+  }
+  Ok(false)
+}
+
+/// Whether a revocation stands on the authority it names: an admin act must stand
+/// (`act_stands_in`); any other authority must stand as a grant would.
+fn revocation_stands(lists: &mut Option<Followed>, revocation: &ActionHash) -> ExternResult<bool> {
+  let Some(record) = get(revocation.clone(), GetOptions::default())? else {
+    return Ok(false);
+  };
+  let Ok(Some(entry)) = record.entry().to_app_option::<RoleRevocation>() else {
+    return Ok(false);
+  };
+  let Ok(authority) = grant_at(&entry.authority) else {
+    return Ok(false);
+  };
+  if authority.parsed_role() == Ok(Role::Admin) {
+    return act_stands_in(loaded(lists)?, revocation);
+  }
+  stands_on_its_authority(lists, &entry.authority, &authority)
 }
 
 /// Every grant an agent holds that has not been revoked, newest last.

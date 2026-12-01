@@ -163,6 +163,11 @@ pub fn validate_role_revocation(
     (Ok(r), Ok(a)) => (r, a),
     (Err(reason), _) | (_, Err(reason)) => return invalid(reason),
   };
+  // On a founded network (spike for #616) no one administrator removes another: a seat
+  // ends when a new admin list, signed by a majority of the last, leaves its holder off.
+  if revoked_role == Role::Admin && DnaProperties::get_founding_quorum()?.is_some() {
+    return invalid(GrantValidationError::AdminRemovedByList);
+  }
   if !may_grant(authority_role, &authority.scope, revoked_role, &revoked.scope) {
     return invalid(GrantValidationError::MayNotRevoke {
       authority: authority.role.clone(),

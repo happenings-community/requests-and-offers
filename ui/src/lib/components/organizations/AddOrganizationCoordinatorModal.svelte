@@ -107,12 +107,13 @@
     );
 
     if (success) {
-      await onChanged?.();
-
       toastStore.trigger({
         message: 'Coordinator added successfully',
         background: 'variant-filled-success'
       });
+      // After the success message, as the tables do after a removal, so a failed refresh's
+      // warning always comes second.
+      await onChanged?.();
       modalStore.clear();
     } else {
       toastStore.trigger({

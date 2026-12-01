@@ -47,10 +47,13 @@ const h = vi.hoisted(() => {
     fetches: [] as Array<unknown | Error>,
     setCurrent: [] as unknown[],
     toasts: [] as Array<{ message: string; background?: string }>,
+    // Dialogs the page opens (Add Member, Add Coordinator), with the meta it hands them.
+    dialogs: [] as Array<{ meta?: { onChanged?: () => Promise<void> } }>,
     names: new Map([
       [1, 'Me'],
       [2, 'Ana'],
-      [3, 'Bea']
+      [3, 'Bea'],
+      [4, 'Cal']
     ])
   };
 });
@@ -68,8 +71,12 @@ vi.mock('@skeletonlabs/skeleton', async () => ({
   TabGroup: (await import('../../mocks/TabGroupPanel.svelte')).default,
   getModalStore: () => ({
     subscribe: (run: (v: unknown) => void) => (run([]), () => {}),
-    // Every confirmation is answered Yes at once.
-    trigger: (settings: { response?: (r: boolean) => void }) => settings.response?.(true),
+    // A confirmation (it has a response) is answered Yes at once; any other dialog is kept
+    // for the test to act as.
+    trigger: (settings: {
+      meta?: { onChanged?: () => Promise<void> };
+      response?: (r: boolean) => void;
+    }) => (settings.response ? settings.response(true) : h.dialogs.push(settings)),
     close: vi.fn(),
     clear: vi.fn()
   }),
@@ -149,6 +156,7 @@ beforeEach(() => {
   h.fetches.length = 0;
   h.setCurrent.length = 0;
   h.toasts.length = 0;
+  h.dialogs.length = 0;
 });
 afterEach(cleanup);
 
@@ -191,5 +199,23 @@ describe('Organisation page: a removed member is gone at once (walk 8.8)', () =>
         background: 'variant-filled-warning'
       })
     );
+  });
+});
+
+describe('Organisation page: an added member shows at once (walk 8.5)', () => {
+  it('hands Add Member the refresh, which draws the organisation with the new member', async () => {
+    const CAL = h.hash(4);
+    h.fetches.push(h.org([h.ME, h.ANA]), h.org([h.ME, h.ANA, CAL]));
+
+    render(OrganizationPage);
+    await screen.findAllByText('Ana');
+    await fireEvent.click(await screen.findByRole('button', { name: 'Add Member' }));
+
+    // The dialog itself is tested on its own; here the page must hand it the refresh.
+    const onChanged = h.dialogs.at(-1)?.meta?.onChanged;
+    expect(onChanged).toBeTypeOf('function');
+    await onChanged!();
+
+    await waitFor(() => expect(screen.getAllByText('Cal').length).toBeGreaterThan(0));
   });
 });

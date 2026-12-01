@@ -55,7 +55,7 @@ const user = (h: Uint8Array) =>
     name: NAMES.get(h[3])!,
     nickname: '',
     user_type: 'creator',
-    email: '',
+    email: `${NAMES.get(h[3])!.toLowerCase()}@example.org`,
     original_action_hash: h
   }) as unknown as UIUser;
 
@@ -142,8 +142,8 @@ describe('Organisation members and coordinators refresh after a change (walk 8.5
 
     render(AddOrganizationMemberModal);
     // Bea is the one accepted member not yet in the organisation.
-    const pick = await screen.findAllByRole('button');
-    await fireEvent.click(pick.find((b) => b.getAttribute('type') === 'button')!);
+    // The candidate's button, found by the address it shows.
+    await fireEvent.click((await screen.findByText('bea@example.org')).closest('button')!);
 
     await waitFor(() => expect(store.added).toBe(1));
     await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));

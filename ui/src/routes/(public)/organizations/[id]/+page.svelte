@@ -129,12 +129,14 @@
     try {
       const latest = await runEffect(organizationsStore.getLatestOrganization(organizationHash));
       if (!latest) throw new Error('Organization not found');
-      organization = latest;
+      // The store first: if it fails, nothing is redrawn and the warning is true.
       await runEffect(organizationsStore.setCurrentOrganization(latest));
+      organization = latest;
     } catch (e) {
       console.error('Failed to refresh the organisation:', e);
       toastStore.trigger({
-        message: "Saved, but the list couldn't be refreshed. Open the organisation again to see it.",
+        message:
+          "Saved, but the list couldn't be refreshed. Open the organisation again to see it.",
         background: 'variant-filled-warning'
       });
     }

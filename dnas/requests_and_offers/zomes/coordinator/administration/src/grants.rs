@@ -370,8 +370,10 @@ fn seat_counts(
 /// organisation the others turned down.
 ///
 /// Limits, stated: the acceptance rests on its author's standing as any admin act does,
-/// so if the administrator who accepted is later dropped without a cut-off, or their chain
-/// reads as forked, the organisation stops counting as accepted until another accepts it.
+/// so if the administrator who accepted is later dropped by a list whose cut-off for them
+/// lies before the acceptance, or their chain reads as forked, the organisation stops
+/// counting as accepted until another accepts it. Each check reads the whole accepted
+/// index for organisations, which grows with the network.
 /// A revocation of the grant in the tag is not checked, as for grants generally. Anyone
 /// can tombstone an accepted-index link, which switches seats off, never on. And the
 /// status index the interface reads (`check_if_entity_is_accepted`) still counts any link,
@@ -1040,9 +1042,12 @@ pub enum Unseated {
   DroppedEarlier,
   /// Their chain reads as forked or invalid, or they are warranted.
   ChainNotSound,
+  /// The organisation is not accepted yet, so its lists seat nobody.
+  OrganizationNotAccepted,
 }
 
-/// The members of the latest admin list who hold no seat, and why (spike for #616). Each
+/// The members of the latest list of a scope who hold no seat, and why (spike for #616).
+/// For an organisation not yet accepted, every member, for that reason. Each
 /// still counts towards the majority the next list needs, so the screen for drafting the
 /// next list leaves them off by default and shows them (Sam, 2 December). Empty before
 /// list 0 and while the lists are contested or past the read bound, when nobody is seated.
@@ -1053,6 +1058,18 @@ pub fn named_but_unseated(scope: Option<ActionHash>) -> ExternResult<Vec<(AgentP
     return Ok(Vec::new());
   };
   let role = list_role(&list.scope);
+  if let Some(organization) = &scope {
+    let mut lines = Lines::default();
+    if !organization_accepted(&mut lines, organization)? {
+      return Ok(
+        list
+          .members
+          .iter()
+          .map(|member| (member.clone(), Unseated::OrganizationNotAccepted))
+          .collect(),
+      );
+    }
+  }
   let mut unseated = Vec::new();
   for member in &list.members {
     if !lists.cut_offs_of(member).is_empty() {

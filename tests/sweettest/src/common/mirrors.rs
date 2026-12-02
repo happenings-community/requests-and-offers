@@ -130,6 +130,7 @@ pub enum Unseated {
     NeverTookSeat,
     DroppedEarlier,
     ChainNotSound,
+    OrganizationNotAccepted,
 }
 
 /// Mirror of `utils::grants::ADMIN_LIST_PURPOSE`.

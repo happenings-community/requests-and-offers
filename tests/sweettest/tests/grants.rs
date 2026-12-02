@@ -3654,7 +3654,8 @@ async fn a_seat_rests_on_a_list_on_the_line_that_names_its_holder() {
 ///
 /// **To make it go red:** in `zomes/coordinator/administration/src/grants.rs`,
 /// make `organization_accepted` return `Ok(true)`: Alice's seat counts before
-/// acceptance. Or take the seat and act checks out of `organization_accepted`:
+/// acceptance. Or take the acceptance check out of `named_but_unseated`: Alice
+/// is reported as seated before it. Or take the seat and act checks out of `organization_accepted`:
 /// Mallory's acceptance counts. Or make `seat_counts` skip the line for an organisation:
 /// Mallory still coordinates after list 2 drops her. Or, in
 /// `zomes/integrity/administration/src/grants.rs`, take out the
@@ -3732,6 +3733,8 @@ async fn an_organisations_coordinators_sit_on_its_own_lists() {
             .await,
     );
     let edited = edited.expect("an edit without the keys is written, with the claim's keys");
+    // Mallory's node needs Alice's edit before it can write an update of it.
+    await_consistency_s(60, [alice, bob, &mallory]).await.unwrap();
     // Mallory's modified client swaps the keys in an edit.
     let swapped = forge_update(
         &conductors[at],
@@ -3766,6 +3769,14 @@ async fn an_organisations_coordinators_sit_on_its_own_lists() {
     assert!(
         !coordinates(&conductors[1], bob, &a, &org).await,
         "before the organisation is accepted, its list 0 seats nobody"
+    );
+    let pending: Vec<(AgentPubKey, Unseated)> = conductors[1]
+        .call(&bob.zome("administration"), "named_but_unseated", Some(org.clone()))
+        .await;
+    assert_eq!(
+        pending,
+        vec![(a.clone(), Unseated::OrganizationNotAccepted)],
+        "the drafting screen says why Alice holds no seat yet"
     );
     accept_entity(&conductors[1], bob, ENTITY_ORGANIZATIONS, org.clone()).await;
     await_consistency_s(60, [alice, bob, &mallory]).await.unwrap();

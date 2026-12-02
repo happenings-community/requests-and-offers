@@ -368,6 +368,14 @@ fn seat_counts(
 /// link carried a grant that may change a status, but cannot see that a list has since
 /// dropped its author; so an administrator removed with a cut-off cannot accept an
 /// organisation the others turned down.
+///
+/// Limits, stated: the acceptance rests on its author's standing as any admin act does,
+/// so if the administrator who accepted is later dropped without a cut-off, or their chain
+/// reads as forked, the organisation stops counting as accepted until another accepts it.
+/// A revocation of the grant in the tag is not checked, as for grants generally. Anyone
+/// can tombstone an accepted-index link, which switches seats off, never on. And the
+/// status index the interface reads (`check_if_entity_is_accepted`) still counts any link,
+/// so a forged acceptance shows as accepted there while seating nobody.
 fn organization_accepted(lines: &mut Lines, organization: &ActionHash) -> ExternResult<bool> {
   let target: AnyLinkableHash = organization.clone().into();
   for link in crate::status::get_accepted_entities("organizations".to_string())? {

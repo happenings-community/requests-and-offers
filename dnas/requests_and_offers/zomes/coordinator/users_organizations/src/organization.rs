@@ -782,21 +782,22 @@ pub fn update_organization(input: UpdateOrganizationInput) -> ExternResult<Recor
   // approved. From then on every edit, the creator's included, carries a coordinator
   // grant for it or an admin grant, so a creator who has stood down or been removed
   // no longer edits it. The grant field is set here, never taken from the client.
-  let creator = get(original.0.clone(), GetOptions::default())?
-    .ok_or(CommonError::EntryNotFound("organization".to_string()))?
-    .action()
-    .author()
-    .clone();
+  let created = get(original.0.clone(), GetOptions::default())?
+    .ok_or(CommonError::EntryNotFound("organization".to_string()))?;
+  let creator = created.action().author().clone();
   let mut updated_organization = input.updated_organization;
   // The claim is fixed (spike for #616): carried over from the create, whatever the
   // client sent, as the grant field is set here and never taken from the client.
-  let claimed: Organization = get(original.0.clone(), GetOptions::default())?
-    .and_then(|record| record.entry().to_app_option().ok().flatten())
+  let claimed: Organization = created
+    .entry()
+    .to_app_option()
+    .ok()
+    .flatten()
     .ok_or(CommonError::EntryNotFound("organization".to_string()))?;
   updated_organization.founding_keys = claimed.founding_keys;
   updated_organization.founding_quorum = claimed.founding_quorum;
   updated_organization.grant = if creator == agent_info()?.agent_initial_pubkey
-    && get_organization_coordinators_links(original.0.clone())?.is_empty()
+    && still_the_creators_proposal(&original.0)?
   {
     None
   } else {
@@ -840,12 +841,22 @@ fn require_dissolve(organization: &ActionHash) -> ExternResult<()> {
     .action()
     .author()
     .clone();
-  if creator == agent_info()?.agent_initial_pubkey
-    && get_organization_coordinators_links(organization.clone())?.is_empty()
-  {
+  if creator == agent_info()?.agent_initial_pubkey && still_the_creators_proposal(organization)? {
     return Ok(());
   }
   Err(OrganizationsError::NotCoordinator.into())
+}
+
+/// Whether an organisation is still its creator's proposal, which they edit or withdraw
+/// with no grant. Without lists, until it has a coordinator: approval gives it its first.
+/// With lists (spike for #616), approval writes no coordinator link, so until it is
+/// accepted; from then on its creator acts through a seat on its lists, like anyone else,
+/// and a creator no list names, or one a list has dropped, no longer edits or dissolves it.
+fn still_the_creators_proposal(organization: &ActionHash) -> ExternResult<bool> {
+  if has_lists(organization)? {
+    return Ok(!is_organization_accepted(organization)?);
+  }
+  Ok(get_organization_coordinators_links(organization.clone())?.is_empty())
 }
 
 #[hdk_extern]

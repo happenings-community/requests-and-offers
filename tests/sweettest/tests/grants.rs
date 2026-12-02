@@ -3232,7 +3232,8 @@ async fn founders_list_0(
 /// **To make it go red:** in `zomes/integrity/administration/src/grants.rs`,
 /// make `by_founders_enough` in `validate_admin_list` always `true`: case 1 is
 /// then written. Or take out the `SeatNotOnList` check in `validate_role_grant`:
-/// case 6 is written.
+/// case 6 is written. Or take out the `ListSeatsItsRoleOnly` check: case 10 is
+/// refused for the wrong reason ("names its holder").
 #[tokio::test(flavor = "multi_thread")]
 async fn a_quorum_of_founding_keys_signs_list_0_and_one_key_seats_nobody() {
     let (conductors, cells, mallory, founding) = setup_a_founded_network(1, 3, 2).await;
@@ -3368,7 +3369,7 @@ async fn a_quorum_of_founding_keys_signs_list_0_and_one_key_seats_nobody() {
     .await;
     refused(&single, "founded by a quorum of keys, not by one", "a single-key root");
 
-    // 9. A list for an organisation: not yet, until organisations have founding keys.
+    // 9. A list whose scope is not an organisation's claim: here, Alice's list 0.
     let mut scoped = admin_list(
         &[(keys, &founding[0]), (keys, &founding[1])],
         &dna,
@@ -3381,9 +3382,25 @@ async fn a_quorum_of_founding_keys_signs_list_0_and_one_key_seats_nobody() {
     scoped.scope = Some(list0.clone());
     refused(
         &publish_list(&conductors[at], &mallory, scoped).await,
-        "only the network's own admin lists exist so far",
-        "a list for an organisation",
+        "scope is an organisation's claim",
+        "a list scoped to something that is not an organisation",
     );
+
+    // 10. A seat claiming a role the list does not seat: a member grant citing list 0.
+    let member_seat = forge_entry(
+        &conductors[at],
+        &mallory,
+        administration,
+        ROLE_GRANT,
+        RoleGrant {
+            role: "member".to_string(),
+            holder: me.clone(),
+            scope: None,
+            authority: Authority::List(list0.clone()),
+        },
+    )
+    .await;
+    refused(&member_seat, "seats only the role its scope is for", "a member grant citing an admin list");
 
     assert!(
         admin_grant_of(&conductors[0], alice, &me).await.is_none(),

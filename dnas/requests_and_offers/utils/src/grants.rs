@@ -91,41 +91,25 @@ pub enum Authority {
   Progenitor { signature: Signature },
   /// The granter's own grant, one step up.
   Grant(ActionHash),
-  /// Spike for #616: a quorum of the network's founding keys (DNA properties) signed this
-  /// grant's [`GrantBody`]. Who may be seated rests on signatures and the DNA's properties
-  /// alone, so one leaked key seats nobody (1 of 1 aside). Against replay, the seat must be
-  /// the holder's first write, read from the holder's own chain; a second chain made with
-  /// the same key defeats it, and is seen on read as a fork. Admin only.
-  Founders {
-    signatures: Vec<FounderSignature>,
-    not_after: Timestamp,
-  },
+  /// Spike for #616: a seat. The holder writes it, citing an admin list that names them:
+  /// the list is the invitation and this grant the acceptance. Validation checks that the
+  /// list names the author and that its scope is the grant's; whether that list is still
+  /// on the line, and whether a later list dropped the holder, is the read side's.
+  /// Administrators on a founded network, and later an organisation's coordinators, are
+  /// seated this way and no other.
+  List(ActionHash),
 }
 
-/// What a founding key signs to seat an administrator: the grant body, bound to this
-/// network's DNA hash and to this purpose, so a signature made for a rehearsal network,
-/// or as a progenitor's root signature, seats nobody here.
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
-pub struct FoundingSeat {
-  pub dna_hash: DnaHash,
-  pub purpose: String,
-  pub body: GrantBody,
-  /// The founders' signatures seat nobody after this moment, by the seat's own
-  /// timestamp. Its author sets that, so this binds honest software, not a hand-built
-  /// chain.
-  pub not_after: Timestamp,
-}
-
-/// The `purpose` every founding signature carries.
-pub const FOUNDING_SEAT_PURPOSE: &str = "requests-and-offers founding seat";
-
-/// Spike for #616: who holds an administrator's seat now. The first list is signed by the
+/// Spike for #616: who holds a seat now, in one scope. The first list is signed by the
 /// founders' quorum, each later one by a majority of the previous list's members, so a
 /// removed administrator cannot write one alone. Validation cannot know a list has been
 /// superseded: honest apps read the latest.
 #[hdk_entry_helper]
 #[derive(Clone, PartialEq)]
 pub struct AdminList {
+  /// `None` for the network's administrators; an organisation's original action hash for
+  /// its coordinators. Signed, and part of the content, so two scopes never share a list.
+  pub scope: Option<ActionHash>,
   pub number: u32,
   pub members: Vec<AgentPubKey>,
   /// For each member of the previous list that this one drops, how far their chain had
@@ -150,6 +134,7 @@ pub struct CutOff {
 pub struct AdminListBody {
   pub dna_hash: DnaHash,
   pub purpose: String,
+  pub scope: Option<ActionHash>,
   pub number: u32,
   pub members: Vec<AgentPubKey>,
   pub removed: Vec<CutOff>,
@@ -164,6 +149,7 @@ impl AdminList {
     AdminListBody {
       dna_hash,
       purpose: ADMIN_LIST_PURPOSE.to_string(),
+      scope: self.scope.clone(),
       number: self.number,
       members: self.members.clone(),
       removed: self.removed.clone(),
@@ -180,14 +166,33 @@ pub fn majority(n: usize) -> u8 {
   (n.min(MAX_LIST_MEMBERS) / 2 + 1) as u8
 }
 
-/// The fixed base every admin list is linked from.
+/// The fixed base the network's first admin lists are linked from.
 pub const ADMIN_LISTS_ANCHOR: [u8; 32] = *b"requests-and-offers admin lists.";
 
 pub fn admin_lists_anchor() -> ExternalHash {
   ExternalHash::from_raw_32(ADMIN_LISTS_ANCHOR.to_vec())
 }
 
-/// One founding key's signature over a [`FoundingSeat`].
+/// Where the first lists of a scope are indexed: the network's under the fixed anchor, an
+/// organisation's under the organisation itself. Later lists are indexed under the
+/// content of the list they follow, which carries the scope.
+pub fn first_lists_base(scope: &Option<ActionHash>) -> AnyLinkableHash {
+  match scope {
+    None => admin_lists_anchor().into(),
+    Some(organization) => organization.clone().into(),
+  }
+}
+
+/// The role a list of this scope seats: administrators for the network, coordinators for
+/// an organisation.
+pub fn list_role(scope: &Option<ActionHash>) -> Role {
+  match scope {
+    None => Role::Admin,
+    Some(_) => Role::OrgCoordinator,
+  }
+}
+
+/// One key's signature over an [`AdminListBody`].
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub struct FounderSignature {
   pub key: AgentPubKey,
@@ -520,6 +525,7 @@ pub fn load_admin_list_record(
 #[hdk_entry_helper]
 #[derive(Clone, PartialEq)]
 pub struct AdminListContent {
+  pub scope: Option<ActionHash>,
   pub number: u32,
   pub members: Vec<AgentPubKey>,
   pub removed: Vec<CutOff>,
@@ -533,6 +539,7 @@ impl AdminList {
     let mut removed = self.removed.clone();
     removed.sort_by(|a, b| a.agent.cmp(&b.agent));
     hash_entry(AdminListContent {
+      scope: self.scope.clone(),
       number: self.number,
       members,
       removed,

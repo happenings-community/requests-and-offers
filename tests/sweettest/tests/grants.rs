@@ -3141,67 +3141,25 @@ async fn an_accepted_member_with_no_grant_is_told_so_and_sends_nothing() {
 
 // ── Spike for #616: a network founded by a quorum of keys ───────────────────
 
-/// A moment `hours` from now (negative for the past).
-fn hours_from_now(hours: i64) -> Timestamp {
-    Timestamp::from_micros(Timestamp::now().as_micros() + hours * 3_600_000_000)
-}
-
-/// One founding key's signature over the seat that makes `holder` an
-/// administrator of the network whose DNA hash is `dna`, until `not_after`.
-async fn founder_signs(
-    conductor: &SweetConductor,
-    founder: &AgentPubKey,
-    holder: &AgentPubKey,
-    dna: &DnaHash,
-    not_after: Timestamp,
-) -> FounderSignature {
-    let seat = FoundingSeat {
-        dna_hash: dna.clone(),
-        purpose: FOUNDING_SEAT_PURPOSE.to_string(),
-        body: GrantBody {
-            role: "admin".to_string(),
-            holder: holder.clone(),
-            scope: None,
-        },
-        not_after,
-    };
-    let bytes = holochain_serialized_bytes::encode(&seat).expect("the seat serialises");
-    let signature = conductor
-        .keystore()
-        .sign(founder.clone(), bytes.into())
-        .await
-        .expect("the founder signs");
-    FounderSignature {
-        key: founder.clone(),
-        signature,
-    }
-}
-
-/// `cell` takes its founding seat through the coordinator.
+/// `cell` takes the seat `list` offers it, through the coordinator.
 async fn take_seat(
     conductor: &SweetConductor,
     cell: &SweetCell,
-    signatures: &[FounderSignature],
-    not_after: Timestamp,
+    list: &ActionHash,
 ) -> Result<ActionHash, String> {
     reason(
         conductor
-            .call_fallible(
-                &cell.zome("administration"),
-                "take_founding_seat",
-                serde_json::json!({ "signatures": signatures, "not_after": not_after }),
-            )
+            .call_fallible(&cell.zome("administration"), "take_seat", list.clone())
             .await,
     )
 }
 
-/// Mallory writes an admin grant for `holder` carrying `signatures`.
-async fn forge_founding_grant(
+/// Mallory writes an admin seat for `holder` citing `list`.
+async fn forge_seat(
     conductors: &SweetConductorBatch,
     mallory: &SweetCell,
     holder: &AgentPubKey,
-    signatures: Vec<FounderSignature>,
-    not_after: Timestamp,
+    list: &ActionHash,
 ) -> Result<ActionHash, String> {
     let at = conductors.len() - 1;
     let administration = zome_index(&conductors[at], mallory, "administration_integrity").await;
@@ -3214,86 +3172,187 @@ async fn forge_founding_grant(
             role: "admin".to_string(),
             holder: holder.clone(),
             scope: None,
-            authority: Authority::Founders {
-                signatures,
-                not_after,
-            },
+            authority: Authority::List(list.clone()),
         },
     )
     .await
 }
 
-/// Two of three founding keys seat Alice; one key seats nobody, however it is
-/// dressed, and the single-key root is closed. Mallory works from a fresh
-/// install, a history of her own, as an attacker with a leaked key would: who
-/// may be seated rests on signatures and the DNA's properties, which no history
-/// of hers changes. (Each of Mallory's refused writes is never committed, so
-/// every attempt is still her first.)
+/// Mallory indexes one of her grants under her key, as `write_grant` would, so
+/// honest nodes find it when they ask what she holds.
+async fn index_under_mallory(conductors: &SweetConductorBatch, mallory: &SweetCell, grant: &ActionHash) {
+    let at = conductors.len() - 1;
+    let administration = zome_index(&conductors[at], mallory, "administration_integrity").await;
+    forge_link(
+        &conductors[at],
+        mallory,
+        mallory.agent_pubkey().clone().into(),
+        grant.clone().into(),
+        administration,
+        AGENT_GRANTS_LINK,
+        grant.get_raw_39().to_vec(),
+    )
+    .await
+    .expect("the index link carries a valid grant written by its author");
+}
+
+/// The founders' list 0 naming `members`, signed by the first two founding keys
+/// (held in `keys`) and written by `cell`.
+async fn founders_list_0(
+    keys: &SweetConductor,
+    founding: &[AgentPubKey],
+    conductor: &SweetConductor,
+    cell: &SweetCell,
+    members: Vec<AgentPubKey>,
+) -> ActionHash {
+    let dna = cell.cell_id().dna_hash().clone();
+    let list = admin_list(
+        &[(keys, &founding[0]), (keys, &founding[1])],
+        &dna,
+        0,
+        members,
+        vec![],
+        None,
+    )
+    .await;
+    publish_list(conductor, cell, list)
+        .await
+        .expect("the founders' list 0 is written")
+}
+
+/// Two of three founding keys sign list 0, naming Alice, and she takes her
+/// seat. One key seats nobody, however it is dressed, and the single-key root
+/// is closed. Mallory works from a fresh install, a history of her own, as an
+/// attacker with a leaked key would: who may be seated rests on signatures and
+/// the DNA's properties, which no history of hers changes. A seat is written by
+/// the agent it seats, on a list that names them.
 ///
-/// **To make it go red:** in `utils/src/grants.rs`, make `quorum_met` return
-/// `Ok(Ok(()))` at the top. Case 1 is then written (5 and 7 are refused by
-/// other rules: the holder check and the closed single-key root).
+/// **To make it go red:** in `zomes/integrity/administration/src/grants.rs`,
+/// make `by_founders_enough` in `validate_admin_list` always `true`: case 1 is
+/// then written. Or take out the `SeatNotOnList` check in `validate_role_grant`:
+/// case 6 is written.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_quorum_of_founding_keys_seats_an_administrator_and_one_key_seats_nobody() {
+async fn a_quorum_of_founding_keys_signs_list_0_and_one_key_seats_nobody() {
     let (conductors, cells, mallory, founding) = setup_a_founded_network(1, 3, 2).await;
     let alice = &cells[0];
+    let at = conductors.len() - 1;
     let keys = &conductors[0];
     let dna = alice.cell_id().dna_hash().clone();
-    let until = hours_from_now(1);
+    let (a, me) = (alice.agent_pubkey().clone(), mallory.agent_pubkey().clone());
 
-    // Alice brings two founders' signatures and takes her seat, as the first thing she writes.
-    let signatures = vec![
-        founder_signs(keys, &founding[0], alice.agent_pubkey(), &dna, until).await,
-        founder_signs(keys, &founding[2], alice.agent_pubkey(), &dna, until).await,
-    ];
-    let seated = take_seat(&conductors[0], alice, &signatures, until).await;
-    assert!(seated.is_ok(), "two of three founding keys seat Alice; got {seated:?}");
+    // Two of three founding keys sign list 0, naming Alice; she takes her seat.
+    let list0 = admin_list(
+        &[(keys, &founding[0]), (keys, &founding[2])],
+        &dna,
+        0,
+        vec![a.clone()],
+        vec![],
+        None,
+    )
+    .await;
+    let signatures = list0.signatures.clone();
+    let list0 = publish_list(&conductors[0], alice, list0)
+        .await
+        .expect("two of three founding keys sign list 0");
+    await_consistency_s(30, [alice, &mallory]).await.unwrap();
+    let seat = take_seat(&conductors[0], alice, &list0).await;
+    assert!(seat.is_ok(), "Alice takes the seat list 0 offers her; got {seat:?}");
     await_consistency_s(30, [alice, &mallory]).await.unwrap();
     assert!(
-        admin_grant_of(&conductors[1], &mallory, alice.agent_pubkey()).await.is_some(),
+        admin_grant_of(&conductors[at], &mallory, &a).await.is_some(),
         "every node reads Alice as an administrator"
     );
 
-    let me = mallory.agent_pubkey().clone();
-    let leaked = founder_signs(keys, &founding[0], &me, &dna, until).await;
-
-    // 1. One leaked founding key.
-    let one = forge_founding_grant(&conductors, &mallory, &me, vec![leaked.clone()], until).await;
-    refused(&one, "below its quorum: 1 valid, 2 needed", "one founding key");
+    // 1. One leaked founding key signs a list 0 naming Mallory.
+    let one = admin_list(&[(keys, &founding[0])], &dna, 0, vec![me.clone()], vec![], None).await;
+    refused(
+        &publish_list(&conductors[at], &mallory, one).await,
+        "below its quorum: 1 valid, 2 needed",
+        "one founding key",
+    );
 
     // 2. The same key twice.
-    let twice =
-        forge_founding_grant(&conductors, &mallory, &me, vec![leaked.clone(), leaked.clone()], until).await;
-    refused(&twice, "quorum: 1 valid", "one founding key counted twice");
+    let mut twice = admin_list(&[(keys, &founding[0])], &dna, 0, vec![me.clone()], vec![], None).await;
+    let again = twice.signatures[0].clone();
+    twice.signatures.push(again);
+    refused(
+        &publish_list(&conductors[at], &mallory, twice).await,
+        "in key order, each key once",
+        "one founding key counted twice",
+    );
 
     // 3. The leaked key and a key of her own.
-    let own_key = SweetAgents::one(conductors[1].keystore()).await;
-    let own = founder_signs(&conductors[1], &own_key, &me, &dna, until).await;
-    let padded = forge_founding_grant(&conductors, &mallory, &me, vec![leaked.clone(), own], until).await;
-    refused(&padded, "quorum: 1 valid", "a founding key and a key of her own");
+    let own_key = SweetAgents::one(conductors[at].keystore()).await;
+    let padded = admin_list(
+        &[(keys, &founding[0]), (&conductors[at], &own_key)],
+        &dna,
+        0,
+        vec![me.clone()],
+        vec![],
+        None,
+    )
+    .await;
+    refused(
+        &publish_list(&conductors[at], &mallory, padded).await,
+        "below its quorum: 1 valid",
+        "a founding key and a key of her own",
+    );
 
-    // 4. Alice's two real signatures, carried over to a grant naming Mallory.
-    let replayed = forge_founding_grant(&conductors, &mallory, &me, signatures.clone(), until).await;
-    refused(&replayed, "quorum: 0 valid", "Alice's signatures on Mallory's grant");
+    // 4. The founders' real signatures on Alice's list 0, carried over to one naming Mallory.
+    let mut carried = admin_list(&[], &dna, 0, vec![me.clone()], vec![], None).await;
+    carried.signatures = signatures;
+    refused(
+        &publish_list(&conductors[at], &mallory, carried).await,
+        "below its quorum: 0 valid",
+        "the founders' signatures on a list naming Mallory",
+    );
 
-    // 5. Alice's grant, signatures and all, written again by Mallory.
-    let rewritten =
-        forge_founding_grant(&conductors, &mallory, alice.agent_pubkey(), signatures, until).await;
-    refused(&rewritten, "written by the agent it seats", "Alice's grant written by Mallory");
-
-    // 6. Two founders' real signatures, made for another network: a rehearsal with the same keys.
+    // 5. Two founders' real signatures, made for another network: a rehearsal with the same keys.
     let rehearsal = DnaHash::from_raw_32(vec![7; 32]);
-    let elsewhere = vec![
-        founder_signs(keys, &founding[0], &me, &rehearsal, until).await,
-        founder_signs(keys, &founding[1], &me, &rehearsal, until).await,
-    ];
-    let borrowed = forge_founding_grant(&conductors, &mallory, &me, elsewhere, until).await;
-    refused(&borrowed, "quorum: 0 valid", "two founders' signatures made for another network");
+    let elsewhere = admin_list(
+        &[(keys, &founding[0]), (keys, &founding[1])],
+        &rehearsal,
+        0,
+        vec![me.clone()],
+        vec![],
+        None,
+    )
+    .await;
+    refused(
+        &publish_list(&conductors[at], &mallory, elsewhere).await,
+        "below its quorum: 0 valid",
+        "two founders' signatures made for another network",
+    );
 
-    // 7. The single-key root, with a founding key's real signature.
-    let administration = zome_index(&conductors[1], &mallory, "administration_integrity").await;
+    // 6. A seat on Alice's list 0, which does not name Mallory.
+    refused(
+        &forge_seat(&conductors, &mallory, &me, &list0).await,
+        "names its holder",
+        "a seat on a list that does not name her",
+    );
+
+    // 7. Alice's seat, written by Mallory.
+    refused(
+        &forge_seat(&conductors, &mallory, &a, &list0).await,
+        "written by the agent it seats",
+        "Alice's seat written by Mallory",
+    );
+
+    // 8. The single-key root, with a founding key's real signature.
+    let body = GrantBody {
+        role: "admin".to_string(),
+        holder: me.clone(),
+        scope: None,
+    };
+    let bytes = holochain_serialized_bytes::encode(&body).expect("the body serialises");
+    let leaked = keys
+        .keystore()
+        .sign(founding[0].clone(), bytes.into())
+        .await
+        .expect("the founding key signs");
+    let administration = zome_index(&conductors[at], &mallory, "administration_integrity").await;
     let single = forge_entry(
-        &conductors[1],
+        &conductors[at],
         &mallory,
         administration,
         ROLE_GRANT,
@@ -3301,13 +3360,28 @@ async fn a_quorum_of_founding_keys_seats_an_administrator_and_one_key_seats_nobo
             role: "admin".to_string(),
             holder: me.clone(),
             scope: None,
-            authority: Authority::Progenitor {
-                signature: leaked.signature,
-            },
+            authority: Authority::Progenitor { signature: leaked },
         },
     )
     .await;
     refused(&single, "founded by a quorum of keys, not by one", "a single-key root");
+
+    // 9. A list for an organisation: not yet, until organisations have founding keys.
+    let mut scoped = admin_list(
+        &[(keys, &founding[0]), (keys, &founding[1])],
+        &dna,
+        0,
+        vec![me.clone()],
+        vec![],
+        None,
+    )
+    .await;
+    scoped.scope = Some(list0.clone());
+    refused(
+        &publish_list(&conductors[at], &mallory, scoped).await,
+        "only the network's own admin lists exist so far",
+        "a list for an organisation",
+    );
 
     assert!(
         admin_grant_of(&conductors[0], alice, &me).await.is_none(),
@@ -3315,90 +3389,187 @@ async fn a_quorum_of_founding_keys_seats_an_administrator_and_one_key_seats_nobo
     );
 }
 
-/// A founding seat is taken in time and only as the first thing its holder
-/// writes. Bob's signatures have expired: refused. With fresh ones he is
-/// seated (the refused write was never committed, so it is still his first).
-/// Alice is seated, then left off the founders' list 0, which removes her, and
-/// replays her own signatures, still in date: refused, because her seat is no
-/// longer the first thing she writes.
+/// A seat counts while it rests on a list on the line this network follows and
+/// the latest list names its holder. Nobody else seats anyone.
 ///
-/// What this does not cover: placing the replay first needs a second history
-/// of Alice's chain, a fork, and the forked grant stays valid. A second chain
-/// from genesis reads as forked but is not warranted (see
-/// `a_removed_founder_who_reinstalls_is_seated_on_a_chain_that_reads_as_forked`);
-/// honest apps give a forked or warranted agent no seat (see
-/// `a_stale_copy_of_a_members_data_written_to_offline_is_warranted`). A removed
-/// admin granting herself again is the admin lists' case
-/// (`a_removed_administrator_who_grants_herself_again_holds_no_seat`).
+/// The founders' list 0 names Alice and Bob, who take their seats. Alice cannot
+/// make Mallory an administrator by a grant, and Mallory cannot take a seat
+/// list 0 does not offer her. The founders' list 1 names Alice, Bob and Mallory.
+/// A rival list 1, signed by Alice and Bob (a majority of list 0), names Bob
+/// and Mallory: the founders signed the other, so the rival is never read.
+/// Mallory's seat on the rival, written with her modified client, is valid and
+/// counts for nothing, though the latest list names her; her seat on the
+/// founders' list 1 counts. The founders' list 2 then drops her, with a
+/// cut-off. A fresh seat on list 1, which still names her, is valid and counts
+/// for nothing: the latest list does not name her, which is the work the old
+/// founding seat's expiry and first-write rule did. Last, holding an old seat,
+/// she writes herself an admin grant on it: refused.
 ///
-/// **To make it go red:** in `zomes/integrity/administration/src/grants.rs`,
-/// make `first_write` return `Ok(true)` at the top. Alice's replay is then
-/// written. Removing the expiry check instead makes Bob's first attempt pass.
+/// **To make it go red:** in `zomes/coordinator/administration/src/grants.rs`,
+/// make `cites_the_line` return `Ok(true)` at the top: her seat on the rival
+/// counts. Or make `seat_allowed_in` return `true` once the chain is sound: her
+/// fresh seat on list 1 counts. Or, in `zomes/integrity/administration/src/grants.rs`,
+/// take out the `AdminSeatedByList` check under `Authority::Grant`: her admin
+/// grant on her old seat is written. (Alice's grant is refused by the app
+/// before validation sees it.)
 #[tokio::test(flavor = "multi_thread")]
-async fn a_founding_seat_is_taken_in_time_and_first_and_cannot_be_replayed() {
-    let (conductors, cells, _mallory, founding) = setup_a_founded_network(2, 3, 2).await;
+async fn a_seat_rests_on_a_list_on_the_line_that_names_its_holder() {
+    let (conductors, cells, mallory, founding) = setup_a_founded_network(2, 3, 2).await;
     let (alice, bob) = (&cells[0], &cells[1]);
+    let at = conductors.len() - 1;
     let keys = &conductors[0];
     let dna = alice.cell_id().dna_hash().clone();
+    let (a, b, m) = (
+        alice.agent_pubkey().clone(),
+        bob.agent_pubkey().clone(),
+        mallory.agent_pubkey().clone(),
+    );
+    let founders = [(keys, &founding[0]), (keys, &founding[1])];
 
-    // Bob, with signatures that expired an hour ago.
-    let past = hours_from_now(-1);
-    let stale = vec![
-        founder_signs(keys, &founding[0], bob.agent_pubkey(), &dna, past).await,
-        founder_signs(keys, &founding[1], bob.agent_pubkey(), &dna, past).await,
-    ];
-    let expired = take_seat(&conductors[1], bob, &stale, past).await;
-    refused(&expired, "have expired", "a seat with expired signatures");
+    let list0 = founders_list_0(keys, &founding, &conductors[0], alice, vec![a.clone(), b.clone()]).await;
+    await_consistency_s(60, [alice, bob, &mallory]).await.unwrap();
+    for (conductor, cell) in [(&conductors[0], alice), (&conductors[1], bob)] {
+        let seat = take_seat(conductor, cell, &list0).await;
+        assert!(seat.is_ok(), "each takes the seat list 0 offers; got {seat:?}");
+    }
+    await_consistency_s(60, [alice, bob, &mallory]).await.unwrap();
 
-    // Bob, in date.
-    let until = hours_from_now(1);
-    let fresh = vec![
-        founder_signs(keys, &founding[0], bob.agent_pubkey(), &dna, until).await,
-        founder_signs(keys, &founding[1], bob.agent_pubkey(), &dna, until).await,
-    ];
-    let bobs = take_seat(&conductors[1], bob, &fresh, until).await;
-    assert!(bobs.is_ok(), "Bob is seated in date, as his first write; got {bobs:?}");
+    // Nobody is seated by an administrator's grant, nor on a list that does not name them.
+    let by_grant: Result<ActionHash, String> = reason(
+        conductors[0]
+            .call_fallible(
+                &alice.zome("administration"),
+                "grant_role",
+                serde_json::json!({ "role": "Admin", "holder": m, "scope": null }),
+            )
+            .await,
+    );
+    refused(&by_grant, "seated by an admin list, not by a grant", "Alice granting Mallory a seat");
+    refused(
+        &take_seat(&conductors[at], &mallory, &list0).await,
+        "does not name you",
+        "Mallory taking a seat list 0 does not offer",
+    );
 
-    // Alice, seated, then left off the founders' list 0.
-    let hers = vec![
-        founder_signs(keys, &founding[1], alice.agent_pubkey(), &dna, until).await,
-        founder_signs(keys, &founding[2], alice.agent_pubkey(), &dna, until).await,
-    ];
-    let alices = take_seat(&conductors[0], alice, &hers, until).await;
-    assert!(alices.is_ok(), "Alice is seated; got {alices:?}");
-    await_consistency_s(30, [alice, bob]).await.unwrap();
-    // On a founded network a revocation cannot remove her: the founders' list 0
-    // names Bob alone, which leaves her without a seat.
-    let list0 = admin_list(
-        &[(keys, &founding[0]), (keys, &founding[1])],
+    // The founders' list 1 names Mallory too. A rival list 1, signed by Alice and Bob,
+    // names Bob and Mallory and drops Alice.
+    let list1 = admin_list(
+        &founders,
         &dna,
-        0,
-        vec![bob.agent_pubkey().clone()],
+        1,
+        vec![a.clone(), b.clone(), m.clone()],
         vec![],
-        None,
+        Some(list0.clone()),
     )
     .await;
-    let removed = publish_list(&conductors[1], bob, list0).await;
-    assert!(removed.is_ok(), "the founders' list 0 names Bob alone; got {removed:?}");
-    await_consistency_s(30, [alice, bob]).await.unwrap();
+    let list1 = publish_list(&conductors[1], bob, list1)
+        .await
+        .expect("the founders' list 1");
+    let alices_cut: CutOff = conductors[1]
+        .call::<_, Option<CutOff>>(&bob.zome("administration"), "cut_off_for", a.clone())
+        .await
+        .expect("Bob sees how far Alice's chain has reached");
+    let rival = admin_list(
+        &[(&conductors[0], &a), (&conductors[1], &b)],
+        &dna,
+        1,
+        vec![b.clone(), m.clone()],
+        vec![alices_cut],
+        Some(list0.clone()),
+    )
+    .await;
+    let rival = publish_list(&conductors[0], alice, rival)
+        .await
+        .expect("a majority of list 0 may sign a list 1");
+    await_consistency_s(60, [alice, bob, &mallory]).await.unwrap();
+    assert!(
+        matches!(latest(&conductors[0], alice).await, LatestAdminList::One { list, .. } if list.members == vec![a.clone(), b.clone(), m.clone()]),
+        "the founders' list 1 is followed, and the rival is not read"
+    );
 
-    // Alice replays her own signatures, still in date.
-    let replay = take_seat(&conductors[0], alice, &hers, until).await;
-    refused(&replay, "the first thing its holder writes", "a replayed founding seat");
+    // Mallory's seat on the rival, which names her but is not on the line.
+    let off_line = forge_seat(&conductors, &mallory, &m, &rival)
+        .await
+        .expect("validation accepts a seat on a list that names her");
+    index_under_mallory(&conductors, &mallory, &off_line).await;
+    await_consistency_s(60, [alice, bob, &mallory]).await.unwrap();
+    assert!(
+        !seated(&conductors[0], alice, &m).await,
+        "a seat on a list nobody follows counts for nothing, though the latest list names her"
+    );
+
+    // Her seat on the founders' list 1 counts.
+    let on_line = take_seat(&conductors[at], &mallory, &list1)
+        .await
+        .expect("Mallory takes the seat list 1 offers her");
+    await_consistency_s(60, [alice, bob, &mallory]).await.unwrap();
+    assert!(seated(&conductors[0], alice, &m).await, "on list 1, Mallory holds a seat");
+
+    // The founders' list 2 drops her, with a cut-off.
+    let cut: CutOff = conductors[0]
+        .call::<_, Option<CutOff>>(&alice.zome("administration"), "cut_off_for", m.clone())
+        .await
+        .expect("Alice sees how far Mallory's chain has reached");
+    let list2 = admin_list(
+        &founders,
+        &dna,
+        2,
+        vec![a.clone(), b.clone()],
+        vec![cut],
+        Some(list1.clone()),
+    )
+    .await;
+    publish_list(&conductors[0], alice, list2)
+        .await
+        .expect("the founders' list 2");
+    await_consistency_s(60, [alice, bob, &mallory]).await.unwrap();
+    assert!(!seated(&conductors[0], alice, &m).await, "off the latest list, Mallory holds no seat");
+
+    // A fresh seat on list 1, which still names her.
+    let replay = forge_seat(&conductors, &mallory, &m, &list1)
+        .await
+        .expect("validation accepts a second seat on a list that names her");
+    index_under_mallory(&conductors, &mallory, &replay).await;
+    await_consistency_s(60, [alice, bob, &mallory]).await.unwrap();
+    assert!(
+        !seated(&conductors[1], bob, &m).await,
+        "dropped, a fresh seat on an older list counts for nothing"
+    );
+    assert!(seated(&conductors[1], bob, &a).await, "Alice holds her seat");
+    assert!(seated(&conductors[1], bob, &b).await, "Bob holds his");
+
+    // Holding an old seat, she writes herself an admin grant on it.
+    let administration = zome_index(&conductors[at], &mallory, "administration_integrity").await;
+    let by_her = forge_entry(
+        &conductors[at],
+        &mallory,
+        administration,
+        ROLE_GRANT,
+        RoleGrant {
+            role: "admin".to_string(),
+            holder: m.clone(),
+            scope: None,
+            authority: Authority::Grant(on_line),
+        },
+    )
+    .await;
+    refused(
+        &by_her,
+        "seated by an admin list, not by a grant",
+        "Mallory granting herself a seat on her old one",
+    );
 }
 
-/// The replay that validation cannot refuse, and what an honest app sees of it.
-/// Alice is seated, then left off the founders' list 0. She installs the app
-/// again with her own key on a conductor of her own that can reach nobody, so
-/// it starts a second chain from genesis, and takes her seat there with her
-/// signatures, still in date: on that chain it is her first write, so
-/// validation accepts it. Her original machine is retired and
-/// the new data folder moved to a conductor on the network, as a backup
-/// restored on a new machine would be.
-/// Bob, reading her chain from the network, sees two actions at the same
-/// positions: her chain reads as forked, which is the read-side rule's input.
-/// No shared earlier action is branched, so no warrant is expected; the count
-/// is printed, not asserted.
+/// What an honest app sees of a second chain. Alice and Bob take their seats on
+/// the founders' list 0; the founders' list 1 names Bob alone, which drops
+/// Alice. She installs the app again with her own key on a conductor of her own
+/// that can reach nobody, so it starts a second chain from genesis, and writes
+/// her profile there. Her original machine is retired and the new data folder
+/// moved to a conductor on the network, as a backup restored on a new machine
+/// would be. Bob, reading her chain from the network, sees two actions at the
+/// same positions: her chain reads as forked, which is the read-side rule's
+/// input. No shared earlier action is branched, so no warrant is expected; the
+/// count is printed, not asserted.
 ///
 /// (Installing online instead does not get this far in Holochain 0.7.0: her
 /// old chain arrives first, and the new install cannot write, `HeadMoved`.)
@@ -3406,55 +3577,54 @@ async fn a_founding_seat_is_taken_in_time_and_first_and_cannot_be_replayed() {
 /// **To make it go red:** in `zomes/coordinator/administration/src/grants.rs`,
 /// make `chain_standing` return `forked: false`. Bob never sees the fork.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_removed_founder_who_reinstalls_is_seated_on_a_chain_that_reads_as_forked() {
+async fn a_removed_administrator_who_reinstalls_writes_on_a_chain_that_reads_as_forked() {
     let (conductors, cells, _mallory, founding, dna_file) =
         setup_a_founded_network_with_dna(2, 3, 2).await;
     let (alice, bob) = (&cells[0], &cells[1]);
     let keys = &conductors[0];
     let dna = alice.cell_id().dna_hash().clone();
-    let until = hours_from_now(1);
+    let (a, b) = (alice.agent_pubkey().clone(), bob.agent_pubkey().clone());
 
-    let his = vec![
-        founder_signs(keys, &founding[0], bob.agent_pubkey(), &dna, until).await,
-        founder_signs(keys, &founding[1], bob.agent_pubkey(), &dna, until).await,
-    ];
-    let hers = vec![
-        founder_signs(keys, &founding[1], alice.agent_pubkey(), &dna, until).await,
-        founder_signs(keys, &founding[2], alice.agent_pubkey(), &dna, until).await,
-    ];
-    assert!(take_seat(&conductors[1], bob, &his, until).await.is_ok(), "Bob is seated");
-    let alices = take_seat(&conductors[0], alice, &hers, until).await;
+    let list0 = founders_list_0(keys, &founding, &conductors[1], bob, vec![a.clone(), b.clone()]).await;
+    await_consistency_s(30, [alice, bob]).await.unwrap();
+    assert!(take_seat(&conductors[1], bob, &list0).await.is_ok(), "Bob is seated");
+    let alices = take_seat(&conductors[0], alice, &list0).await;
     assert!(alices.is_ok(), "Alice is seated; got {alices:?}");
     await_consistency_s(30, [alice, bob]).await.unwrap();
-    // On a founded network a revocation cannot remove her: the founders' list 0
-    // names Bob alone, which leaves her without a seat.
-    let list0 = admin_list(
+    // The founders' list 1 names Bob alone, which drops Alice.
+    let cut: CutOff = conductors[1]
+        .call::<_, Option<CutOff>>(&bob.zome("administration"), "cut_off_for", a.clone())
+        .await
+        .expect("Bob sees how far Alice's chain has reached");
+    let list1 = admin_list(
         &[(keys, &founding[0]), (keys, &founding[1])],
         &dna,
-        0,
-        vec![bob.agent_pubkey().clone()],
-        vec![],
-        None,
+        1,
+        vec![b.clone()],
+        vec![cut],
+        Some(list0),
     )
     .await;
-    let removed = publish_list(&conductors[1], bob, list0).await;
-    assert!(removed.is_ok(), "the founders' list 0 names Bob alone; got {removed:?}");
+    let removed = publish_list(&conductors[1], bob, list1).await;
+    assert!(removed.is_ok(), "the founders' list 1 names Bob alone; got {removed:?}");
     await_consistency_s(30, [alice, bob]).await.unwrap();
-    let before = standing(&conductors[1], bob, alice.agent_pubkey()).await;
+    let before = standing(&conductors[1], bob, &a).await;
     assert!(before.sound(), "before the reinstall, Bob sees one sound chain for Alice; got {before:?}");
 
     // Alice installs again with her own key, on a conductor that can reach nobody.
     let mut alone = isolated_conductor(&conductors[0]).await;
     let (alice_alone,) = alone
-        .setup_app_for_agent("requests_and_offers", alice.agent_pubkey().clone(), &[dna_file])
+        .setup_app_for_agent("requests_and_offers", a.clone(), &[dna_file])
         .await
         .expect("Alice installs again with her own key")
         .into_tuple();
-    let replay = take_seat(&alone, &alice_alone, &hers, until).await;
-    assert!(
-        replay.is_ok(),
-        "validation accepts the seat as the first write of her second chain; got {replay:?}"
-    );
+    let _: Record = alone
+        .call(
+            &alice_alone.zome("users_organizations"),
+            "create_user",
+            sample_user("Alice, again"),
+        )
+        .await;
 
     // Her original machine is retired, and the new chain goes online on another.
     let mut conductors = conductors;
@@ -3463,7 +3633,7 @@ async fn a_removed_founder_who_reinstalls_is_seated_on_a_chain_that_reads_as_for
     let online = moved_online(&conductors[0], alone.db_path()).await;
     meet(&conductors[1], &online).await;
 
-    let after = standing_once_forked(&conductors[1], bob, alice.agent_pubkey(), false).await;
+    let after = standing_once_forked(&conductors[1], bob, &a, false).await;
     println!("Bob's view of Alice's chain after the reinstall: {after:?}");
     assert!(after.forked, "Bob sees Alice's chain as forked; got {after:?}");
     assert!(!after.sound(), "the read-side rule would void her grants");
@@ -3524,8 +3694,8 @@ async fn in_holochain_0_7_0_restore_from_dht_still_runs_genesis() {
 /// again there, from the earlier record, as someone restoring a backup while
 /// offline might. That data then goes online. Bob sees her chain as forked, a
 /// warrant against her is held (by Bob or an authority he asks), and Bob has
-/// blocked her. Alice and Bob were seated by the founders, and the founders'
-/// list 0 names both: once her chain reads as forked, Alice holds no seat
+/// blocked her. Alice and Bob took their seats on the founders' list 0, which
+/// names both: once her chain reads as forked, Alice holds no seat
 /// though the list still names her, and Bob keeps his.
 ///
 /// This is the hazard in backing up by copying app data: a copy older than the
@@ -3540,27 +3710,19 @@ async fn a_stale_copy_of_a_members_data_written_to_offline_is_warranted() {
     let (mut conductors, cells, _mallory, founding, _dna) =
         setup_a_founded_network_with_dna(2, 3, 2).await;
     let (alice, bob) = (cells[0].clone(), cells[1].clone());
-    let dna = alice.cell_id().dna_hash().clone();
-    let until = hours_from_now(1);
-    for (i, cell) in [(0, &alice), (1, &bob)] {
-        let signatures = vec![
-            founder_signs(&conductors[0], &founding[0], cell.agent_pubkey(), &dna, until).await,
-            founder_signs(&conductors[0], &founding[1], cell.agent_pubkey(), &dna, until).await,
-        ];
-        let seat = take_seat(&conductors[i], cell, &signatures, until).await;
-        assert!(seat.is_ok(), "the founders seat each; got {seat:?}");
-    }
-    let list0 = admin_list(
-        &[(&conductors[0], &founding[0]), (&conductors[0], &founding[1])],
-        &dna,
-        0,
+    let list0 = founders_list_0(
+        &conductors[0],
+        &founding,
+        &conductors[1],
+        &bob,
         vec![alice.agent_pubkey().clone(), bob.agent_pubkey().clone()],
-        vec![],
-        None,
     )
     .await;
-    let list0 = publish_list(&conductors[1], &bob, list0).await;
-    assert!(list0.is_ok(), "the founders' list 0 is written; got {list0:?}");
+    await_consistency_s(60, [&alice, &bob]).await.unwrap();
+    for (i, cell) in [(0, &alice), (1, &bob)] {
+        let seat = take_seat(&conductors[i], cell, &list0).await;
+        assert!(seat.is_ok(), "each takes the seat list 0 offers; got {seat:?}");
+    }
     await_consistency_s(60, [&alice, &bob]).await.unwrap();
     assert!(seated(&conductors[1], &bob, alice.agent_pubkey()).await, "on list 0, Alice holds a seat");
 
@@ -3744,24 +3906,22 @@ fn empty_folder(folder: &std::path::Path) {
     }
 }
 
-/// The last gap: a removed administrator who grants herself again. Alice, Bob
-/// and Mallory are seated by the founders, and the founders' list 0 names all
-/// three. Mallory, still seated, grants Alice the member role. On a founded
+/// The last gap: a removed administrator who grants herself again. The
+/// founders' list 0 names Alice, Bob and Mallory, and each takes their seat. Mallory, still seated, grants Alice the member role. On a founded
 /// network no one administrator removes another, so Alice's revocation of
 /// Mallory's seat is refused. Instead Alice and Bob, a majority of list 0, sign
 /// list 1 without her, with a cut-off at how far her chain had reached as Alice
 /// saw it.
 ///
-/// Mallory, with a modified client, then writes herself an admin grant resting
-/// on her old seat, indexes it under her key, and grants herself the member
-/// role on the same seat. She also tries to pass the seat on through a step:
-/// an org coordinator grant to herself on the seat, then a second one resting
-/// on the first. Validation accepts all of it, since it cannot see that a list
-/// dropped her. But on a founded network an admin grant counts only while its
+/// Mallory, with a modified client, then tries to write herself an admin grant
+/// resting on her old seat: refused, since an administrator is seated by a list
+/// alone. She grants herself the member role on the same seat instead, and
+/// indexes it under her key. She also tries to pass the seat on through a
+/// step: an org coordinator grant to herself on the seat, then a second one
+/// resting on the first. Validation accepts these, since it cannot see that a
+/// list dropped her. But on a founded network an admin grant counts only while its
 /// holder is on the latest list, and a grant an administrator made counts only
-/// while it stands, so honest apps refuse her: `can` returns nothing for her,
-/// where without lists it returned the fresh grant
-/// (`a_removed_administrator_with_a_modified_client`). Her grant to Alice, made
+/// while it stands, so honest apps refuse her: `can` returns nothing for her. Her grant to Alice, made
 /// before the cut-off, still stands; her grants to herself, after it, do not,
 /// nor does the one resting on them.
 ///
@@ -3786,36 +3946,20 @@ async fn a_removed_administrator_who_grants_herself_again_holds_no_seat() {
     let at = conductors.len() - 1;
     let keys = &conductors[0];
     let dna = alice.cell_id().dna_hash().clone();
-    let until = hours_from_now(1);
     let (a, b, m) = (
         alice.agent_pubkey().clone(),
         bob.agent_pubkey().clone(),
         mallory.agent_pubkey().clone(),
     );
 
+    let list0 = founders_list_0(keys, &founding, &conductors[1], bob, vec![a.clone(), b.clone(), m.clone()]).await;
+    await_consistency_s(60, [alice, bob, &mallory]).await.unwrap();
     let mut seats = Vec::new();
     for (conductor, cell) in [(&conductors[0], alice), (&conductors[1], bob), (&conductors[at], &mallory)] {
-        let signatures = vec![
-            founder_signs(keys, &founding[0], cell.agent_pubkey(), &dna, until).await,
-            founder_signs(keys, &founding[1], cell.agent_pubkey(), &dna, until).await,
-        ];
-        let seat = take_seat(conductor, cell, &signatures, until).await;
-        assert!(seat.is_ok(), "the founders seat each; got {seat:?}");
+        let seat = take_seat(conductor, cell, &list0).await;
+        assert!(seat.is_ok(), "each takes the seat list 0 offers; got {seat:?}");
         seats.push(seat.unwrap());
     }
-    await_consistency_s(60, [alice, bob, &mallory]).await.unwrap();
-
-    let list0 = admin_list(
-        &[(keys, &founding[0]), (keys, &founding[1])],
-        &dna,
-        0,
-        vec![a.clone(), b.clone(), m.clone()],
-        vec![],
-        None,
-    )
-    .await;
-    let list0 = publish_list(&conductors[1], bob, list0).await;
-    assert!(list0.is_ok(), "the founders' list 0 is written; got {list0:?}");
     await_consistency_s(60, [alice, bob, &mallory]).await.unwrap();
     assert!(seated(&conductors[0], alice, &m).await, "on list 0, Mallory holds a seat");
 
@@ -3851,15 +3995,15 @@ async fn a_removed_administrator_who_grants_herself_again_holds_no_seat() {
         1,
         vec![a.clone(), b.clone()],
         vec![cut.clone()],
-        Some(list0.unwrap()),
+        Some(list0),
     )
     .await;
     let list1 = publish_list(&conductors[0], alice, list1).await;
     assert!(list1.is_ok(), "a majority of list 0 writes list 1; got {list1:?}");
     await_consistency_s(60, [alice, bob, &mallory]).await.unwrap();
 
-    // Mallory's modified client: a fresh admin grant on her old seat, indexed
-    // under her key, and a member grant to herself on the same seat.
+    // Mallory's modified client: a fresh admin grant on her old seat, refused,
+    // then a member grant to herself on the same seat, indexed under her key.
     let administration = zome_index(&conductors[at], &mallory, "administration_integrity").await;
     let fresh = forge_entry(
         &conductors[at],
@@ -3873,19 +4017,8 @@ async fn a_removed_administrator_who_grants_herself_again_holds_no_seat() {
             authority: Authority::Grant(seats[2].clone()),
         },
     )
-    .await
-    .expect("validation cannot see that a list dropped her, so the grant is written");
-    forge_link(
-        &conductors[at],
-        &mallory,
-        m.clone().into(),
-        fresh.clone().into(),
-        administration,
-        AGENT_GRANTS_LINK,
-        fresh.get_raw_39().to_vec(),
-    )
-    .await
-    .expect("the index link carries a valid grant written by its author");
+    .await;
+    refused(&fresh, "seated by an admin list, not by a grant", "Mallory granting herself a seat again");
     let late = forge_entry(
         &conductors[at],
         &mallory,
@@ -3993,16 +4126,12 @@ async fn a_removed_administrator_who_grants_herself_again_holds_no_seat() {
     assert_eq!(
         admin_grant_of(&conductors[0], alice, &m).await,
         None,
-        "`can` no longer returns her fresh grant"
+        "`can` returns no seat for her"
     );
     assert!(seated(&conductors[0], alice, &a).await, "Alice holds her seat");
     assert!(seated(&conductors[1], bob, &b).await, "Bob holds his seat");
     assert!(stands(&conductors[1], bob, &early).await, "her grant made before the cut-off stands");
     assert!(!stands(&conductors[1], bob, &late).await, "her grant made after it does not");
-    assert!(
-        !stands(&conductors[1], bob, &fresh).await,
-        "nor does the admin grant she made herself"
-    );
     let participates: Option<ActionHash> = conductors[0]
         .call(
             &alice.zome("administration"),
@@ -4048,7 +4177,7 @@ async fn a_removed_administrator_who_grants_herself_again_holds_no_seat() {
 /// the honest list 1, and it is followed again. Last, Alice and Bob name
 /// Mallory again in a list 2: a dropped key stays dropped, and her act after
 /// the cut-off still does not stand. Nor does it when list 3 drops her again
-/// with a later cut-off. Alice, seated by the founders, holds her seat on
+/// with a later cut-off. Alice, seated on list 0, holds her seat on
 /// list 1, none while the lists are contested, and hers again once settled.
 ///
 /// **To make it go red:** in `utils/src/grants.rs`, make `majority` return
@@ -4072,20 +4201,6 @@ async fn an_admin_list_needs_a_majority_of_the_list_before_it() {
         bob.agent_pubkey().clone(),
         mallory.agent_pubkey().clone(),
     );
-    // The founders seat Alice; a seat is the holder's first write.
-    let until = hours_from_now(1);
-    let signatures = vec![
-        founder_signs(keys, &founding[0], &a, &dna, until).await,
-        founder_signs(keys, &founding[1], &a, &dna, until).await,
-    ];
-    take_seat(&conductors[0], alice, &signatures, until)
-        .await
-        .expect("the founders seat Alice");
-    let first: Record = conductors[0]
-        .call(&alice.zome("users_organizations"), "create_user", sample_user("Alice"))
-        .await;
-    let alices_record = first.signed_action.hashed.hash.clone();
-
     let list0 = admin_list(
         &[(keys, &founding[0]), (keys, &founding[1])],
         &dna,
@@ -4096,6 +4211,14 @@ async fn an_admin_list_needs_a_majority_of_the_list_before_it() {
     )
     .await;
     let list0 = publish_list(&conductors[1], bob, list0).await.expect("the founders' list 0");
+    await_consistency_s(60, [alice, bob, &mallory]).await.unwrap();
+    take_seat(&conductors[0], alice, &list0)
+        .await
+        .expect("Alice takes the seat list 0 offers her");
+    let first: Record = conductors[0]
+        .call(&alice.zome("users_organizations"), "create_user", sample_user("Alice"))
+        .await;
+    let alices_record = first.signed_action.hashed.hash.clone();
     await_consistency_s(60, [alice, bob, &mallory]).await.unwrap();
     let cut: CutOff = conductors[1]
         .call::<_, Option<CutOff>>(&bob.zome("administration"), "cut_off_for", m.clone())
@@ -4318,6 +4441,7 @@ async fn admin_list(
     let body = AdminListBody {
         dna_hash: dna.clone(),
         purpose: ADMIN_LIST_PURPOSE.to_string(),
+        scope: None,
         number,
         members: members.clone(),
         removed: removed.clone(),
@@ -4335,7 +4459,7 @@ async fn admin_list(
     }
     // A list carries its signatures in key order.
     signatures.sort_by(|x, y| x.key.cmp(&y.key));
-    AdminList { number, members, removed, previous, signatures }
+    AdminList { scope: None, number, members, removed, previous, signatures }
 }
 
 async fn publish_list(conductor: &SweetConductor, cell: &SweetCell, list: AdminList) -> Result<ActionHash, String> {
@@ -4358,34 +4482,49 @@ async fn stands(conductor: &SweetConductor, cell: &SweetCell, act: &ActionHash) 
         .await
 }
 
-/// One founding key, declared as such, founds a network of one: its signature
-/// seats Alice; a key of Mallory's own seats nobody.
+/// One founding key, declared as such, founds a network of one: it signs list
+/// 0 naming Alice, who takes her seat; a key of Mallory's own seats nobody.
 #[tokio::test(flavor = "multi_thread")]
 async fn one_founding_key_founds_a_network_of_one() {
     let (conductors, cells, mallory, founding) = setup_a_founded_network(1, 1, 1).await;
     let alice = &cells[0];
+    let at = conductors.len() - 1;
     let dna = alice.cell_id().dna_hash().clone();
-    let until = hours_from_now(1);
 
-    let signature = founder_signs(&conductors[0], &founding[0], alice.agent_pubkey(), &dna, until).await;
-    let seated = take_seat(&conductors[0], alice, &[signature], until).await;
-    assert!(seated.is_ok(), "the one founding key seats Alice; got {seated:?}");
+    let list0 = admin_list(
+        &[(&conductors[0], &founding[0])],
+        &dna,
+        0,
+        vec![alice.agent_pubkey().clone()],
+        vec![],
+        None,
+    )
+    .await;
+    let list0 = publish_list(&conductors[0], alice, list0)
+        .await
+        .expect("the one founding key signs list 0");
+    let seated = take_seat(&conductors[0], alice, &list0).await;
+    assert!(seated.is_ok(), "Alice takes the seat it offers; got {seated:?}");
 
     let me = mallory.agent_pubkey().clone();
-    let own_key = SweetAgents::one(conductors[1].keystore()).await;
-    let own = founder_signs(&conductors[1], &own_key, &me, &dna, until).await;
-    let forged = forge_founding_grant(&conductors, &mallory, &me, vec![own], until).await;
-    refused(&forged, "below its quorum: 0 valid, 1 needed", "a key of her own");
+    let own_key = SweetAgents::one(conductors[at].keystore()).await;
+    let forged = admin_list(&[(&conductors[at], &own_key)], &dna, 0, vec![me], vec![], None).await;
+    refused(
+        &publish_list(&conductors[at], &mallory, forged).await,
+        "below its quorum: 0 valid, 1 needed",
+        "a list 0 signed by a key of her own",
+    );
 }
 
-/// On a network without founding keys, a grant resting on founders' signatures is refused.
+/// On a network without founding keys there are no lists, and a seat is refused.
 #[tokio::test(flavor = "multi_thread")]
-async fn without_founding_keys_a_founders_grant_is_refused() {
+async fn without_founding_keys_a_seat_is_refused() {
     let (conductors, _cells, mallory) = setup_agents_and_a_forger(1, false).await;
     let me = mallory.agent_pubkey().clone();
-    let dna = mallory.cell_id().dna_hash().clone();
-    let until = hours_from_now(1);
-    let signature = founder_signs(&conductors[1], &me, &me, &dna, until).await;
-    let forged = forge_founding_grant(&conductors, &mallory, &me, vec![signature], until).await;
-    refused(&forged, "has no founding keys", "a founders' grant on a network without them");
+    let nowhere = ActionHash::from_raw_36(vec![0; 36]);
+    refused(
+        &forge_seat(&conductors, &mallory, &me, &nowhere).await,
+        "has no founding keys",
+        "a seat on a network without them",
+    );
 }

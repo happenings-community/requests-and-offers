@@ -120,6 +120,12 @@ pub enum AdministrationError {
   #[error("On a founded network an administrator is removed by an admin list, not by a revocation")]
   AdminRemovedByList,
 
+  #[error("On a founded network an administrator is seated by an admin list, not by a grant")]
+  AdminSeatedByList,
+
+  #[error("The latest admin list does not name you")]
+  NotOnLatestList,
+
   #[error("Entity not accepted: {0}")]
   EntityNotAccepted(String),
 
@@ -764,23 +770,32 @@ pub enum GrantValidationError {
   #[error("this network is founded by a quorum of keys, not by one")]
   FoundedByQuorum,
 
-  #[error("a founding grant is written by the agent it seats")]
-  FoundingGrantNotByHolder,
-
-  #[error("a founding grant is below its quorum: {got} valid, {needed} needed")]
+  #[error("an admin list is below its quorum: {got} valid, {needed} needed")]
   BelowQuorum { got: usize, needed: u8 },
 
-  #[error("a founding grant carries {got} signatures, more than the {keys} founding keys")]
+  #[error("an admin list carries {got} signatures, more than the {keys} keys that may sign it")]
   TooManySignatures { got: usize, keys: usize },
 
-  #[error("the founders' signatures on this seat have expired")]
-  SeatExpired,
+  #[error("a seat on an admin list is written by the agent it seats")]
+  SeatNotByHolder,
 
-  #[error("a founding seat is the first thing its holder writes")]
-  SeatNotFirst,
+  #[error("a seat rests on an admin list that names its holder")]
+  SeatNotOnList,
 
-  #[error("founders seat administrators only")]
-  FoundersGrantAdminsOnly,
+  #[error("a seat's scope is the scope of the admin list it rests on")]
+  SeatScopeMismatch,
+
+  #[error("an admin list seats only the role its scope is for")]
+  ListSeatsItsRoleOnly,
+
+  #[error("on a founded network an administrator is seated by an admin list, not by a grant")]
+  AdminSeatedByList,
+
+  #[error("only the network's own admin lists exist so far")]
+  ListScopeNotYet,
+
+  #[error("an admin list keeps the scope of the list it follows")]
+  ListScopeChanged,
 
   #[error("a founding key is never granted a role")]
   FoundingKeySeated,
@@ -1378,28 +1393,40 @@ mod validation_reason_tests {
       "this network is founded by a quorum of keys, not by one",
     );
     reads(
-      G::FoundingGrantNotByHolder,
-      "a founding grant is written by the agent it seats",
-    );
-    reads(
       G::BelowQuorum { got: 1, needed: 2 },
-      "a founding grant is below its quorum: 1 valid, 2 needed",
+      "an admin list is below its quorum: 1 valid, 2 needed",
     );
     reads(
       G::TooManySignatures { got: 4, keys: 3 },
-      "a founding grant carries 4 signatures, more than the 3 founding keys",
+      "an admin list carries 4 signatures, more than the 3 keys that may sign it",
     );
     reads(
-      G::SeatExpired,
-      "the founders' signatures on this seat have expired",
+      G::SeatNotByHolder,
+      "a seat on an admin list is written by the agent it seats",
     );
     reads(
-      G::SeatNotFirst,
-      "a founding seat is the first thing its holder writes",
+      G::SeatNotOnList,
+      "a seat rests on an admin list that names its holder",
     );
     reads(
-      G::FoundersGrantAdminsOnly,
-      "founders seat administrators only",
+      G::SeatScopeMismatch,
+      "a seat's scope is the scope of the admin list it rests on",
+    );
+    reads(
+      G::ListSeatsItsRoleOnly,
+      "an admin list seats only the role its scope is for",
+    );
+    reads(
+      G::AdminSeatedByList,
+      "on a founded network an administrator is seated by an admin list, not by a grant",
+    );
+    reads(
+      G::ListScopeNotYet,
+      "only the network's own admin lists exist so far",
+    );
+    reads(
+      G::ListScopeChanged,
+      "an admin list keeps the scope of the list it follows",
     );
     reads(
       G::FoundingKeySeated,

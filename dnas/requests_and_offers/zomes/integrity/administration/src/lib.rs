@@ -29,7 +29,7 @@ pub enum EntryTypes {
   /// A grant withdrawn. The grant and the acts made under it stand.
   RoleRevocation(RoleRevocation),
 
-  /// Who holds an administrator's seat now (spike for #616), at the index
+  /// Who holds a seat now, in one scope (spike for #616), at the index
   /// `utils::grants::ADMIN_LIST_ENTRY_INDEX`.
   AdminList(AdminList),
 }
@@ -80,7 +80,9 @@ pub enum LinkTypes {
   /// withdrawn.
   GrantRevocations,
 
-  /// Index link from the admin lists anchor to an admin list (spike for #616).
+  /// Index link to an admin list (spike for #616): a scope's first lists hang from the
+  /// scope's base (`first_lists_base`), each later list from the content of the list it
+  /// follows.
   AdminLists,
 }
 
@@ -169,8 +171,6 @@ fn validate_delete(action: &TypedAction<DeleteData>) -> ExternResult<ValidateCal
 fn validate_entry(
   app_entry: EntryTypes,
   author: &AgentPubKey,
-  prev_action: &Option<ActionHash>,
-  seq: u32,
   is_update: bool,
   at: Timestamp,
 ) -> ExternResult<ValidateCallbackResult> {
@@ -183,7 +183,7 @@ fn validate_entry(
     {
       invalid(GrantValidationError::UpdateRefused)
     }
-    EntryTypes::RoleGrant(grant) => validate_role_grant(author, prev_action, seq, at, &grant),
+    EntryTypes::RoleGrant(grant) => validate_role_grant(author, &grant),
     EntryTypes::RoleRevocation(revocation) => validate_role_revocation(author, &revocation),
     EntryTypes::AdminList(list) => validate_admin_list(&list),
   }
@@ -217,45 +217,19 @@ pub fn validate(op: Op) -> ExternResult<ValidateCallbackResult> {
 
   match op.flattened::<EntryTypes, LinkTypes>()? {
     FlatOp::CreateEntry(store_entry) => match store_entry {
-      OpEntry::CreateEntry { app_entry, action } => validate_entry(
-        app_entry,
-        action.author(),
-        &action.header.prev_action,
-        action.header.action_seq,
-        false,
-        action.timestamp(),
-      ),
-      OpEntry::UpdateEntry {
-        app_entry, action, ..
-      } => validate_entry(
-        app_entry,
-        action.author(),
-        &action.header.prev_action,
-        action.header.action_seq,
-        true,
-        action.timestamp(),
-      ),
+      OpEntry::CreateEntry { app_entry, action } => validate_entry(app_entry, action.author(), false, action.timestamp()),
+      OpEntry::UpdateEntry { app_entry, action, .. } => {
+        validate_entry(app_entry, action.author(), true, action.timestamp())
+      }
       _ => Ok(ValidateCallbackResult::Valid),
     },
     FlatOp::CreateRecord(store_record) => match store_record {
-      OpRecord::CreateEntry { app_entry, action } => validate_entry(
-        app_entry,
-        action.author(),
-        &action.header.prev_action,
-        action.header.action_seq,
-        false,
-        action.timestamp(),
-      ),
-      OpRecord::UpdateEntry {
-        app_entry, action, ..
-      } => validate_entry(
-        app_entry,
-        action.author(),
-        &action.header.prev_action,
-        action.header.action_seq,
-        true,
-        action.timestamp(),
-      ),
+      OpRecord::CreateEntry { app_entry, action } => {
+        validate_entry(app_entry, action.author(), false, action.timestamp())
+      }
+      OpRecord::UpdateEntry { app_entry, action, .. } => {
+        validate_entry(app_entry, action.author(), true, action.timestamp())
+      }
       // Nothing in this zome is deleted: a status is a history, a grant or a
       // revocation is the record an act rests on. Routed here rather than left
       // to fall through (#234).
@@ -267,14 +241,9 @@ pub fn validate(op: Op) -> ExternResult<ValidateCallbackResult> {
     // the record it changes, and that authority never sees the record op
     // above. Left to fall through, it would mark a grant deleted on the word
     // of a node whose own record authority had refused the delete.
-    FlatOp::Update(OpUpdate::Entry { app_entry, action }) => validate_entry(
-      app_entry,
-      action.author(),
-      &action.header.prev_action,
-      action.header.action_seq,
-      true,
-      action.timestamp(),
-    ),
+    FlatOp::Update(OpUpdate::Entry { app_entry, action }) => {
+      validate_entry(app_entry, action.author(), true, action.timestamp())
+    }
     FlatOp::Delete(OpDelete { action }) => validate_delete(&action),
     FlatOp::Link(OpLink::CreateLink { link_type, action }) => {
       let author = action.author();

@@ -15,9 +15,9 @@ use hdk::prelude::*;
 use utils::{
   errors::{AdministrationError, CommonError},
   grants::{
-    admin_list_tag, admin_lists_anchor, founders_signed_list, grant_covers, AdminListTag, grant_tag, parse_admin_list_tag, Ability, AdminList, Authority, CanInput, CutOff,
-    FounderSignature, GrantBody, GrantRoleInput, RevokeRolesOfInput, Role, RoleGrant,
-    RoleRevocation,
+    admin_list_tag, first_lists_base, founders_signed_list, grant_covers, grant_tag, list_role,
+    parse_admin_list_tag, Ability, AdminList, AdminListTag, Authority, CanInput, CutOff,
+    GrantBody, GrantRoleInput, RevokeRolesOfInput, Role, RoleGrant, RoleRevocation,
   },
   DnaProperties,
 };
@@ -189,7 +189,10 @@ pub fn live_administrators() -> ExternResult<HashSet<AgentPubKey>> {
           allowed
         }
       };
-      if allowed && stands_on_its_authority(&mut lists, &hash, &grant)? {
+      if allowed
+        && cites_the_line(loaded(&mut lists)?, &grant)?
+        && stands_on_its_authority(&mut lists, &hash, &grant)?
+      {
         seated.insert(grant.holder);
       }
     }
@@ -267,7 +270,7 @@ pub fn can_local(
         Some(allowed) => allowed,
         None => *seat.insert(seat_allowed_in(loaded(&mut lists)?, agent)?),
       };
-      if !allowed {
+      if !allowed || !cites_the_line(loaded(&mut lists)?, &grant)? {
         continue;
       }
     }
@@ -297,6 +300,11 @@ pub fn require(ability: Ability, scope: Option<ActionHash>) -> ExternResult<Acti
 /// the bootstrap `add_administrator` has always had, which the app reaches only
 /// through `claim_first_administrator` since #600.
 pub fn authority_for(role: Role, scope: &Option<ActionHash>, holder: &AgentPubKey) -> ExternResult<Authority> {
+  // On a founded network (spike for #616) an administrator takes a seat on a list
+  // (`take_seat`); validation refuses an admin grant written by anyone else.
+  if role == Role::Admin && DnaProperties::get_founding_quorum()?.is_some() {
+    return Err(AdministrationError::AdminSeatedByList.into());
+  }
   let me = my_pubkey()?;
   if let Some(grant) = can_local(&me, &Ability::Grant(role), scope)? {
     return Ok(Authority::Grant(grant));
@@ -458,38 +466,27 @@ pub fn get_all_grants_for_role(role: Role) -> ExternResult<Vec<Record>> {
   .collect()
 }
 
-/// Spike for #616: the founding keys' signatures an agent brings to take an
-/// administrator's seat on a network founded by a quorum.
-#[derive(Serialize, Deserialize, Debug, Clone)]
-pub struct TakeFoundingSeatInput {
-  pub signatures: Vec<FounderSignature>,
-  pub not_after: Timestamp,
-}
-
-/// Spike for #616: the caller writes their own admin grant, resting on a
-/// quorum of founding keys' signatures over a `FoundingSeat` (the body
-/// `{ role: "admin", holder: <caller>, scope: None }`, this DNA's hash, the
-/// purpose and an expiry). The founders sign offline; validation checks the
-/// signatures against the founding keys in the DNA properties, the expiry, and
-/// that the seat is the first thing the caller writes, so it is taken straight
-/// after installing, before the profile.
+/// Spike for #616: the caller takes the seat an admin list offers them, by writing their
+/// own grant citing it. The list is the invitation and the grant the acceptance; nobody
+/// else can write it. Refused here, before anything is written, unless the list names the
+/// caller and is the latest of its scope: validation would accept a seat on an older list
+/// that names them, but the read side would not count it.
 #[hdk_extern]
-pub fn take_founding_seat(input: TakeFoundingSeatInput) -> ExternResult<ActionHash> {
+pub fn take_seat(list_hash: ActionHash) -> ExternResult<ActionHash> {
   let me = my_pubkey()?;
-  // Already seated: the seat she holds. A seat a list has dropped is not held, so a
-  // dropped administrator's replay goes on to validation, which refuses it.
-  if let Some(existing) = can_local(&me, &Ability::Administer, &None)? {
+  let list = get(list_hash.clone(), GetOptions::network())?
+    .and_then(|record| record.entry().to_app_option::<AdminList>().ok().flatten())
+    .ok_or(CommonError::RecordNotFound("the admin list".to_string()))?;
+  let role = list_role(&list.scope);
+  if let Some(existing) = can_local(&me, &Ability::Grant(role), &list.scope)? {
     return Ok(existing);
   }
-  write_grant(
-    Role::Admin,
-    me,
-    None,
-    Authority::Founders {
-      signatures: input.signatures,
-      not_after: input.not_after,
-    },
-  )
+  match latest_list()? {
+    LatestAdminList::One { list: latest, .. }
+      if latest.content()? == list.content()? && latest.members.contains(&me) => {}
+    _ => return Err(AdministrationError::NotOnLatestList.into()),
+  }
+  write_grant(role, me, list.scope.clone(), Authority::List(list_hash))
 }
 
 /// How an agent's chain looks from here: the input to the read-side rule, applied
@@ -531,6 +528,29 @@ pub fn chain_standing(agent: AgentPubKey) -> ExternResult<ChainStanding> {
     standing.warrants = standing.warrants.max(activity.warrants.len());
   }
   Ok(standing)
+}
+
+/// Whether a seat cites a list on the line this network follows (spike for #616): a seat
+/// taken on a rival side of a fork, or on a list nobody follows, counts for nothing even
+/// if the latest list names its holder. Copies of a list share its content, so a seat on
+/// any copy counts. A grant that is not a seat never seats an administrator here.
+fn cites_the_line(lists: &Followed, grant: &RoleGrant) -> ExternResult<bool> {
+  let Authority::List(cited) = &grant.authority else {
+    return Ok(false);
+  };
+  let Some(record) = get(cited.clone(), GetOptions::default())? else {
+    return Ok(false);
+  };
+  let Ok(Some(list)) = record.entry().to_app_option::<AdminList>() else {
+    return Ok(false);
+  };
+  let content = list.content()?;
+  for (_, on_line) in &lists.line {
+    if on_line.content()? == content {
+      return Ok(true);
+    }
+  }
+  Ok(false)
 }
 
 /// Whether a grant still stands on what authorised it (spike for #616). Walk up the
@@ -654,7 +674,7 @@ impl Followed {
 /// list, is such a fork, however long it grows.
 fn followed() -> ExternResult<Followed> {
   let mut budget = MAX_LISTS_FOLLOWED;
-  follow(Vec::new(), admin_lists_anchor().into(), &mut budget)
+  follow(Vec::new(), first_lists_base(&None), &mut budget)
 }
 
 /// The lists that come next with one content, as their index links describe them.
@@ -781,7 +801,7 @@ pub fn latest_admin_list(_: ()) -> ExternResult<LatestAdminList> {
 #[hdk_extern]
 pub fn publish_admin_list(list: AdminList) -> ExternResult<ActionHash> {
   let base: AnyLinkableHash = match &list.previous {
-    None => admin_lists_anchor().into(),
+    None => first_lists_base(&list.scope),
     Some(previous) => get(previous.clone(), GetOptions::network())?
       .and_then(|record| record.entry().to_app_option::<AdminList>().ok().flatten())
       .ok_or(CommonError::RecordNotFound("the list this one follows".to_string()))?
@@ -843,14 +863,15 @@ pub fn cut_off_for(agent: AgentPubKey) -> ExternResult<Option<CutOff>> {
 /// Whether an agent's admin grant may count now, on a founded network: their chain reads
 /// sound, the latest list names them, and no list on the line has dropped them, since a
 /// dropped key stays dropped (an administrator who comes back does so with a new key).
-/// Before any list, a sound chain is enough; while the lists are contested, nobody holds a
-/// seat by them. The read-side rule.
+/// Before list 0, and while the lists are contested, nobody holds a seat. The read-side
+/// rule; `cites_the_line` adds that the seat itself rests on a list on the line.
 fn seat_allowed_in(lists: &Followed, agent: &AgentPubKey) -> ExternResult<bool> {
   if !chain_standing(agent.clone())?.sound() {
     return Ok(false);
   }
   Ok(match lists.latest() {
-    LatestAdminList::NoneYet => true,
+    // Before list 0 nobody is seated: every seat cites a list.
+    LatestAdminList::NoneYet => false,
     LatestAdminList::One { list, .. } => {
       list.members.contains(agent) && lists.cut_offs_of(agent).is_empty()
     }

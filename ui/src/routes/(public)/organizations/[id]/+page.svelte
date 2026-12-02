@@ -82,7 +82,8 @@
     type: 'component',
     component: addMemberModalComponent,
     meta: {
-      organization
+      organization,
+      onChanged: refreshOrganization
     }
   });
 
@@ -91,7 +92,8 @@
     type: 'component',
     component: addCoordinatorModalComponent,
     meta: {
-      organization
+      organization,
+      onChanged: refreshOrganization
     }
   });
 
@@ -113,6 +115,30 @@
       organization = null;
     } finally {
       loading = false;
+    }
+  }
+
+  // After a member or coordinator is added or removed, the organisation as it now is. The
+  // tables and dialogs read `organization` from this page, so until it is fetched again they
+  // show the organisation as it was when the page opened. Without loadOrganization's
+  // page-wide spinner, so the open tab stays put (what depends on `organization` still
+  // reloads). Resolves true when it handed down a fresh copy. Never throws: the change itself
+  // succeeded, so a failure here is reported as a warning.
+  async function refreshOrganization(): Promise<boolean> {
+    if (!organizationHash) return false;
+    try {
+      const latest = await runEffect(organizationsStore.getLatestOrganization(organizationHash));
+      if (!latest) throw new Error('Organization not found');
+      organization = latest;
+      return true;
+    } catch (e) {
+      console.error('Failed to refresh the organisation:', e);
+      toastStore.trigger({
+        message:
+          "Saved, but the list couldn't be refreshed. Open the organisation again to see it.",
+        background: 'variant-filled-warning'
+      });
+      return false;
     }
   }
 
@@ -438,6 +464,7 @@
               </div>
               <OrganizationMembersTable
                 {organization}
+                onChanged={refreshOrganization}
                 searchQuery={memberSearchQuery}
                 sortBy={memberSortBy}
                 sortOrder={memberSortOrder}
@@ -474,6 +501,7 @@
               <OrganizationCoordinatorsTable
                 title="Coordinators"
                 {organization}
+                onChanged={refreshOrganization}
                 searchQuery={coordinatorSearchQuery}
                 sortBy={coordinatorSortBy}
                 sortOrder={coordinatorSortOrder}

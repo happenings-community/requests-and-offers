@@ -3407,7 +3407,8 @@ async fn a_quorum_of_founding_keys_signs_list_0_and_one_key_seats_nobody() {
 ///
 /// **To make it go red:** in `zomes/coordinator/administration/src/grants.rs`,
 /// make `cites_the_line` return `Ok(true)` at the top: her seat on the rival
-/// counts. Or take `cites_the_line` out of `stands_on_its_authority`: the
+/// counts. Or make `named_but_unseated` return no one: Mallory is not listed
+/// before she takes her seat. Or take `cites_the_line` out of `stands_on_its_authority`: the
 /// member grant resting on the rival seat lets her participate. Or make
 /// `seat_allowed_in` return `true` once the chain is sound: after list 2 drops
 /// her she still holds a seat. Or, in `zomes/integrity/administration/src/grants.rs`,
@@ -3488,6 +3489,11 @@ async fn a_seat_rests_on_a_list_on_the_line_that_names_its_holder() {
         matches!(latest(&conductors[0], alice).await, LatestAdminList::One { list, .. } if list.members == vec![a.clone(), b.clone(), m.clone()]),
         "the founders' list 1 is followed, and the rival is not read"
     );
+    assert_eq!(
+        unseated(&conductors[0], alice).await,
+        vec![(m.clone(), Unseated::NeverTookSeat)],
+        "Mallory is named on list 1 and has not taken her seat"
+    );
 
     // Mallory's seat on the rival, which names her but is not on the line.
     let off_line = forge_seat(&conductors, &mallory, &m, &rival)
@@ -3498,6 +3504,11 @@ async fn a_seat_rests_on_a_list_on_the_line_that_names_its_holder() {
     assert!(
         !seated(&conductors[0], alice, &m).await,
         "a seat on a list nobody follows counts for nothing, though the latest list names her"
+    );
+    assert_eq!(
+        unseated(&conductors[0], alice).await,
+        vec![(m.clone(), Unseated::NeverTookSeat)],
+        "her seat on the rival does not count as taking the seat list 1 offers"
     );
 
     // A member grant she writes herself, resting on that seat.
@@ -3536,6 +3547,10 @@ async fn a_seat_rests_on_a_list_on_the_line_that_names_its_holder() {
         .expect("Mallory takes the seat list 1 offers her");
     await_consistency_s(60, [alice, bob, &mallory]).await.unwrap();
     assert!(seated(&conductors[0], alice, &m).await, "on list 1, Mallory holds a seat");
+    assert!(
+        unseated(&conductors[0], alice).await.is_empty(),
+        "everyone list 1 names now holds a seat"
+    );
 
     // The founders' list 2 drops her, with a cut-off.
     let cut: CutOff = conductors[0]
@@ -3735,7 +3750,8 @@ async fn in_holochain_0_7_0_restore_from_dht_still_runs_genesis() {
 ///
 /// **To make it go red:** in `zomes/coordinator/administration/src/grants.rs`,
 /// make `chain_standing` return `warrants: 0`; or make `seat_allowed_in` skip
-/// its `chain_standing` check: Alice still holds a seat.
+/// its `chain_standing` check: Alice still holds a seat. Or, in
+/// `named_but_unseated`, take out the chain check: Alice is not reported.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_stale_copy_of_a_members_data_written_to_offline_is_warranted() {
     let (mut conductors, cells, _mallory, founding, _dna) =
@@ -3844,6 +3860,11 @@ async fn a_stale_copy_of_a_members_data_written_to_offline_is_warranted() {
         "forked, Alice holds no seat, though list 0 names her"
     );
     assert!(seated(&conductors[1], &bob, bob.agent_pubkey()).await, "Bob keeps his seat");
+    assert_eq!(
+        unseated(&conductors[1], &bob).await,
+        vec![(alice.agent_pubkey().clone(), Unseated::ChainNotSound)],
+        "list 0 names Alice, whose chain reads as forked"
+    );
 }
 
 /// A conductor sharing `keys_from`'s keystore, on a network of its own: it can
@@ -4218,7 +4239,8 @@ async fn a_removed_administrator_who_grants_herself_again_holds_no_seat() {
 /// side of a contest: Mallory's rival list stands. Or make it skip the
 /// cut-off for an author the latest list names: named again, her act stands.
 /// Or make `cut_offs_of` keep only the last cut-off on the line: dropped
-/// again, her act stands.
+/// again, her act stands. Or, in `named_but_unseated`, take out the check for an
+/// earlier cut-off: Mallory is reported as never having taken her seat.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_admin_list_needs_a_majority_of_the_list_before_it() {
     let (conductors, cells, mallory, founding, _dna) =
@@ -4424,6 +4446,11 @@ async fn an_admin_list_needs_a_majority_of_the_list_before_it() {
         matches!(latest(&conductors[1], bob).await, LatestAdminList::One { list, .. } if list.number == 2),
         "list 2 is the latest"
     );
+    assert_eq!(
+        unseated(&conductors[1], bob).await,
+        vec![(b.clone(), Unseated::NeverTookSeat), (m.clone(), Unseated::DroppedEarlier)],
+        "list 2 names Bob, who never took a seat, and Mallory, who was dropped before"
+    );
     assert!(
         !stands(&conductors[1], bob, &rival).await,
         "named again, Mallory's act after her cut-off still does not stand"
@@ -4499,6 +4526,12 @@ async fn publish_list(conductor: &SweetConductor, cell: &SweetCell, list: AdminL
             .call_fallible(&cell.zome("administration"), "publish_admin_list", list)
             .await,
     )
+}
+
+async fn unseated(conductor: &SweetConductor, cell: &SweetCell) -> Vec<(AgentPubKey, Unseated)> {
+    conductor
+        .call(&cell.zome("administration"), "named_but_unseated", ())
+        .await
 }
 
 async fn seated(conductor: &SweetConductor, cell: &SweetCell, agent: &AgentPubKey) -> bool {

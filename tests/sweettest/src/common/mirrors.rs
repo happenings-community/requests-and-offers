@@ -119,6 +119,14 @@ pub enum LatestAdminList {
     TooMany,
 }
 
+/// Mirror of `Unseated` from the administration coordinator (spike for #616).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub enum Unseated {
+    NeverTookSeat,
+    DroppedEarlier,
+    ChainNotSound,
+}
+
 /// Mirror of `utils::grants::ADMIN_LIST_PURPOSE`.
 pub const ADMIN_LIST_PURPOSE: &str = "requests-and-offers admin list";
 

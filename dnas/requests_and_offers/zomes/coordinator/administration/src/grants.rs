@@ -680,9 +680,16 @@ impl Followed {
 /// the founders' quorum signed any list at a level, only those lists are read, so the
 /// founders settle a fork by signing a copy of one side at that level. If two different
 /// lists remain, the lists are contested from there, and each side is followed on as a
-/// line of its own. Nothing undoes the founders signing both: a
-/// limit of this spike. A rival line, started from an old list by a majority of that
-/// list, is such a fork, however long it grows.
+/// line of its own. Nothing undoes the founders signing both: a limit of this spike. A
+/// rival line, started from an old list by a majority of that list, is such a fork,
+/// however long it grows.
+///
+/// Nor is there an end to a founders' signature: a list the founders signed and held back
+/// can be published later and override the list at its level, with everything built on
+/// it. So the founders' signing tool never holds a list that has its quorum but is not
+/// published: the signature that completes the quorum is made and the list published in
+/// one step, and part-signed lists that are abandoned are discarded. A time limit would
+/// bind honest software only, since a record's author writes its timestamp.
 fn followed() -> ExternResult<Followed> {
   let mut budget = MAX_LISTS_FOLLOWED;
   follow(Vec::new(), first_lists_base(&None), &mut budget)
@@ -888,6 +895,55 @@ fn seat_allowed_in(lists: &Followed, agent: &AgentPubKey) -> ExternResult<bool> 
     }
     LatestAdminList::Contested { .. } | LatestAdminList::TooMany => false,
   })
+}
+
+/// Why someone the latest admin list names holds no seat (spike for #616).
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub enum Unseated {
+  /// No live seat of theirs cites a list on the line: named, but never accepted.
+  NeverTookSeat,
+  /// A list on the line dropped them before; a dropped key stays dropped.
+  DroppedEarlier,
+  /// Their chain reads as forked or invalid, or they are warranted.
+  ChainNotSound,
+}
+
+/// The members of the latest admin list who hold no seat, and why (spike for #616). Each
+/// still counts towards the majority the next list needs, so the screen for drafting the
+/// next list leaves them off by default and shows them (Sam, 2 December). Empty before
+/// list 0 and while the lists are contested or past the read bound, when nobody is seated.
+#[hdk_extern]
+pub fn named_but_unseated(_: ()) -> ExternResult<Vec<(AgentPubKey, Unseated)>> {
+  let lists = followed()?;
+  let LatestAdminList::One { list, .. } = lists.latest() else {
+    return Ok(Vec::new());
+  };
+  let role = list_role(&list.scope);
+  let mut unseated = Vec::new();
+  for member in &list.members {
+    if !lists.cut_offs_of(member).is_empty() {
+      unseated.push((member.clone(), Unseated::DroppedEarlier));
+      continue;
+    }
+    if !chain_standing(member.clone())?.sound() {
+      unseated.push((member.clone(), Unseated::ChainNotSound));
+      continue;
+    }
+    let mut took = false;
+    for (_, grant) in live_grants_of(member)? {
+      if grant.parsed_role() == Ok(role)
+        && grant.scope == list.scope
+        && cites_the_line(&lists, &grant)?
+      {
+        took = true;
+        break;
+      }
+    }
+    if !took {
+      unseated.push((member.clone(), Unseated::NeverTookSeat));
+    }
+  }
+  Ok(unseated)
 }
 
 /// Whether an agent holds an administrator's seat now: a live admin grant that counts.

@@ -437,6 +437,51 @@ struct StatusShapedLikeARevocation {
 }
 holochain_serialized_bytes::holochain_serial!(StatusShapedLikeARevocation);
 
+/// An organisation's latest record, as an honest app reads it.
+async fn latest_organization(conductor: &SweetConductor, cell: &SweetCell, organization: &ActionHash) -> Record {
+    conductor
+        .call::<_, Option<Record>>(
+            &cell.zome("users_organizations"),
+            "get_latest_organization_record",
+            organization.clone(),
+        )
+        .await
+        .expect("the organisation is readable")
+}
+
+/// The organisation as its latest record holds it, for a forged edit to start from.
+fn organization_as_claimed(record: &Record) -> Organization {
+    record
+        .entry()
+        .to_app_option::<Organization>()
+        .ok()
+        .flatten()
+        .expect("the record holds an organisation")
+}
+
+/// An honest edit of an organisation by `cell`, renaming it.
+async fn edit_as(
+    conductor: &SweetConductor,
+    cell: &SweetCell,
+    organization: &ActionHash,
+    name: &str,
+) -> Result<Record, String> {
+    let latest = latest_organization(conductor, cell, organization).await;
+    reason(
+        conductor
+            .call_fallible(
+                &cell.zome("users_organizations"),
+                "update_organization",
+                serde_json::json!({
+                    "original_action_hash": organization,
+                    "previous_action_hash": latest.action_address(),
+                    "updated_organization": sample_organization(name),
+                }),
+            )
+            .await,
+    )
+}
+
 fn refused(outcome: &Result<ActionHash, String>, expected: &str, what: &str) {
     match outcome {
         Ok(hash) => panic!("{what} should be refused, but was written as {hash}"),
@@ -3637,11 +3682,15 @@ async fn a_seat_rests_on_a_list_on_the_line_that_names_its_holder() {
 ///
 /// The organisation's founders sign its list 0, naming Alice. She takes her
 /// seat at once, but it counts only once Bob accepts the organisation.
+/// Administrators moderate it and do not coordinate it (ruling 20): Bob's edit
+/// is refused by the app, and Mallory's modified client, writing an edit and a
+/// membership link on her administrator's seat, is refused by validation.
 /// Administrators have no reach: Bob cannot make Mallory a coordinator by a
-/// grant. The founders' list 1 adds Mallory, and she takes her seat; her
+/// grant. The founders' list 1 adds Mallory, and Bob, whom the organisation
+/// asks for help; Bob takes his seat and edits it. Mallory takes hers; her
 /// modified client then tries a coordinator grant on it and a revocation of
-/// Alice's seat, both refused. The founders' list 2 drops her with a cut-off,
-/// and she coordinates nothing.
+/// Alice's seat, both refused. The founders' list 2 drops both with a cut-off
+/// for Mallory: she coordinates nothing, and Bob's next edit is refused.
 ///
 /// A second organisation, with founding keys of its own, keeps its own line:
 /// its list 0 names Alice too, which is a different list from the first's
@@ -3665,7 +3714,13 @@ async fn a_seat_rests_on_a_list_on_the_line_that_names_its_holder() {
 /// the first's. Or, in `zomes/integrity/users_organizations/src/organization.rs`,
 /// take out the `FoundingKeysFixed` check: the edit that swaps the keys is written.
 /// Or, in `update_organization`, stop carrying the claim over: the honest edit
-/// without the keys is refused.
+/// without the keys is refused. Or, in `utils/src/grants.rs`, make
+/// `check_coordinate` skip the role check: the edit on Mallory's
+/// administrator's seat is written. Or, in
+/// `zomes/integrity/users_organizations/src/organization.rs`, take out the
+/// organisation-with-lists return in the membership rule: her membership link
+/// is written on the status route. Or, in `require_coordinate`, always ask for
+/// `Coordinate`: Bob's edit as an administrator is written.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_organisations_coordinators_sit_on_its_own_lists() {
     let (conductors, cells, mallory, founding) = setup_a_founded_network(2, 3, 2).await;
@@ -3686,11 +3741,14 @@ async fn an_organisations_coordinators_sit_on_its_own_lists() {
     let mallorys_admin_seat = take_seat(&conductors[at], &mallory, &network0)
         .await
         .expect("Mallory takes hers");
+    let mut users = Vec::new();
     for (conductor, cell, name) in [(&conductors[0], alice, "Alice"), (&conductors[at], &mallory, "Mallory")] {
-        let _: Record = conductor
+        let user: Record = conductor
             .call(&cell.zome("users_organizations"), "create_user", sample_user(name))
             .await;
+        users.push(user.action_address().clone());
     }
+    let mallorys_user = users[1].clone();
 
     // The organisation's own founding keys, held apart from anyone's agent key.
     let mut org_keys = Vec::new();
@@ -3790,6 +3848,39 @@ async fn an_organisations_coordinators_sit_on_its_own_lists() {
         .base
         .clone();
 
+    // Administrators moderate an organisation with lists and do not coordinate it
+    // (ruling 20). Bob, a live administrator, is refused by the app; Mallory, live too,
+    // writes with her administrator's seat and is refused by validation.
+    let refused_edit = |text: Result<Record, String>, what: &str| match text {
+        Ok(record) => panic!("{what} should be refused, but was written as {}", record.action_address()),
+        Err(text) => assert!(text.contains("Not a coordinator"), "{what} should be refused as not a coordinator; got {text}"),
+    };
+    refused_edit(
+        edit_as(&conductors[1], bob, &org, "Bob's fix").await,
+        "Bob, an administrator, editing the organisation",
+    );
+    let latest = latest_organization(&conductors[at], &mallory, &org).await;
+    let by_admin_seat = forge_update(
+        &conductors[at],
+        &mallory,
+        latest.action_address(),
+        Organization { grant: Some(mallorys_admin_seat.clone()), ..organization_as_claimed(&latest) },
+    )
+    .await;
+    refused(&by_admin_seat, "an administrator moderates it only", "an edit resting on an administrator's seat");
+    let users_organizations = zome_index(&conductors[at], &mallory, "users_organizations_integrity").await;
+    let joined = forge_link(
+        &conductors[at],
+        &mallory,
+        org.clone().into(),
+        mallorys_user.clone().into(),
+        users_organizations,
+        ORGANIZATION_MEMBERS_LINK,
+        mallorys_admin_seat.get_raw_39().to_vec(),
+    )
+    .await;
+    refused(&joined, "changing an organisation's members is a role act", "a membership link resting on an administrator's seat");
+
     // The network's founders drop Mallory as an administrator, with a cut-off.
     let her_admin_cut: CutOff = conductors[1]
         .call::<_, Option<CutOff>>(&bob.zome("administration"), "cut_off_for", m.clone())
@@ -3819,8 +3910,10 @@ async fn an_organisations_coordinators_sit_on_its_own_lists() {
     );
     refused(&by_admin, "by its lists", "Bob making Mallory a coordinator by a grant");
 
-    // List 1 adds Mallory; her modified client tries a grant and a revocation.
-    let list1 = scoped_list(&org_founders, &dna, Some(org.clone()), 1, vec![a.clone(), m.clone()], vec![], Some(list0.clone())).await;
+    // List 1 adds Mallory, and Bob, the administrator the organisation asks for help: the
+    // escape hatch is the organisation's own consent. Mallory's modified client then tries
+    // a grant and a revocation.
+    let list1 = scoped_list(&org_founders, &dna, Some(org.clone()), 1, vec![a.clone(), m.clone(), b.clone()], vec![], Some(list0.clone())).await;
     let list1 = publish_list(&conductors[0], alice, list1).await.expect("the founders' list 1");
     await_consistency_s(60, [alice, bob, &mallory]).await.unwrap();
     let her_seat = take_seat(&conductors[at], &mallory, &list1)
@@ -3828,6 +3921,13 @@ async fn an_organisations_coordinators_sit_on_its_own_lists() {
         .expect("Mallory takes the seat list 1 offers her");
     await_consistency_s(60, [alice, bob, &mallory]).await.unwrap();
     assert!(coordinates(&conductors[1], bob, &m, &org).await, "on list 1, Mallory coordinates it");
+    take_seat(&conductors[1], bob, &list1)
+        .await
+        .expect("Bob takes the seat the organisation offers him");
+    await_consistency_s(60, [alice, bob, &mallory]).await.unwrap();
+    edit_as(&conductors[1], bob, &org, "Bob's fix")
+        .await
+        .expect("seated on the organisation's list, Bob edits it");
     let alices_seat = grant_over(&conductors[1], bob, &a, "Dissolve", &org)
         .await
         .expect("Alice's seat");
@@ -3865,6 +3965,10 @@ async fn an_organisations_coordinators_sit_on_its_own_lists() {
     publish_list(&conductors[0], alice, list2).await.expect("the founders' list 2");
     await_consistency_s(60, [alice, bob, &mallory]).await.unwrap();
     assert!(!coordinates(&conductors[1], bob, &m, &org).await, "dropped, Mallory coordinates nothing");
+    refused_edit(
+        edit_as(&conductors[1], bob, &org, "Bob's second fix").await,
+        "Bob editing once list 2 leaves him off",
+    );
     assert!(coordinates(&conductors[1], bob, &a, &org).await, "Alice still coordinates it");
 
     // A second organisation keeps its own line.

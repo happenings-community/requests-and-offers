@@ -663,6 +663,37 @@ pub fn check_act(
   Ok(Ok(hash.clone()))
 }
 
+/// `check_act` for `Coordinate` on an organisation (ruling 20, 2 December). On an
+/// organisation with lists, only a coordinator seat for it covers the act: an
+/// administrator moderates such an organisation (status) and does not coordinate it.
+/// An organisation that wants an administrator's help names them on its next list.
+/// On an organisation without lists (an unfounded network), an administrator's grant
+/// still covers it, as before.
+pub fn check_coordinate(
+  grant: &Option<ActionHash>,
+  author: &AgentPubKey,
+  organization: &ActionHash,
+) -> ExternResult<Result<ActionHash, GrantValidationError>> {
+  let hash = match check_act(grant, author, &Ability::Coordinate, &Some(organization.clone()))? {
+    Ok(hash) => hash,
+    Err(reason) => return Ok(Err(reason)),
+  };
+  match founding_for(&Some(organization.clone()))? {
+    Ok(None) => return Ok(Ok(hash)),
+    Ok(Some(_)) => {}
+    Err(reason) => return Ok(Err(reason)),
+  }
+  let (seat, _) = match load_grant(&hash)? {
+    Ok(found) => found,
+    Err(reason) => return Ok(Err(reason)),
+  };
+  match seat.parsed_role() {
+    Ok(Role::OrgCoordinator) => Ok(Ok(hash)),
+    Ok(_) => Ok(Err(GrantValidationError::AdminModeratesListedOrganization)),
+    Err(reason) => Ok(Err(reason)),
+  }
+}
+
 /// The agent who created an entity: the author of the `Create` at the root of
 /// an update chain, reached by following each `Update` back to the action it
 /// updated. Every record on the way has passed validation. Bounded by the

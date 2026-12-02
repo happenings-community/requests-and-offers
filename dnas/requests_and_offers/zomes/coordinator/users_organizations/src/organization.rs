@@ -20,9 +20,20 @@ use crate::{
 };
 
 /// The caller's grant to act on an organisation: a coordinator grant for it, or an admin
-/// grant. `NotCoordinator` otherwise, as before.
+/// grant where the organisation has no lists. `NotCoordinator` otherwise, as before.
+///
+/// On an organisation with lists an administrator moderates and does not coordinate
+/// (ruling 20), so the caller needs a seat on its lists. `Dissolve` asks exactly that: a
+/// coordinator grant for this organisation covers it and no network role does.
+/// Validation refuses an administrator's write anyway (`check_coordinate`); asking here
+/// says so before anything is written.
 fn require_coordinate(organization: &ActionHash) -> ExternResult<ActionHash> {
-  can_i(Ability::Coordinate, Some(organization.clone()))?
+  let ability = if has_lists(organization)? {
+    Ability::Dissolve
+  } else {
+    Ability::Coordinate
+  };
+  can_i(ability, Some(organization.clone()))?
     .ok_or_else(|| OrganizationsError::NotCoordinator.into())
 }
 
@@ -780,8 +791,9 @@ pub fn update_organization(input: UpdateOrganizationInput) -> ExternResult<Recor
   // Its creator edits a proposal with no grant, while it has no coordinator: approval
   // gives it its first and the last cannot be removed, so that is until it is first
   // approved. From then on every edit, the creator's included, carries a coordinator
-  // grant for it or an admin grant, so a creator who has stood down or been removed
-  // no longer edits it. The grant field is set here, never taken from the client.
+  // grant for it or, where it has no lists, an admin grant, so a creator who has stood
+  // down or been removed no longer edits it. The grant field is set here, never taken
+  // from the client.
   let created = get(original.0.clone(), GetOptions::default())?
     .ok_or(CommonError::EntryNotFound("organization".to_string()))?;
   let creator = created.action().author().clone();

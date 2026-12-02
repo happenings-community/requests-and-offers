@@ -818,6 +818,9 @@ pub enum GrantValidationError {
   #[error("an organisation with founding keys seats and removes its coordinators by its lists")]
   CoordinatorSeatedByList,
 
+  #[error("an organisation with founding keys is coordinated from its own lists; an administrator moderates it only")]
+  AdminModeratesListedOrganization,
+
   #[error("an admin list keeps the scope of the list it follows")]
   ListScopeChanged,
 
@@ -1455,6 +1458,10 @@ mod validation_reason_tests {
     reads(
       G::CoordinatorSeatedByList,
       "an organisation with founding keys seats and removes its coordinators by its lists",
+    );
+    reads(
+      G::AdminModeratesListedOrganization,
+      "an organisation with founding keys is coordinated from its own lists; an administrator moderates it only",
     );
     reads(
       G::ListScopeChanged,

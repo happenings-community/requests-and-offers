@@ -15,12 +15,12 @@ use hdk::prelude::*;
 use utils::{
   errors::{AdministrationError, CommonError},
   grants::{
-    admin_list_tag, first_lists_base, founders_signed_list, founding_for, grant_covers, grant_tag,
-    list_role,
+    admin_list_tag, first_lists_base, founders_signed_list, founding_for, grant_covers,
+    grant_from_tag, grant_tag, list_role,
     parse_admin_list_tag, Ability, AdminList, AdminListTag, Authority, CanInput, CutOff,
     GrantBody, GrantRoleInput, RevokeRolesOfInput, Role, RoleGrant, RoleRevocation,
   },
-  DnaProperties, EntityActionHash, OriginalActionHash,
+  DnaProperties,
 };
 
 fn my_pubkey() -> ExternResult<AgentPubKey> {
@@ -350,7 +350,7 @@ fn seat_counts(
   grant: &RoleGrant,
 ) -> ExternResult<bool> {
   if let Some(organization) = scope {
-    if !organization_accepted(organization)? {
+    if !organization_accepted(lines, organization)? {
       return Ok(false);
     }
   }
@@ -358,14 +358,43 @@ fn seat_counts(
   Ok(seat_allowed_in(line, agent)? && cites_the_line(line, grant)?)
 }
 
-/// Whether an organisation is accepted, as the status index says. Its lists seat nobody
-/// before: a claimant can sign their own list 0 and take a seat, which counts only once
+/// Whether an organisation is accepted (spike for #616). Its lists seat nobody before: a
+/// claimant can sign their own list 0 and take a seat, which counts only once
 /// administrators have accepted the claim (Sam, 2 December).
-fn organization_accepted(organization: &ActionHash) -> ExternResult<bool> {
-  crate::status::check_if_entity_is_accepted(EntityActionHash {
-    entity: "organizations".to_string(),
-    entity_original_action_hash: OriginalActionHash(organization.clone()),
-  })
+///
+/// Read from the accepted index, counting a link only as an act that stands: it was
+/// written on the grant its tag carries, by that grant's holder, and the grant stands, as
+/// does the link itself where the grant is an administrator's seat. Validation checks the
+/// link carried a grant that may change a status, but cannot see that a list has since
+/// dropped its author; so an administrator removed with a cut-off cannot accept an
+/// organisation the others turned down.
+fn organization_accepted(lines: &mut Lines, organization: &ActionHash) -> ExternResult<bool> {
+  let target: AnyLinkableHash = organization.clone().into();
+  for link in crate::status::get_accepted_entities("organizations".to_string())? {
+    if link.target != target {
+      continue;
+    }
+    let Ok(hash) = grant_from_tag(&link.tag) else {
+      continue;
+    };
+    let Ok(grant) = grant_at(&hash) else {
+      continue;
+    };
+    if grant.holder != link.author {
+      continue;
+    }
+    if let Some(scope) = lines.seat_scope(&grant)? {
+      let line = lines.loaded(&scope)?;
+      if !cites_the_line(line, &grant)? || !act_stands_in(line, &link.create_link_hash)? {
+        continue;
+      }
+    }
+    if !stands_on_its_authority(lines, &hash, &grant)? {
+      continue;
+    }
+    return Ok(true);
+  }
+  Ok(false)
 }
 
 /// The agent's grant that covers an ability in a scope, or none.
@@ -574,10 +603,18 @@ pub fn take_seat(list_hash: ActionHash) -> ExternResult<ActionHash> {
     .and_then(|record| record.entry().to_app_option::<AdminList>().ok().flatten())
     .ok_or(CommonError::RecordNotFound("the admin list".to_string()))?;
   let role = list_role(&list.scope);
-  if let Some(existing) = can_local(&me, &Ability::Grant(role), &list.scope)? {
-    return Ok(existing);
+  // A seat the caller already holds in this scope, on a list still on its line: an admin
+  // grant that merely covers this scope is not one, nor is a seat on an older line.
+  let line = followed(&list.scope)?;
+  for (hash, grant) in live_grants_of(&me)? {
+    if grant.parsed_role() == Ok(role)
+      && grant.scope == list.scope
+      && cites_the_line(&line, &grant)?
+    {
+      return Ok(hash);
+    }
   }
-  match followed(&list.scope)?.latest() {
+  match line.latest() {
     LatestAdminList::One { list: latest, .. }
       if latest.content()? == list.content()? && latest.members.contains(&me) => {}
     _ => return Err(AdministrationError::NotOnLatestList.into()),

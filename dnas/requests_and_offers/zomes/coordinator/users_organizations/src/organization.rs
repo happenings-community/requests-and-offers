@@ -712,6 +712,10 @@ pub fn remove_organization_member(input: OrganizationUserInput) -> ExternResult<
 
 #[hdk_extern]
 pub fn remove_organization_coordinator(input: OrganizationUserInput) -> ExternResult<bool> {
+  // An organisation with lists (spike for #616) removes a coordinator by its next list.
+  if has_lists(&input.organization_original_action_hash.0)? {
+    return Err(AdministrationError::CoordinatorSeatedByList.into());
+  }
   require_coordinate(&input.organization_original_action_hash.0)?;
 
   if !is_organization_accepted(&input.organization_original_action_hash.0)? {
@@ -784,6 +788,13 @@ pub fn update_organization(input: UpdateOrganizationInput) -> ExternResult<Recor
     .author()
     .clone();
   let mut updated_organization = input.updated_organization;
+  // The claim is fixed (spike for #616): carried over from the create, whatever the
+  // client sent, as the grant field is set here and never taken from the client.
+  let claimed: Organization = get(original.0.clone(), GetOptions::default())?
+    .and_then(|record| record.entry().to_app_option().ok().flatten())
+    .ok_or(CommonError::EntryNotFound("organization".to_string()))?;
+  updated_organization.founding_keys = claimed.founding_keys;
+  updated_organization.founding_quorum = claimed.founding_quorum;
   updated_organization.grant = if creator == agent_info()?.agent_initial_pubkey
     && get_organization_coordinators_links(original.0.clone())?.is_empty()
   {
@@ -961,4 +972,13 @@ pub fn delete_organization(
 
   // Finally delete the organization entry
   delete_entry(organization_original_action_hash)
+}
+
+/// Whether an organisation seats its coordinators by its own lists (spike for #616): its
+/// claim carries founding keys, on a founded network.
+fn has_lists(organization: &ActionHash) -> ExternResult<bool> {
+  Ok(matches!(
+    utils::grants::founding_for(&Some(organization.clone()))?,
+    Ok(Some(_))
+  ))
 }

@@ -477,6 +477,8 @@ const ROLE_REVOCATION: u8 = 2;
 /// `AgentGrants` and `GrantRevocations` in `administration_integrity::LinkTypes`.
 const AGENT_GRANTS_LINK: u8 = 6;
 const GRANT_REVOCATIONS_LINK: u8 = 8;
+/// `AcceptedEntity` in `administration_integrity::LinkTypes`.
+const ACCEPTED_ENTITY_LINK: u8 = 5;
 
 // ── Cases ───────────────────────────────────────────────────────────────────
 
@@ -3630,7 +3632,8 @@ async fn a_seat_rests_on_a_list_on_the_line_that_names_its_holder() {
 /// seated on its list 0. Alice claims an organisation with founding keys of its
 /// own, two of three, made for it and not her own key. Its claim is fixed:
 /// a claim with no keys on a founded network is refused, as is one naming her
-/// own key, and an edit that swaps the keys.
+/// own key; her edit that leaves the keys out keeps them, and an edit from
+/// Mallory's modified client that swaps them is refused.
 ///
 /// The organisation's founders sign its list 0, naming Alice. She takes her
 /// seat at once, but it counts only once Bob accepts the organisation.
@@ -3645,11 +3648,14 @@ async fn a_seat_rests_on_a_list_on_the_line_that_names_its_holder() {
 /// list 0, since the scope is part of a list's content; a list of the second
 /// following the first's is refused; the first's keys sign nothing for the
 /// second; a seat in the second resting on the first's list is refused; and a
-/// founding key is never named on a list.
+/// founding key is never named on a list. Mallory, an administrator the
+/// network's list 1 has dropped, writes an acceptance of the second
+/// organisation with her modified client: it is valid, and does not count.
 ///
 /// **To make it go red:** in `zomes/coordinator/administration/src/grants.rs`,
 /// make `organization_accepted` return `Ok(true)`: Alice's seat counts before
-/// acceptance. Or make `seat_counts` skip the line for an organisation:
+/// acceptance. Or take the seat and act checks out of `organization_accepted`:
+/// Mallory's acceptance counts. Or make `seat_counts` skip the line for an organisation:
 /// Mallory still coordinates after list 2 drops her. Or, in
 /// `zomes/integrity/administration/src/grants.rs`, take out the
 /// `CoordinatorSeatedByList` check under `Authority::Grant`: her coordinator
@@ -3657,6 +3663,8 @@ async fn a_seat_rests_on_a_list_on_the_line_that_names_its_holder() {
 /// `AdminList::content`: the second organisation's list 0 is read as a copy of
 /// the first's. Or, in `zomes/integrity/users_organizations/src/organization.rs`,
 /// take out the `FoundingKeysFixed` check: the edit that swaps the keys is written.
+/// Or, in `update_organization`, stop carrying the claim over: the honest edit
+/// without the keys is refused.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_organisations_coordinators_sit_on_its_own_lists() {
     let (conductors, cells, mallory, founding) = setup_a_founded_network(2, 3, 2).await;
@@ -3670,10 +3678,13 @@ async fn an_organisations_coordinators_sit_on_its_own_lists() {
         mallory.agent_pubkey().clone(),
     );
 
-    // Bob is the network's administrator.
-    let network0 = founders_list_0(keys, &founding, &conductors[1], bob, vec![b.clone()]).await;
+    // Bob and Mallory are the network's administrators, to begin with.
+    let network0 = founders_list_0(keys, &founding, &conductors[1], bob, vec![b.clone(), m.clone()]).await;
     await_consistency_s(60, [alice, bob, &mallory]).await.unwrap();
     take_seat(&conductors[1], bob, &network0).await.expect("Bob takes his seat");
+    let mallorys_admin_seat = take_seat(&conductors[at], &mallory, &network0)
+        .await
+        .expect("Mallory takes hers");
     for (conductor, cell, name) in [(&conductors[0], alice, "Alice"), (&conductors[at], &mallory, "Mallory")] {
         let _: Record = conductor
             .call(&cell.zome("users_organizations"), "create_user", sample_user(name))
@@ -3706,10 +3717,8 @@ async fn an_organisations_coordinators_sit_on_its_own_lists() {
         .call::<_, Option<Record>>(&alice.zome("users_organizations"), "get_latest_organization_record", org.clone())
         .await
         .expect("Alice reads her organisation");
-    let mut swapped = sample_organization("Alice's");
-    swapped.founding_keys = Some(vec![org_keys[0].clone()]);
-    swapped.founding_quorum = Some(1);
-    let swap: Result<Record, String> = reason(
+    // An honest edit that leaves the keys out keeps them: the app carries the claim over.
+    let edited: Result<Record, String> = reason(
         conductors[0]
             .call_fallible(
                 &alice.zome("users_organizations"),
@@ -3717,16 +3726,32 @@ async fn an_organisations_coordinators_sit_on_its_own_lists() {
                 serde_json::json!({
                     "original_action_hash": org,
                     "previous_action_hash": org_record.action_address(),
-                    "updated_organization": swapped,
+                    "updated_organization": sample_organization("Alice's, renamed"),
                 }),
             )
             .await,
     );
-    refused(
-        &swap.map(|record| record.action_address().clone()),
-        "fixed by its claim",
-        "an edit that swaps the founding keys",
-    );
+    let edited = edited.expect("an edit without the keys is written, with the claim's keys");
+    // Mallory's modified client swaps the keys in an edit.
+    let swapped = forge_update(
+        &conductors[at],
+        &mallory,
+        edited.action_address(),
+        Organization {
+            name: "Alice's".to_string(),
+            description: "Lorem ipsum dolor sit amet, consectetur adipiscing elit.".to_string(),
+            full_legal_name: "Organization Inc.".to_string(),
+            logo: None,
+            email: "abc@abc.com".to_string(),
+            urls: vec!["https://example.com".to_string()],
+            location: "here".to_string(),
+            grant: None,
+            founding_keys: Some(vec![m.clone()]),
+            founding_quorum: Some(1),
+        },
+    )
+    .await;
+    refused(&swapped, "fixed by its claim", "an edit that swaps the founding keys");
 
     // List 0, and a seat that counts only once the organisation is accepted.
     let list0 = scoped_list(&org_founders, &dna, Some(org.clone()), 0, vec![a.clone()], vec![], None).await;
@@ -3745,6 +3770,31 @@ async fn an_organisations_coordinators_sit_on_its_own_lists() {
     accept_entity(&conductors[1], bob, ENTITY_ORGANIZATIONS, org.clone()).await;
     await_consistency_s(60, [alice, bob, &mallory]).await.unwrap();
     assert!(coordinates(&conductors[1], bob, &a, &org).await, "accepted, Alice coordinates it");
+    let accepted: Vec<Link> = conductors[1]
+        .call(&bob.zome("administration"), "get_accepted_entities", ENTITY_ORGANIZATIONS)
+        .await;
+    let accepted_index = accepted
+        .first()
+        .expect("Bob's acceptance is in the index")
+        .base
+        .clone();
+
+    // The network's founders drop Mallory as an administrator, with a cut-off.
+    let her_admin_cut: CutOff = conductors[1]
+        .call::<_, Option<CutOff>>(&bob.zome("administration"), "cut_off_for", m.clone())
+        .await
+        .expect("Bob sees how far Mallory's chain has reached");
+    let network1 = admin_list(
+        &[(keys, &founding[0]), (keys, &founding[1])],
+        &dna,
+        1,
+        vec![b.clone()],
+        vec![her_admin_cut],
+        Some(network0.clone()),
+    )
+    .await;
+    publish_list(&conductors[1], bob, network1).await.expect("the network founders' list 1");
+    await_consistency_s(60, [alice, bob, &mallory]).await.unwrap();
 
     // Administrators have no reach.
     let by_admin: Result<ActionHash, String> = reason(
@@ -3824,6 +3874,28 @@ async fn an_organisations_coordinators_sit_on_its_own_lists() {
     assert!(
         matches!(latest_of(&conductors[1], bob, &other).await, LatestAdminList::One { hash, .. } if hash == other0),
         "the second organisation's list 0 is its own"
+    );
+
+    // Dropped, Mallory's modified client accepts the second organisation on her old seat.
+    let admin_zome = zome_index(&conductors[at], &mallory, "administration_integrity").await;
+    forge_link(
+        &conductors[at],
+        &mallory,
+        accepted_index,
+        other.clone().into(),
+        admin_zome,
+        ACCEPTED_ENTITY_LINK,
+        mallorys_admin_seat.get_raw_39().to_vec(),
+    )
+    .await
+    .expect("validation cannot see that a list dropped her, so the acceptance is written");
+    take_seat(&conductors[0], alice, &other0)
+        .await
+        .expect("Alice takes the seat the second organisation's list 0 offers her");
+    await_consistency_s(60, [alice, bob, &mallory]).await.unwrap();
+    assert!(
+        !coordinates(&conductors[1], bob, &a, &other).await,
+        "an acceptance by an administrator a list has dropped does not count"
     );
     assert!(
         matches!(latest_of(&conductors[1], bob, &org).await, LatestAdminList::One { list, .. } if list.number == 2),

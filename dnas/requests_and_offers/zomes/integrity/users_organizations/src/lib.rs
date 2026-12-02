@@ -408,6 +408,8 @@ mod record_op_tests {
       urls: vec![],
       location: "Colchester".to_string(),
       grant: None,
+      founding_keys: None,
+      founding_quorum: None,
     }
     .try_into()
     .unwrap()

@@ -8,7 +8,7 @@
 use hdi::prelude::*;
 use utils::errors::{invalid, GrantValidationError};
 use utils::grants::{
-  admin_list_tag, first_lists_base, founders_signed_list, grant_from_tag, list_role,
+  admin_list_tag, first_lists_base, founders_signed_list, founding_for, grant_from_tag, list_role,
   load_admin_list, load_admin_list_record, load_grant, load_revocation, majority, may_grant,
   role_available, root_is_valid, scope_fits, stewarding_present, AdminList, AdminListTag,
   Authority, Role, RoleGrant, RoleRevocation, MAX_LIST_MEMBERS,
@@ -58,9 +58,12 @@ pub fn validate_role_grant(
       }
     }
     Authority::List(list_hash) => {
-      // A seat exists only where the lists do: a founded network (spike for #616).
-      if DnaProperties::get_founding_quorum()?.is_none() {
-        return invalid(GrantValidationError::NoFoundingKeys);
+      // A seat exists only where the lists do (spike for #616): a founded network for an
+      // administrator, an organisation whose claim carries founding keys for a coordinator.
+      match founding_for(&grant.scope)? {
+        Ok(Some(_)) => {}
+        Ok(None) => return invalid(no_founding_keys(&grant.scope)),
+        Err(reason) => return invalid(reason),
       }
       // Written by the agent it seats: the list invites, the holder accepts. A seat
       // written by anyone else would be one nobody accepted.
@@ -111,6 +114,15 @@ pub fn validate_role_grant(
           return invalid(GrantValidationError::FoundingKeySeated);
         }
       }
+      // An organisation whose claim carries founding keys seats its coordinators by its
+      // lists, never by a grant: not a coordinator's, and not an administrator's.
+      if role == Role::OrgCoordinator {
+        match founding_for(&grant.scope)? {
+          Ok(Some(_)) => return invalid(GrantValidationError::CoordinatorSeatedByList),
+          Ok(None) => {}
+          Err(reason) => return invalid(reason),
+        }
+      }
       Ok(ValidateCallbackResult::Valid)
     }
   }
@@ -143,6 +155,14 @@ pub fn validate_role_revocation(
   if revoked_role == Role::Admin && DnaProperties::get_founding_quorum()?.is_some() {
     return invalid(GrantValidationError::AdminRemovedByList);
   }
+  // Nor one coordinator another, where the organisation has lists.
+  if revoked_role == Role::OrgCoordinator {
+    match founding_for(&revoked.scope)? {
+      Ok(Some(_)) => return invalid(GrantValidationError::CoordinatorSeatedByList),
+      Ok(None) => {}
+      Err(reason) => return invalid(reason),
+    }
+  }
   if !may_grant(authority_role, &authority.scope, revoked_role, &revoked.scope) {
     return invalid(GrantValidationError::MayNotRevoke {
       authority: authority.role.clone(),
@@ -159,10 +179,6 @@ pub fn validate_role_revocation(
 /// position given. So a removed administrator cannot write a list alone, and a cut-off
 /// cannot be invented. Signatures are checked before any cut-off is fetched.
 pub fn validate_admin_list(list: &AdminList) -> ExternResult<ValidateCallbackResult> {
-  // The network's lists only, for now: an organisation's need its own founding keys.
-  if list.scope.is_some() {
-    return invalid(GrantValidationError::ListScopeNotYet);
-  }
   if list.members.is_empty() {
     return invalid(GrantValidationError::ListEmpty);
   }
@@ -182,8 +198,11 @@ pub fn validate_admin_list(list: &AdminList) -> ExternResult<ValidateCallbackRes
   {
     return invalid(GrantValidationError::ListSignaturesOutOfOrder);
   }
-  let Some(founding) = DnaProperties::get_founding_quorum()? else {
-    return invalid(GrantValidationError::NoFoundingKeys);
+  // The founding quorum of the list's scope: the network's, or the organisation's claim.
+  let founding = match founding_for(&list.scope)? {
+    Ok(Some(founding)) => founding,
+    Ok(None) => return invalid(no_founding_keys(&list.scope)),
+    Err(reason) => return invalid(reason),
   };
   if list
     .members
@@ -213,8 +232,8 @@ pub fn validate_admin_list(list: &AdminList) -> ExternResult<ValidateCallbackRes
         if previous.number.checked_add(1) != Some(list.number) {
           return invalid(GrantValidationError::ListNotNext);
         }
-        // Unreachable while only the network's lists exist (`ListScopeNotYet`); kept for
-        // when an organisation's do.
+        // A line of lists belongs to one scope: an organisation's lists never follow
+        // the network's, nor another organisation's.
         if previous.scope != list.scope {
           return invalid(GrantValidationError::ListScopeChanged);
         }
@@ -327,8 +346,10 @@ pub fn validate_admin_list_link(
   if base != &expected {
     return invalid(GrantValidationError::AdminListLink);
   }
-  let Some(founding) = DnaProperties::get_founding_quorum()? else {
-    return invalid(GrantValidationError::NoFoundingKeys);
+  let founding = match founding_for(&list.scope)? {
+    Ok(Some(founding)) => founding,
+    Ok(None) => return invalid(no_founding_keys(&list.scope)),
+    Err(reason) => return invalid(reason),
   };
   let by_founders = founders_signed_list(&list, &founding, dna_info()?.hash)?;
   let expected = AdminListTag {
@@ -457,6 +478,14 @@ pub fn validate_grant_revocation_link(
     return invalid(GrantValidationError::RevocationLinkBase);
   }
   Ok(ValidateCallbackResult::Valid)
+}
+
+/// The refusal for a seat or a list in a scope with no founding keys.
+fn no_founding_keys(scope: &Option<ActionHash>) -> GrantValidationError {
+  match scope {
+    None => GrantValidationError::NoFoundingKeys,
+    Some(_) => GrantValidationError::NoOrganizationFoundingKeys,
+  }
 }
 
 #[cfg(test)]

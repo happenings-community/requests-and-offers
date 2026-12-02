@@ -24,6 +24,7 @@ use hdk::prelude::*;
 
 use crate::{
   errors::{CommonError, GrantValidationError},
+  dna_properties::FoundingQuorum,
   external_local_call, DnaProperties,
 };
 
@@ -42,6 +43,11 @@ pub const ROLE_REVOCATION_ENTRY_INDEX: u8 = 2;
 
 /// `AdminList`'s position in `administration_integrity::EntryTypes` (spike for #616).
 pub const ADMIN_LIST_ENTRY_INDEX: u8 = 3;
+
+/// The integrity zome that registers `Organization`, and its position there, so an
+/// organisation's claim is read only from a real organisation (spike for #616).
+pub const USERS_ORGANIZATIONS_INTEGRITY_ZOME: &str = "users_organizations_integrity";
+pub const ORGANIZATION_ENTRY_INDEX: u8 = 1;
 
 /// The roles the chain of grants knows so far. Stored on the entry as a string, like
 /// `Status.status_type`, so the schema does not change when a role is added.
@@ -393,28 +399,85 @@ pub fn root_is_valid<D: Serialize + std::fmt::Debug>(
   }
 }
 
-/// The index of the administration integrity zome in this DNA.
-fn administration_zome_index() -> ExternResult<ZomeIndex> {
+/// The index of an integrity zome in this DNA.
+fn zome_index_of(zome: &str) -> ExternResult<ZomeIndex> {
   let names = dna_info()?.zome_names;
   let position = names
     .iter()
-    .position(|name| name.0.as_ref() == ADMINISTRATION_INTEGRITY_ZOME)
+    .position(|name| name.0.as_ref() == zome)
     .ok_or_else(|| {
-      CommonError::InvalidData(format!(
-        "{} is not an integrity zome of this DNA",
-        ADMINISTRATION_INTEGRITY_ZOME
-      ))
+      CommonError::InvalidData(format!("{zome} is not an integrity zome of this DNA"))
     })?;
   Ok(ZomeIndex(position as u8))
+}
+
+/// Whether an action created an entry of the given type in the given integrity zome.
+fn is_entry_of(action: &Action, zome: &str, entry_index: u8) -> ExternResult<bool> {
+  let Some(EntryType::App(def)) = action.entry_type() else {
+    return Ok(false);
+  };
+  Ok(def.zome_index == zome_index_of(zome)? && def.entry_index == EntryDefIndex(entry_index))
 }
 
 /// Whether an action created an entry of the given type in the administration
 /// integrity zome.
 fn is_administration_entry(action: &Action, entry_index: u8) -> ExternResult<bool> {
-  let Some(EntryType::App(def)) = action.entry_type() else {
-    return Ok(false);
+  is_entry_of(action, ADMINISTRATION_INTEGRITY_ZOME, entry_index)
+}
+
+/// The founding fields of an organisation's claim. Decoded from the `Organization` entry,
+/// whose other fields are ignored; the entry type is checked before this is trusted.
+#[derive(Serialize, Deserialize, SerializedBytes, Debug, Clone)]
+struct OrganizationClaim {
+  #[serde(default)]
+  founding_keys: Option<Vec<AgentPubKey>>,
+  #[serde(default)]
+  founding_quorum: Option<u8>,
+}
+
+/// An organisation's founding quorum, from its claim (spike for #616): the create that
+/// began the organisation, whose hash is the scope of its lists and grants. Never read
+/// from a later revision: an update cannot change these fields, and reading the create
+/// alone means no revision is ever consulted. `Ok(Ok(None))` for an organisation that
+/// carries no founding keys.
+pub fn organization_founding(
+  organization: &ActionHash,
+) -> ExternResult<Result<Option<FoundingQuorum>, GrantValidationError>> {
+  let record = must_get_valid_record(organization.clone())?;
+  if !matches!(record.action().data, ActionData::Create(_))
+    || !is_entry_of(record.action(), USERS_ORGANIZATIONS_INTEGRITY_ZOME, ORGANIZATION_ENTRY_INDEX)?
+  {
+    return Ok(Err(GrantValidationError::ScopeNotAnOrganization));
+  }
+  let claim: OrganizationClaim = match record.entry().to_app_option() {
+    Ok(Some(claim)) => claim,
+    _ => return Ok(Err(GrantValidationError::ScopeNotAnOrganization)),
   };
-  Ok(def.zome_index == administration_zome_index()? && def.entry_index == EntryDefIndex(entry_index))
+  match (claim.founding_keys, claim.founding_quorum) {
+    (None, None) => Ok(Ok(None)),
+    (Some(keys), Some(quorum)) => match FoundingQuorum::checked(keys, quorum) {
+      Ok(founding) => Ok(Ok(Some(founding))),
+      Err(reason) => Ok(Err(GrantValidationError::OrganizationFounding(reason))),
+    },
+    _ => Ok(Err(GrantValidationError::OrganizationFounding(
+      "founding_keys and founding_quorum are set together or not at all".to_string(),
+    ))),
+  }
+}
+
+/// The founding quorum whose signatures carry a scope's lists (spike for #616): the
+/// network's, from its properties, for `None`; an organisation's, from its claim. An
+/// organisation's lists exist only on a founded network: on an unfounded one (development,
+/// tests) its coordinators are seated by grants, as before lists, whatever its claim says.
+pub fn founding_for(
+  scope: &Option<ActionHash>,
+) -> ExternResult<Result<Option<FoundingQuorum>, GrantValidationError>> {
+  let network = DnaProperties::get_founding_quorum()?;
+  match scope {
+    None => Ok(Ok(network)),
+    Some(_) if network.is_none() => Ok(Ok(None)),
+    Some(organization) => organization_founding(organization),
+  }
 }
 
 /// A valid `RoleGrant` and the agent who wrote it, or the reason it is not one.

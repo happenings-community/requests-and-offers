@@ -15,11 +15,12 @@ use hdk::prelude::*;
 use utils::{
   errors::{AdministrationError, CommonError},
   grants::{
-    admin_list_tag, first_lists_base, founders_signed_list, grant_covers, grant_tag, list_role,
+    admin_list_tag, first_lists_base, founders_signed_list, founding_for, grant_covers, grant_tag,
+    list_role,
     parse_admin_list_tag, Ability, AdminList, AdminListTag, Authority, CanInput, CutOff,
     GrantBody, GrantRoleInput, RevokeRolesOfInput, Role, RoleGrant, RoleRevocation,
   },
-  DnaProperties,
+  DnaProperties, EntityActionHash, OriginalActionHash,
 };
 
 fn my_pubkey() -> ExternResult<AgentPubKey> {
@@ -52,14 +53,14 @@ fn is_revoked(grant: &ActionHash) -> ExternResult<bool> {
     return Ok(true);
   }
   // On a founded network (spike for #616) a revocation counts only while the authority it
-  // was written on stands, as a grant made on that authority would: an administrator a
-  // list has dropped cannot take away others' grants after her cut-off.
-  let mut lists: Option<Followed> = None;
+  // was written on stands, as a grant made on that authority would: an administrator or a
+  // coordinator a list has dropped cannot take away others' grants after her cut-off.
+  let mut lines = Lines::default();
   for link in links {
     let Some(revocation) = link.target.into_action_hash() else {
       continue;
     };
-    if revocation_stands(&mut lists, &revocation)? {
+    if revocation_stands(&mut lines, &revocation)? {
       return Ok(true);
     }
   }
@@ -67,22 +68,21 @@ fn is_revoked(grant: &ActionHash) -> ExternResult<bool> {
 }
 
 /// Whether a revocation stands on the authority it names. The grant it was written on
-/// must stand, as `can_local` asks of any grant; and if that grant is an admin seat, the
-/// revocation itself is an admin act, which must stand (`act_stands_in`).
+/// must stand, as `can_local` asks of any grant; and if that grant is a seat (an
+/// administrator's, or a coordinator's in an organisation with lists), the revocation is
+/// an act of that seat, which must stand on its scope's line (`act_stands_in`).
 ///
-/// While the lists are contested or past the read bound, every revocation counts, as on
-/// an unfounded network: failing closed here means a revoked grant stays revoked, so a
-/// suspended member or a removed coordinator does not come back during a dispute.
+/// While the network's lists, or those of the seat's scope, are contested or past the
+/// read bound, every revocation counts, as on an unfounded network: failing closed here
+/// means a revoked grant stays revoked, so a suspended member or a removed coordinator
+/// does not come back during a dispute.
 ///
 /// Not checked: whether the grant it was written on has itself been revoked. A revoked
 /// coordinator's revocations still count, as before the spike: checking would recurse,
 /// and two holders revoking each other would cycle.
-fn revocation_stands(lists: &mut Option<Followed>, revocation: &ActionHash) -> ExternResult<bool> {
-  {
-    let followed = loaded(lists)?;
-    if followed.contest.is_some() || followed.over_budget {
-      return Ok(true);
-    }
+fn revocation_stands(lines: &mut Lines, revocation: &ActionHash) -> ExternResult<bool> {
+  if lines.loaded(&None)?.unsettled() {
+    return Ok(true);
   }
   let Some(record) = get(revocation.clone(), GetOptions::default())? else {
     return Ok(false);
@@ -93,15 +93,67 @@ fn revocation_stands(lists: &mut Option<Followed>, revocation: &ActionHash) -> E
   let Ok(authority) = grant_at(&entry.authority) else {
     return Ok(false);
   };
-  if !stands_on_its_authority(lists, &entry.authority, &authority)? {
+  let seat_scope = lines.seat_scope(&authority)?;
+  if let Some(scope) = &seat_scope {
+    if lines.loaded(scope)?.unsettled() {
+      return Ok(true);
+    }
+  }
+  if !stands_on_its_authority(lines, &entry.authority, &authority)? {
     return Ok(false);
   }
-  if authority.parsed_role() == Ok(Role::Admin) {
-    return Ok(
-      cites_the_line(loaded(lists)?, &authority)? && act_stands_in(loaded(lists)?, revocation)?,
-    );
+  if let Some(scope) = seat_scope {
+    let line = lines.loaded(&scope)?;
+    return Ok(cites_the_line(line, &authority)? && act_stands_in(line, revocation)?);
   }
   Ok(true)
+}
+
+/// The lines of lists read so far, one per scope, and which scopes have lists (spike for
+/// #616). Read once per check, and only when a check needs them.
+#[derive(Default)]
+struct Lines {
+  followed: std::collections::HashMap<Option<ActionHash>, Followed>,
+  with_lists: std::collections::HashMap<Option<ActionHash>, bool>,
+}
+
+impl Lines {
+  /// The line this scope follows.
+  fn loaded(&mut self, scope: &Option<ActionHash>) -> ExternResult<&Followed> {
+    if !self.followed.contains_key(scope) {
+      let line = followed(scope)?;
+      self.followed.insert(scope.clone(), line);
+    }
+    self
+      .followed
+      .get(scope)
+      .ok_or_else(|| CommonError::InvalidData("the admin lists".to_string()).into())
+  }
+
+  /// Whether this scope's seats come from lists: a founded network, or an organisation
+  /// whose claim carries founding keys on one. An organisation whose claim cannot be
+  /// read has none.
+  fn has_lists(&mut self, scope: &Option<ActionHash>) -> ExternResult<bool> {
+    if let Some(known) = self.with_lists.get(scope) {
+      return Ok(*known);
+    }
+    let has = matches!(founding_for(scope)?, Ok(Some(_)));
+    self.with_lists.insert(scope.clone(), has);
+    Ok(has)
+  }
+
+  /// The scope whose lists seat this grant's holder, if the grant is a seat there: an
+  /// admin grant on a founded network, or a coordinator grant in an organisation with
+  /// lists. `None` for any other grant.
+  fn seat_scope(&mut self, grant: &RoleGrant) -> ExternResult<Option<Option<ActionHash>>> {
+    let Ok(role) = grant.parsed_role() else {
+      return Ok(None);
+    };
+    if role != list_role(&grant.scope) || !matches!(role, Role::Admin | Role::OrgCoordinator) {
+      return Ok(None);
+    }
+    Ok(self.has_lists(&grant.scope)?.then(|| grant.scope.clone()))
+  }
 }
 
 /// Every grant an agent holds that has not been revoked, newest last.
@@ -176,7 +228,7 @@ pub fn live_administrators() -> ExternResult<HashSet<AgentPubKey>> {
   // On a founded network (spike for #616), the same two checks `can_local` makes: the
   // holder holds a seat, and their grant stands on what authorised it.
   if DnaProperties::get_founding_quorum()?.is_some() {
-    let mut lists: Option<Followed> = None;
+    let mut lines = Lines::default();
     let mut seat: std::collections::HashMap<AgentPubKey, bool> = Default::default();
     let mut seated = HashSet::new();
     for (hash, grant) in standing_candidates {
@@ -186,14 +238,14 @@ pub fn live_administrators() -> ExternResult<HashSet<AgentPubKey>> {
       let allowed = match seat.get(&grant.holder) {
         Some(allowed) => *allowed,
         None => {
-          let allowed = seat_allowed_in(loaded(&mut lists)?, &grant.holder)?;
+          let allowed = seat_allowed_in(lines.loaded(&None)?, &grant.holder)?;
           seat.insert(grant.holder.clone(), allowed);
           allowed
         }
       };
       if allowed
-        && cites_the_line(loaded(&mut lists)?, &grant)?
-        && stands_on_its_authority(&mut lists, &hash, &grant)?
+        && cites_the_line(lines.loaded(&None)?, &grant)?
+        && stands_on_its_authority(&mut lines, &hash, &grant)?
       {
         seated.insert(grant.holder);
       }
@@ -250,13 +302,24 @@ pub fn can_local(
   ability: &Ability,
   scope: &Option<ActionHash>,
 ) -> ExternResult<Option<ActionHash>> {
-  // On a founded network (spike for #616) an admin grant counts only while its holder
-  // holds a seat (`seat_allowed_in`), and a grant counts only while what it rests on
-  // stands (`stands_on_its_authority`). The lists are read once, and only when a check
-  // needs them: a grant whose chain reaches no administrator needs none.
-  let founded = DnaProperties::get_founding_quorum()?.is_some();
-  let mut lists: Option<Followed> = None;
-  let mut seat: Option<bool> = None;
+  // On a founded network (spike for #616) a seat counts only while its holder holds it on
+  // its scope's line (`seat_counts`): an administrator's on the network's lists, a
+  // coordinator's on their organisation's. And a grant counts only while what it rests on
+  // stands (`stands_on_its_authority`). The lists are read only when a check needs them.
+  if DnaProperties::get_founding_quorum()?.is_none() {
+    return Ok(
+      live_grants_of(agent)?
+        .into_iter()
+        .find(|(_, grant)| {
+          grant
+            .parsed_role()
+            .map(|role| grant_covers(role, &grant.scope, ability, scope))
+            .unwrap_or(false)
+        })
+        .map(|(hash, _)| hash),
+    );
+  }
+  let mut lines = Lines::default();
   for (hash, grant) in live_grants_of(agent)? {
     let Ok(role) = grant.parsed_role() else {
       continue;
@@ -264,26 +327,45 @@ pub fn can_local(
     if !grant_covers(role, &grant.scope, ability, scope) {
       continue;
     }
-    if !founded {
-      return Ok(Some(hash));
-    }
-    // Spike for #616: only the network's lists exist yet. When an organisation's do, its
-    // coordinators' seats need the same two checks against that organisation's line.
-    if role == Role::Admin {
-      let allowed = match seat {
-        Some(allowed) => allowed,
-        None => *seat.insert(seat_allowed_in(loaded(&mut lists)?, agent)?),
-      };
-      if !allowed || !cites_the_line(loaded(&mut lists)?, &grant)? {
+    if let Some(seat_scope) = lines.seat_scope(&grant)? {
+      if !seat_counts(&mut lines, &seat_scope, agent, &grant)? {
         continue;
       }
     }
-    if !stands_on_its_authority(&mut lists, &hash, &grant)? {
+    if !stands_on_its_authority(&mut lines, &hash, &grant)? {
       continue;
     }
     return Ok(Some(hash));
   }
   Ok(None)
+}
+
+/// Whether a seat counts now (spike for #616): its holder may hold a seat on the scope's
+/// line (`seat_allowed_in`), the seat cites a list on that line (`cites_the_line`), and,
+/// for an organisation, the organisation is accepted.
+fn seat_counts(
+  lines: &mut Lines,
+  scope: &Option<ActionHash>,
+  agent: &AgentPubKey,
+  grant: &RoleGrant,
+) -> ExternResult<bool> {
+  if let Some(organization) = scope {
+    if !organization_accepted(organization)? {
+      return Ok(false);
+    }
+  }
+  let line = lines.loaded(scope)?;
+  Ok(seat_allowed_in(line, agent)? && cites_the_line(line, grant)?)
+}
+
+/// Whether an organisation is accepted, as the status index says. Its lists seat nobody
+/// before: a claimant can sign their own list 0 and take a seat, which counts only once
+/// administrators have accepted the claim (Sam, 2 December).
+fn organization_accepted(organization: &ActionHash) -> ExternResult<bool> {
+  crate::status::check_if_entity_is_accepted(EntityActionHash {
+    entity: "organizations".to_string(),
+    entity_original_action_hash: OriginalActionHash(organization.clone()),
+  })
 }
 
 /// The agent's grant that covers an ability in a scope, or none.
@@ -312,6 +394,10 @@ pub fn authority_for(
   // (`take_seat`); validation refuses an admin grant written by anyone else.
   if role == Role::Admin && DnaProperties::get_founding_quorum()?.is_some() {
     return Err(AdministrationError::AdminSeatedByList.into());
+  }
+  // Nor, in an organisation with lists, a coordinator.
+  if role == Role::OrgCoordinator && matches!(founding_for(scope)?, Ok(Some(_))) {
+    return Err(AdministrationError::CoordinatorSeatedByList.into());
   }
   let me = my_pubkey()?;
   if let Some(grant) = can_local(&me, &Ability::Grant(role), scope)? {
@@ -396,6 +482,9 @@ pub fn revoke_role(input: RevokeRoleInput) -> ExternResult<ActionHash> {
   if role == Role::Admin && DnaProperties::get_founding_quorum()?.is_some() {
     // Validation refuses it too; this says so before anything is written (spike for #616).
     return Err(AdministrationError::AdminRemovedByList.into());
+  }
+  if role == Role::OrgCoordinator && matches!(founding_for(&grant.scope)?, Ok(Some(_))) {
+    return Err(AdministrationError::CoordinatorSeatedByList.into());
   }
   let authority = require(Ability::Grant(role), grant.scope.clone())?;
   if role == Role::Admin && grant.scope.is_none() {
@@ -488,7 +577,7 @@ pub fn take_seat(list_hash: ActionHash) -> ExternResult<ActionHash> {
   if let Some(existing) = can_local(&me, &Ability::Grant(role), &list.scope)? {
     return Ok(existing);
   }
-  match latest_list()? {
+  match followed(&list.scope)?.latest() {
     LatestAdminList::One { list: latest, .. }
       if latest.content()? == list.content()? && latest.members.contains(&me) => {}
     _ => return Err(AdministrationError::NotOnLatestList.into()),
@@ -563,13 +652,14 @@ fn cites_the_line(lists: &Followed, grant: &RoleGrant) -> ExternResult<bool> {
 }
 
 /// Whether a grant still stands on what authorised it (spike for #616). Walk up the
-/// chain of grants: every grant made on an admin's authority must stand
-/// (`act_stands_in`), so an administrator removed with a cut-off cannot pass authority on
-/// through a grant she made later, however many steps below it, and an administrator's
-/// grant counts only while the grant that made her one does. A grant above that cannot be
-/// fetched counts as not standing. The lists are read only if an admin act is found.
+/// chain of grants: every grant made on a seat's authority (an administrator's, or a
+/// coordinator's in an organisation with lists) must stand on that seat's line
+/// (`act_stands_in`), and the seat must cite a list on it, so someone a list dropped with
+/// a cut-off cannot pass authority on through a grant she made later, however many steps
+/// below it. A grant above that cannot be fetched counts as not standing. A scope's lists
+/// are read only if an act of one of its seats is found.
 fn stands_on_its_authority(
-  lists: &mut Option<Followed>,
+  lines: &mut Lines,
   hash: &ActionHash,
   grant: &RoleGrant,
 ) -> ExternResult<bool> {
@@ -581,24 +671,14 @@ fn stands_on_its_authority(
     let Ok(above) = grant_at(parent) else {
       return Ok(false);
     };
-    if above.parsed_role() == Ok(Role::Admin)
-      && (!cites_the_line(loaded(lists)?, &above)? || !act_stands_in(loaded(lists)?, &at)?)
-    {
-      return Ok(false);
+    if let Some(scope) = lines.seat_scope(&above)? {
+      let line = lines.loaded(&scope)?;
+      if !cites_the_line(line, &above)? || !act_stands_in(line, &at)? {
+        return Ok(false);
+      }
     }
     at = parent.clone();
     current = above;
-  }
-}
-
-/// The lists, read the first time a check needs them.
-fn loaded(lists: &mut Option<Followed>) -> ExternResult<&Followed> {
-  if lists.is_none() {
-    *lists = Some(followed()?);
-  }
-  match lists {
-    Some(followed) => Ok(followed),
-    None => Err(CommonError::InvalidData("the admin lists".to_string()).into()),
   }
 }
 
@@ -624,9 +704,9 @@ pub enum LatestAdminList {
 /// Whether the founders' quorum signed this list. Validation checked that a quorum of one
 /// kind or the other signed it; here each founder's signature is checked.
 fn founders_signed(list: &AdminList) -> ExternResult<bool> {
-  match DnaProperties::get_founding_quorum()? {
-    Some(founding) => founders_signed_list(list, &founding, dna_info()?.hash),
-    None => Ok(false),
+  match founding_for(&list.scope)? {
+    Ok(Some(founding)) => founders_signed_list(list, &founding, dna_info()?.hash),
+    _ => Ok(false),
   }
 }
 
@@ -650,6 +730,11 @@ struct Followed {
 const MAX_LISTS_FOLLOWED: usize = 128;
 
 impl Followed {
+  /// Contested or past the read bound: nobody holds a seat on this line.
+  fn unsettled(&self) -> bool {
+    self.contest.is_some() || self.over_budget
+  }
+
   fn latest(&self) -> LatestAdminList {
     if self.over_budget {
       return LatestAdminList::TooMany;
@@ -690,9 +775,9 @@ impl Followed {
 /// published: the signature that completes the quorum is made and the list published in
 /// one step, and part-signed lists that are abandoned are discarded. A time limit would
 /// bind honest software only, since a record's author writes its timestamp.
-fn followed() -> ExternResult<Followed> {
+fn followed(scope: &Option<ActionHash>) -> ExternResult<Followed> {
   let mut budget = MAX_LISTS_FOLLOWED;
-  follow(Vec::new(), first_lists_base(&None), &mut budget)
+  follow(Vec::new(), first_lists_base(scope), &mut budget)
 }
 
 /// The lists that come next with one content, as their index links describe them.
@@ -805,13 +890,17 @@ fn follow(
   }
 }
 
-fn latest_list() -> ExternResult<LatestAdminList> {
-  Ok(followed()?.latest())
-}
-
+/// Where the network's admin lists stand.
 #[hdk_extern]
 pub fn latest_admin_list(_: ()) -> ExternResult<LatestAdminList> {
-  latest_list()
+  Ok(followed(&None)?.latest())
+}
+
+/// Where a scope's lists stand: the network's for `None`, an organisation's coordinator
+/// lists for its hash.
+#[hdk_extern]
+pub fn latest_list_of(scope: Option<ActionHash>) -> ExternResult<LatestAdminList> {
+  Ok(followed(&scope)?.latest())
 }
 
 /// Writes an admin list and indexes it. Its signatures carry its authority; validation
@@ -913,8 +1002,8 @@ pub enum Unseated {
 /// next list leaves them off by default and shows them (Sam, 2 December). Empty before
 /// list 0 and while the lists are contested or past the read bound, when nobody is seated.
 #[hdk_extern]
-pub fn named_but_unseated(_: ()) -> ExternResult<Vec<(AgentPubKey, Unseated)>> {
-  let lists = followed()?;
+pub fn named_but_unseated(scope: Option<ActionHash>) -> ExternResult<Vec<(AgentPubKey, Unseated)>> {
+  let lists = followed(&scope)?;
   let LatestAdminList::One { list, .. } = lists.latest() else {
     return Ok(Vec::new());
   };
@@ -955,7 +1044,21 @@ pub fn holds_seat(agent: AgentPubKey) -> ExternResult<bool> {
 /// Whether an administrator's act still stands (spike for #616): see `act_stands_in`.
 #[hdk_extern]
 pub fn act_stands(act: ActionHash) -> ExternResult<bool> {
-  act_stands_in(&followed()?, &act)
+  act_stands_in(&followed(&None)?, &act)
+}
+
+/// Input to `holds_coordinator_seat`.
+#[derive(Serialize, Deserialize, Debug, Clone)]
+pub struct CoordinatorSeatInput {
+  pub agent: AgentPubKey,
+  pub organization: ActionHash,
+}
+
+/// Whether an agent coordinates an organisation now: a live coordinator grant that counts.
+/// `Dissolve` is the ability a coordinator grant covers and no network role does.
+#[hdk_extern]
+pub fn holds_coordinator_seat(input: CoordinatorSeatInput) -> ExternResult<bool> {
+  Ok(can_local(&input.agent, &Ability::Dissolve, &Some(input.organization))?.is_some())
 }
 
 /// Whether an act counts on the lists. While they are contested it must stand on every

@@ -690,13 +690,18 @@ fn approve_organization(organization: &ActionHash, authority: &ActionHash) -> Ex
       holders.push(agent);
     }
   }
-  for holder in holders {
-    write_grant(
-      Role::OrgCoordinator,
-      holder,
-      scope.clone(),
-      Authority::Grant(authority.clone()),
-    )?;
+  // An organisation whose claim carries founding keys (spike for #616) seats its
+  // coordinators by its own lists: its founder takes a seat from list 0, which counts once
+  // the organisation is accepted. Approval then writes only the links people see.
+  if !matches!(utils::grants::founding_for(&scope)?, Ok(Some(_))) {
+    for holder in holders {
+      write_grant(
+        Role::OrgCoordinator,
+        holder,
+        scope.clone(),
+        Authority::Grant(authority.clone()),
+      )?;
+    }
   }
   register_approved_coordinator(ApprovedCoordinatorInput {
     organization_original_action_hash: organization.clone(),

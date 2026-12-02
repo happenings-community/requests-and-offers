@@ -126,6 +126,9 @@ pub enum AdministrationError {
   #[error("The latest admin list does not name you")]
   NotOnLatestList,
 
+  #[error("An organisation with founding keys seats and removes its coordinators by its lists")]
+  CoordinatorSeatedByList,
+
   #[error("Entity not accepted: {0}")]
   EntityNotAccepted(String),
 
@@ -421,6 +424,18 @@ pub enum OrganizationValidationError {
 
   #[error("changing an organisation's {what} is a role act: {reason}")]
   MembershipIsRoleAct { what: String, reason: String },
+
+  #[error("on a founded network an organisation's claim carries its founding keys and quorum")]
+  ClaimNeedsFoundingKeys,
+
+  #[error("an organisation's founding keys: {0}")]
+  ClaimFounding(String),
+
+  #[error("an organisation's founding keys are not its creator's own key")]
+  FoundingKeyIsCreator,
+
+  #[error("an organisation's founding keys and quorum are fixed by its claim")]
+  FoundingKeysFixed,
 }
 
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
@@ -791,8 +806,17 @@ pub enum GrantValidationError {
   #[error("on a founded network an administrator is seated by an admin list, not by a grant")]
   AdminSeatedByList,
 
-  #[error("only the network's own admin lists exist so far")]
-  ListScopeNotYet,
+  #[error("a list's or a coordinator seat's scope is an organisation's claim")]
+  ScopeNotAnOrganization,
+
+  #[error("an organisation's founding keys: {0}")]
+  OrganizationFounding(String),
+
+  #[error("this organisation has no founding keys")]
+  NoOrganizationFoundingKeys,
+
+  #[error("an organisation with founding keys seats and removes its coordinators by its lists")]
+  CoordinatorSeatedByList,
 
   #[error("an admin list keeps the scope of the list it follows")]
   ListScopeChanged,
@@ -1421,8 +1445,16 @@ mod validation_reason_tests {
       "on a founded network an administrator is seated by an admin list, not by a grant",
     );
     reads(
-      G::ListScopeNotYet,
-      "only the network's own admin lists exist so far",
+      G::ScopeNotAnOrganization,
+      "a list's or a coordinator seat's scope is an organisation's claim",
+    );
+    reads(
+      G::NoOrganizationFoundingKeys,
+      "this organisation has no founding keys",
+    );
+    reads(
+      G::CoordinatorSeatedByList,
+      "an organisation with founding keys seats and removes its coordinators by its lists",
     );
     reads(
       G::ListScopeChanged,

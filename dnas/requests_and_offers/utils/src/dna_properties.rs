@@ -33,11 +33,32 @@ pub struct DnaProperties {
   pub founding_quorum: Option<u8>,
 }
 
-/// A network's founding quorum, read from its properties.
+/// A founding quorum: the network's, read from its properties, or an organisation's, read
+/// from its claim (spike for #616).
 #[derive(Debug, Clone, PartialEq)]
 pub struct FoundingQuorum {
   pub keys: Vec<AgentPubKey>,
   pub quorum: u8,
+}
+
+impl FoundingQuorum {
+  /// Distinct keys, and a quorum of more than half of them and no more than all: two
+  /// disjoint quorums cannot both exist, and one key alone signs only where there is one
+  /// key (1 of 1), which is declared. One rule for the network and every organisation.
+  pub fn checked(keys: Vec<AgentPubKey>, quorum: u8) -> Result<FoundingQuorum, String> {
+    for (i, key) in keys.iter().enumerate() {
+      if keys[..i].contains(key) {
+        return Err(format!("founding key {key} is listed twice"));
+      }
+    }
+    if quorum == 0 || (quorum as usize) * 2 <= keys.len() || quorum as usize > keys.len() {
+      return Err(format!(
+        "founding_quorum {quorum} must be more than half of the {} founding keys, and no more than all of them",
+        keys.len()
+      ));
+    }
+    Ok(FoundingQuorum { keys, quorum })
+  }
 }
 
 impl DnaProperties {
@@ -76,19 +97,9 @@ impl DnaProperties {
     }
     let mut keys: Vec<AgentPubKey> = Vec::with_capacity(strings.len());
     for s in strings {
-      let key = AgentPubKey::try_from(s.clone()).map_err(|err| err.to_string())?;
-      if keys.contains(&key) {
-        return Err(format!("founding key {s} is listed twice"));
-      }
-      keys.push(key);
+      keys.push(AgentPubKey::try_from(s.clone()).map_err(|err| err.to_string())?);
     }
-    if quorum == 0 || (quorum as usize) * 2 <= keys.len() || quorum as usize > keys.len() {
-      return Err(format!(
-        "founding_quorum {quorum} must be more than half of the {} founding keys, and no more than all of them",
-        keys.len()
-      ));
-    }
-    Ok(Some(FoundingQuorum { keys, quorum }))
+    FoundingQuorum::checked(keys, quorum).map(Some)
   }
 
   /// Returns the configured progenitor public key, or `None` when not set (e.g. dev mode).

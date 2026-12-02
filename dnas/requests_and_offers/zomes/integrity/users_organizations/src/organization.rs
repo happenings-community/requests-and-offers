@@ -1,9 +1,10 @@
 use email_address::EmailAddress;
 use hdi::prelude::*;
 use utils::{
+  dna_properties::FoundingQuorum,
   errors::{invalid, OrganizationValidationError},
   grants::{chain_root, check_act, grant_from_tag, Ability},
-  is_image,
+  is_image, DnaProperties,
 };
 
 #[hdk_entry_helper]
@@ -22,6 +23,15 @@ pub struct Organization {
   /// their proposal before it is approved and need no grant for it.
   #[serde(default)]
   pub grant: Option<ActionHash>,
+  /// Spike for #616: the organisation's claim. The keys whose quorum signs its first list
+  /// of coordinators and settles a fork in its lists; one of one for an organisation run
+  /// by one person, which it declares. Set when the organisation is created, never
+  /// changed, and required on a network founded by a quorum of keys. The keys are made
+  /// for this organisation and are not its creator's own key, so they can be handed on.
+  #[serde(default)]
+  pub founding_keys: Option<Vec<AgentPubKey>>,
+  #[serde(default)]
+  pub founding_quorum: Option<u8>,
 }
 
 /// The field rules, and, on an update, the role rule: the organisation's creator, or a
@@ -38,23 +48,61 @@ pub fn validate_organization_write(
   update_of: Option<&ActionHash>,
 ) -> ExternResult<ValidateCallbackResult> {
   let grant = organization.grant.clone();
+  let claim = (organization.founding_keys.clone(), organization.founding_quorum);
   let fields = validate_organization(organization)?;
   if fields != ValidateCallbackResult::Valid {
     return Ok(fields);
   }
   let Some(previous) = update_of else {
-    return Ok(ValidateCallbackResult::Valid);
+    return validate_claim(&claim, author);
   };
   let (root, creator) = match chain_root(previous)? {
     Ok(found) => found,
     Err(reason) => return invalid(reason),
   };
+  // The claim is fixed: an update carries the founding keys and quorum the create did.
+  let original: Organization = match must_get_valid_record(root.clone())?.entry().to_app_option() {
+    Ok(Some(original)) => original,
+    _ => return invalid(OrganizationValidationError::FoundingKeysFixed),
+  };
+  if (original.founding_keys, original.founding_quorum) != claim {
+    return invalid(OrganizationValidationError::FoundingKeysFixed);
+  }
   if &creator == author {
     return Ok(ValidateCallbackResult::Valid);
   }
   match check_act(&grant, author, &Ability::Coordinate, &Some(root))? {
     Ok(_) => Ok(ValidateCallbackResult::Valid),
     Err(reason) => invalid(OrganizationValidationError::EditIsRoleAct(reason.to_string())),
+  }
+}
+
+/// An organisation's claim, as created (spike for #616): on a founded network it carries
+/// founding keys and a quorum; where it does, they are distinct, the quorum is more than
+/// half of them (one of one for a single operator), and none is the creator's own key.
+fn validate_claim(
+  claim: &(Option<Vec<AgentPubKey>>, Option<u8>),
+  author: &AgentPubKey,
+) -> ExternResult<ValidateCallbackResult> {
+  match claim {
+    (None, None) => {
+      if DnaProperties::get_founding_quorum()?.is_some() {
+        return invalid(OrganizationValidationError::ClaimNeedsFoundingKeys);
+      }
+      Ok(ValidateCallbackResult::Valid)
+    }
+    (Some(keys), Some(quorum)) => {
+      if let Err(reason) = FoundingQuorum::checked(keys.clone(), *quorum) {
+        return invalid(OrganizationValidationError::ClaimFounding(reason));
+      }
+      if keys.contains(author) {
+        return invalid(OrganizationValidationError::FoundingKeyIsCreator);
+      }
+      Ok(ValidateCallbackResult::Valid)
+    }
+    _ => invalid(OrganizationValidationError::ClaimFounding(
+      "founding_keys and founding_quorum are set together or not at all".to_string(),
+    )),
   }
 }
 

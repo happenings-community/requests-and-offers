@@ -43,6 +43,11 @@ pub struct Organization {
     pub location: String,
     #[serde(default)]
     pub grant: Option<ActionHash>,
+    /// Spike for #616: the organisation's claim.
+    #[serde(default)]
+    pub founding_keys: Option<Vec<AgentPubKey>>,
+    #[serde(default)]
+    pub founding_quorum: Option<u8>,
 }
 holochain_serialized_bytes::holochain_serial!(Organization);
 

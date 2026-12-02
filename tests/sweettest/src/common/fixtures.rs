@@ -58,6 +58,11 @@ pub struct OrganizationInput {
     pub email: String,
     pub urls: Vec<String>,
     pub location: String,
+    /// Spike for #616: the organisation's claim, required on a founded network.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub founding_keys: Option<Vec<AgentPubKey>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub founding_quorum: Option<u8>,
 }
 
 /// Create a sample organization input with sensible defaults.
@@ -70,6 +75,8 @@ pub fn sample_organization(name: impl Into<String>) -> OrganizationInput {
         email: "abc@abc.com".to_string(),
         urls: vec!["https://example.com".to_string()],
         location: "here".to_string(),
+        founding_keys: None,
+        founding_quorum: None,
     }
 }
 

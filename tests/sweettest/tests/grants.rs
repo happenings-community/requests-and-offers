@@ -883,6 +883,8 @@ async fn approval_makes_the_creator_coordinator_and_only_of_that_organisation() 
             urls: edit.urls,
             location: edit.location,
             grant: Some(her_grant.clone()),
+            founding_keys: None,
+            founding_quorum: None,
         },
     )
     .await;
@@ -3606,6 +3608,245 @@ async fn a_seat_rests_on_a_list_on_the_line_that_names_its_holder() {
     );
 }
 
+/// An organisation's coordinators sit on its own lists, as administrators sit on
+/// the network's (spike for #616, stage B). Bob is the network's administrator,
+/// seated on its list 0. Alice claims an organisation with founding keys of its
+/// own, two of three, made for it and not her own key. Its claim is fixed:
+/// a claim with no keys on a founded network is refused, as is one naming her
+/// own key, and an edit that swaps the keys.
+///
+/// The organisation's founders sign its list 0, naming Alice. She takes her
+/// seat at once, but it counts only once Bob accepts the organisation.
+/// Administrators have no reach: Bob cannot make Mallory a coordinator by a
+/// grant. The founders' list 1 adds Mallory, and she takes her seat; her
+/// modified client then tries a coordinator grant on it and a revocation of
+/// Alice's seat, both refused. The founders' list 2 drops her with a cut-off,
+/// and she coordinates nothing.
+///
+/// A second organisation, with founding keys of its own, keeps its own line:
+/// its list 0 names Alice too, which is a different list from the first's
+/// list 0, since the scope is part of a list's content; a list of the second
+/// following the first's is refused; the first's keys sign nothing for the
+/// second; a seat in the second resting on the first's list is refused; and a
+/// founding key is never named on a list.
+///
+/// **To make it go red:** in `zomes/coordinator/administration/src/grants.rs`,
+/// make `organization_accepted` return `Ok(true)`: Alice's seat counts before
+/// acceptance. Or make `seat_counts` skip the line for an organisation:
+/// Mallory still coordinates after list 2 drops her. Or, in
+/// `zomes/integrity/administration/src/grants.rs`, take out the
+/// `CoordinatorSeatedByList` check under `Authority::Grant`: her coordinator
+/// grant is written. Or, in `utils/src/grants.rs`, leave `scope` out of
+/// `AdminList::content`: the second organisation's list 0 is read as a copy of
+/// the first's. Or, in `zomes/integrity/users_organizations/src/organization.rs`,
+/// take out the `FoundingKeysFixed` check: the edit that swaps the keys is written.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_organisations_coordinators_sit_on_its_own_lists() {
+    let (conductors, cells, mallory, founding) = setup_a_founded_network(2, 3, 2).await;
+    let (alice, bob) = (&cells[0], &cells[1]);
+    let at = conductors.len() - 1;
+    let keys = &conductors[0];
+    let dna = alice.cell_id().dna_hash().clone();
+    let (a, b, m) = (
+        alice.agent_pubkey().clone(),
+        bob.agent_pubkey().clone(),
+        mallory.agent_pubkey().clone(),
+    );
+
+    // Bob is the network's administrator.
+    let network0 = founders_list_0(keys, &founding, &conductors[1], bob, vec![b.clone()]).await;
+    await_consistency_s(60, [alice, bob, &mallory]).await.unwrap();
+    take_seat(&conductors[1], bob, &network0).await.expect("Bob takes his seat");
+    for (conductor, cell, name) in [(&conductors[0], alice, "Alice"), (&conductors[at], &mallory, "Mallory")] {
+        let _: Record = conductor
+            .call(&cell.zome("users_organizations"), "create_user", sample_user(name))
+            .await;
+    }
+
+    // The organisation's own founding keys, held apart from anyone's agent key.
+    let mut org_keys = Vec::new();
+    for _ in 0..3 {
+        org_keys.push(SweetAgents::one(keys.keystore()).await);
+    }
+    let org_founders = [(keys, &org_keys[0]), (keys, &org_keys[1])];
+
+    // The claim.
+    refused(
+        &claim_organization(&conductors[0], alice, "No keys", None, None).await,
+        "carries its founding keys and quorum",
+        "a claim with no founding keys on a founded network",
+    );
+    refused(
+        &claim_organization(&conductors[0], alice, "Her own key", Some(vec![a.clone()]), Some(1)).await,
+        "not its creator's own key",
+        "a claim naming the creator's own key",
+    );
+    let org = claim_organization(&conductors[0], alice, "Alice's", Some(org_keys.clone()), Some(2))
+        .await
+        .expect("a claim with two of three founding keys");
+    await_consistency_s(60, [alice, bob, &mallory]).await.unwrap();
+    let org_record: Record = conductors[0]
+        .call::<_, Option<Record>>(&alice.zome("users_organizations"), "get_latest_organization_record", org.clone())
+        .await
+        .expect("Alice reads her organisation");
+    let mut swapped = sample_organization("Alice's");
+    swapped.founding_keys = Some(vec![org_keys[0].clone()]);
+    swapped.founding_quorum = Some(1);
+    let swap: Result<Record, String> = reason(
+        conductors[0]
+            .call_fallible(
+                &alice.zome("users_organizations"),
+                "update_organization",
+                serde_json::json!({
+                    "original_action_hash": org,
+                    "previous_action_hash": org_record.action_address(),
+                    "updated_organization": swapped,
+                }),
+            )
+            .await,
+    );
+    refused(
+        &swap.map(|record| record.action_address().clone()),
+        "fixed by its claim",
+        "an edit that swaps the founding keys",
+    );
+
+    // List 0, and a seat that counts only once the organisation is accepted.
+    let list0 = scoped_list(&org_founders, &dna, Some(org.clone()), 0, vec![a.clone()], vec![], None).await;
+    let list0 = publish_list(&conductors[0], alice, list0)
+        .await
+        .expect("the organisation's founders sign its list 0");
+    await_consistency_s(60, [alice, bob, &mallory]).await.unwrap();
+    take_seat(&conductors[0], alice, &list0)
+        .await
+        .expect("Alice takes the seat list 0 offers her");
+    await_consistency_s(60, [alice, bob, &mallory]).await.unwrap();
+    assert!(
+        !coordinates(&conductors[1], bob, &a, &org).await,
+        "before the organisation is accepted, its list 0 seats nobody"
+    );
+    accept_entity(&conductors[1], bob, ENTITY_ORGANIZATIONS, org.clone()).await;
+    await_consistency_s(60, [alice, bob, &mallory]).await.unwrap();
+    assert!(coordinates(&conductors[1], bob, &a, &org).await, "accepted, Alice coordinates it");
+
+    // Administrators have no reach.
+    let by_admin: Result<ActionHash, String> = reason(
+        conductors[1]
+            .call_fallible(
+                &bob.zome("administration"),
+                "grant_role",
+                serde_json::json!({ "role": "OrgCoordinator", "holder": m, "scope": org }),
+            )
+            .await,
+    );
+    refused(&by_admin, "by its lists", "Bob making Mallory a coordinator by a grant");
+
+    // List 1 adds Mallory; her modified client tries a grant and a revocation.
+    let list1 = scoped_list(&org_founders, &dna, Some(org.clone()), 1, vec![a.clone(), m.clone()], vec![], Some(list0.clone())).await;
+    let list1 = publish_list(&conductors[0], alice, list1).await.expect("the founders' list 1");
+    await_consistency_s(60, [alice, bob, &mallory]).await.unwrap();
+    let her_seat = take_seat(&conductors[at], &mallory, &list1)
+        .await
+        .expect("Mallory takes the seat list 1 offers her");
+    await_consistency_s(60, [alice, bob, &mallory]).await.unwrap();
+    assert!(coordinates(&conductors[1], bob, &m, &org).await, "on list 1, Mallory coordinates it");
+    let alices_seat = grant_over(&conductors[1], bob, &a, "Dissolve", &org)
+        .await
+        .expect("Alice's seat");
+    let administration = zome_index(&conductors[at], &mallory, "administration_integrity").await;
+    let by_grant = forge_entry(
+        &conductors[at],
+        &mallory,
+        administration,
+        ROLE_GRANT,
+        RoleGrant {
+            role: "org_coordinator".to_string(),
+            holder: m.clone(),
+            scope: Some(org.clone()),
+            authority: Authority::Grant(her_seat.clone()),
+        },
+    )
+    .await;
+    refused(&by_grant, "by its lists", "a coordinator grant resting on her seat");
+    let unseat = forge_entry(
+        &conductors[at],
+        &mallory,
+        administration,
+        ROLE_REVOCATION,
+        RoleRevocation { grant: alices_seat, authority: her_seat, reason: "taken".to_string() },
+    )
+    .await;
+    refused(&unseat, "by its lists", "Mallory revoking Alice's seat");
+
+    // List 2 drops her, with a cut-off.
+    let cut: CutOff = conductors[0]
+        .call::<_, Option<CutOff>>(&alice.zome("administration"), "cut_off_for", m.clone())
+        .await
+        .expect("Alice sees how far Mallory's chain has reached");
+    let list2 = scoped_list(&org_founders, &dna, Some(org.clone()), 2, vec![a.clone()], vec![cut], Some(list1.clone())).await;
+    publish_list(&conductors[0], alice, list2).await.expect("the founders' list 2");
+    await_consistency_s(60, [alice, bob, &mallory]).await.unwrap();
+    assert!(!coordinates(&conductors[1], bob, &m, &org).await, "dropped, Mallory coordinates nothing");
+    assert!(coordinates(&conductors[1], bob, &a, &org).await, "Alice still coordinates it");
+
+    // A second organisation keeps its own line.
+    let mut other_keys = Vec::new();
+    for _ in 0..3 {
+        other_keys.push(SweetAgents::one(keys.keystore()).await);
+    }
+    let other = claim_organization(&conductors[0], alice, "Alice's other", Some(other_keys.clone()), Some(2))
+        .await
+        .expect("a second claim, with keys of its own");
+    await_consistency_s(60, [alice, bob, &mallory]).await.unwrap();
+    let other_founders = [(keys, &other_keys[0]), (keys, &other_keys[1])];
+    let other0 = scoped_list(&other_founders, &dna, Some(other.clone()), 0, vec![a.clone()], vec![], None).await;
+    let other0 = publish_list(&conductors[0], alice, other0)
+        .await
+        .expect("the second organisation's founders sign its list 0");
+    await_consistency_s(60, [alice, bob, &mallory]).await.unwrap();
+    assert!(
+        matches!(latest_of(&conductors[1], bob, &other).await, LatestAdminList::One { hash, .. } if hash == other0),
+        "the second organisation's list 0 is its own"
+    );
+    assert!(
+        matches!(latest_of(&conductors[1], bob, &org).await, LatestAdminList::One { list, .. } if list.number == 2),
+        "the first organisation's line is untouched"
+    );
+    // Numbered as list 1's successor, so only the scope is wrong.
+    let following = scoped_list(&other_founders, &dna, Some(other.clone()), 2, vec![a.clone()], vec![], Some(list1.clone())).await;
+    refused(
+        &publish_list(&conductors[0], alice, following).await,
+        "keeps the scope of the list it follows",
+        "the second organisation's list following the first's",
+    );
+    let borrowed = scoped_list(&org_founders, &dna, Some(other.clone()), 0, vec![m.clone()], vec![], None).await;
+    refused(
+        &publish_list(&conductors[at], &mallory, borrowed).await,
+        "below its quorum: 0 valid",
+        "the first organisation's keys signing for the second",
+    );
+    let crossed = forge_entry(
+        &conductors[at],
+        &mallory,
+        administration,
+        ROLE_GRANT,
+        RoleGrant {
+            role: "org_coordinator".to_string(),
+            holder: m.clone(),
+            scope: Some(other.clone()),
+            authority: Authority::List(list1.clone()),
+        },
+    )
+    .await;
+    refused(&crossed, "scope of the admin list it rests on", "a seat in the second resting on the first's list");
+    let founder_named = scoped_list(&other_founders, &dna, Some(other.clone()), 1, vec![a.clone(), other_keys[2].clone()], vec![], Some(other0)).await;
+    refused(
+        &publish_list(&conductors[0], alice, founder_named).await,
+        "a founding key is never granted a role",
+        "a founding key named on the second organisation's list",
+    );
+}
+
 /// What an honest app sees of a second chain. Alice and Bob take their seats on
 /// the founders' list 0; the founders' list 1 names Bob alone, which drops
 /// Alice. She installs the app again with her own key on a conductor of her own
@@ -3968,10 +4209,10 @@ fn empty_folder(folder: &std::path::Path) {
 /// Mallory, with a modified client, then tries to write herself an admin grant
 /// resting on her old seat: refused, since an administrator is seated by a list
 /// alone. She grants herself the member role on the same seat instead, and
-/// indexes it under her key. She also tries to pass the seat on through a
-/// step: an org coordinator grant to herself on the seat, then a second one
-/// resting on the first. Validation accepts these, since it cannot see that a
-/// list dropped her. But on a founded network an admin grant counts only while its
+/// indexes it under her key: validation accepts it, since it cannot see that a
+/// list dropped her. She also tries to pass the seat on through a coordinator
+/// grant on it: refused, since on a founded network a coordinator is seated by
+/// an organisation's lists, and the scope she names is not an organisation. But on a founded network an admin grant counts only while its
 /// holder is on the latest list, and a grant an administrator made counts only
 /// while it stands, so honest apps refuse her: `can` returns nothing for her. Her grant to Alice, made
 /// before the cut-off, still stands; her grants to herself, after it, do not,
@@ -3984,8 +4225,7 @@ fn empty_folder(folder: &std::path::Path) {
 /// **To make it go red** (patches in the brief), in the administration
 /// coordinator: make `seat_allowed_in` return `true` once the chain is sound
 /// and `stands_on_its_authority` return `true`: Mallory holds a seat again.
-/// Or make `stands_on_its_authority` look only at the grant's own parent:
-/// the second org coordinator grant counts, and she may dissolve. Or, in the
+/// Or, in the
 /// administration integrity zome, let a founded network accept a revocation of
 /// an admin grant: Mallory's revocation of Bob's seat is written. (Alice's is
 /// refused by the app before validation sees it.) Or make `is_revoked` count
@@ -4097,9 +4337,7 @@ async fn a_removed_administrator_who_grants_herself_again_holds_no_seat() {
     .await
     .expect("indexed under her key");
 
-    // Passing it on through a step: an org coordinator grant on her old seat,
-    // then a second one resting on the first, which is not an admin grant.
-    let org = early.clone();
+    // Passing it on through a coordinator grant on her old seat.
     let step = forge_entry(
         &conductors[at],
         &mallory,
@@ -4108,39 +4346,16 @@ async fn a_removed_administrator_who_grants_herself_again_holds_no_seat() {
         RoleGrant {
             role: "org_coordinator".to_string(),
             holder: m.clone(),
-            scope: Some(org.clone()),
+            scope: Some(early.clone()),
             authority: Authority::Grant(seats[2].clone()),
         },
     )
-    .await
-    .expect("an org coordinator grant on her old seat is written");
-    let passed = forge_entry(
-        &conductors[at],
-        &mallory,
-        administration,
-        ROLE_GRANT,
-        RoleGrant {
-            role: "org_coordinator".to_string(),
-            holder: m.clone(),
-            scope: Some(org.clone()),
-            authority: Authority::Grant(step.clone()),
-        },
-    )
-    .await
-    .expect("and one resting on it");
-    for grant in [&step, &passed] {
-        forge_link(
-            &conductors[at],
-            &mallory,
-            m.clone().into(),
-            grant.clone().into(),
-            administration,
-            AGENT_GRANTS_LINK,
-            grant.get_raw_39().to_vec(),
-        )
-        .await
-        .expect("indexed under her key");
-    }
+    .await;
+    refused(
+        &step,
+        "scope is an organisation's claim",
+        "a coordinator grant on her old seat, for something that is not an organisation",
+    );
 
     // Taking away: a revocation of Bob's seat, and one of the grant she gave Alice.
     let unseat = forge_entry(
@@ -4192,14 +4407,6 @@ async fn a_removed_administrator_who_grants_herself_again_holds_no_seat() {
         )
         .await;
     assert_eq!(participates, None, "no grant she made after the cut-off lets her act");
-    let dissolves: Option<ActionHash> = conductors[0]
-        .call(
-            &alice.zome("administration"),
-            "can",
-            serde_json::json!({ "agent": m, "ability": "Dissolve", "scope": org }),
-        )
-        .await;
-    assert_eq!(dissolves, None, "nor does one resting on such a grant");
     let alices: Vec<Record> = conductors[1]
         .call(&bob.zome("administration"), "get_agent_grants", a.clone())
         .await;
@@ -4487,7 +4694,7 @@ async fn latest(conductor: &SweetConductor, cell: &SweetCell) -> LatestAdminList
         .await
 }
 
-/// An admin list, signed by each `(conductor holding the key, signer)`.
+/// A network admin list, signed by each `(conductor holding the key, signer)`.
 async fn admin_list(
     signers: &[(&SweetConductor, &AgentPubKey)],
     dna: &DnaHash,
@@ -4496,10 +4703,23 @@ async fn admin_list(
     removed: Vec<CutOff>,
     previous: Option<ActionHash>,
 ) -> AdminList {
+    scoped_list(signers, dna, None, number, members, removed, previous).await
+}
+
+/// A list in a scope: the network's for `None`, an organisation's coordinators for its hash.
+async fn scoped_list(
+    signers: &[(&SweetConductor, &AgentPubKey)],
+    dna: &DnaHash,
+    scope: Option<ActionHash>,
+    number: u32,
+    members: Vec<AgentPubKey>,
+    removed: Vec<CutOff>,
+    previous: Option<ActionHash>,
+) -> AdminList {
     let body = AdminListBody {
         dna_hash: dna.clone(),
         purpose: ADMIN_LIST_PURPOSE.to_string(),
-        scope: None,
+        scope: scope.clone(),
         number,
         members: members.clone(),
         removed: removed.clone(),
@@ -4517,7 +4737,7 @@ async fn admin_list(
     }
     // A list carries its signatures in key order.
     signatures.sort_by(|x, y| x.key.cmp(&y.key));
-    AdminList { scope: None, number, members, removed, previous, signatures }
+    AdminList { scope, number, members, removed, previous, signatures }
 }
 
 async fn publish_list(conductor: &SweetConductor, cell: &SweetCell, list: AdminList) -> Result<ActionHash, String> {
@@ -4530,8 +4750,43 @@ async fn publish_list(conductor: &SweetConductor, cell: &SweetCell, list: AdminL
 
 async fn unseated(conductor: &SweetConductor, cell: &SweetCell) -> Vec<(AgentPubKey, Unseated)> {
     conductor
-        .call(&cell.zome("administration"), "named_but_unseated", ())
+        .call(&cell.zome("administration"), "named_but_unseated", None::<ActionHash>)
         .await
+}
+
+async fn coordinates(conductor: &SweetConductor, cell: &SweetCell, agent: &AgentPubKey, organization: &ActionHash) -> bool {
+    conductor
+        .call(
+            &cell.zome("administration"),
+            "holds_coordinator_seat",
+            serde_json::json!({ "agent": agent, "organization": organization }),
+        )
+        .await
+}
+
+async fn latest_of(conductor: &SweetConductor, cell: &SweetCell, organization: &ActionHash) -> LatestAdminList {
+    conductor
+        .call(&cell.zome("administration"), "latest_list_of", Some(organization.clone()))
+        .await
+}
+
+/// `cell` creates an organisation whose claim carries `keys` and `quorum`, through the app.
+async fn claim_organization(
+    conductor: &SweetConductor,
+    cell: &SweetCell,
+    name: &str,
+    keys: Option<Vec<AgentPubKey>>,
+    quorum: Option<u8>,
+) -> Result<ActionHash, String> {
+    let mut input = sample_organization(name);
+    input.founding_keys = keys;
+    input.founding_quorum = quorum;
+    reason(
+        conductor
+            .call_fallible::<_, Record>(&cell.zome("users_organizations"), "create_organization", input)
+            .await,
+    )
+    .map(|record| record.action_address().clone())
 }
 
 async fn seated(conductor: &SweetConductor, cell: &SweetCell, agent: &AgentPubKey) -> bool {

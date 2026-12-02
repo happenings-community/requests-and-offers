@@ -213,6 +213,8 @@ pub fn validate_admin_list(list: &AdminList) -> ExternResult<ValidateCallbackRes
         if previous.number.checked_add(1) != Some(list.number) {
           return invalid(GrantValidationError::ListNotNext);
         }
+        // Unreachable while only the network's lists exist (`ListScopeNotYet`); kept for
+        // when an organisation's do.
         if previous.scope != list.scope {
           return invalid(GrantValidationError::ListScopeChanged);
         }
@@ -295,10 +297,11 @@ pub fn validate_admin_list(list: &AdminList) -> ExternResult<ValidateCallbackRes
   Ok(ValidateCallbackResult::Valid)
 }
 
-/// A link to an admin list is indexed under the list it follows: the fixed anchor for a
-/// first list, otherwise the content hash of the list it names, so every copy of that
-/// list, whatever its signatures, shares one index. Its author is the list's author, and its tag says truly whether the
-/// founders' quorum signed the list, and what its entry and its content hash to.
+/// A link to an admin list is indexed under the list it follows: its scope's base for a
+/// first list (`first_lists_base`), otherwise the content hash of the list it names, so
+/// every copy of that list, whatever its signatures, shares one index. Its author is the
+/// list's author, and its tag says truly whether the founders' quorum signed the list,
+/// and what its entry and its content hash to.
 pub fn validate_admin_list_link(
   link_author: &AgentPubKey,
   base: &AnyLinkableHash,

@@ -3398,17 +3398,19 @@ async fn a_quorum_of_founding_keys_signs_list_0_and_one_key_seats_nobody() {
 /// A rival list 1, signed by Alice and Bob (a majority of list 0), names Bob
 /// and Mallory: the founders signed the other, so the rival is never read.
 /// Mallory's seat on the rival, written with her modified client, is valid and
-/// counts for nothing, though the latest list names her; her seat on the
-/// founders' list 1 counts. The founders' list 2 then drops her, with a
-/// cut-off. A fresh seat on list 1, which still names her, is valid and counts
-/// for nothing: the latest list does not name her, which is the work the old
-/// founding seat's expiry and first-write rule did. Last, holding an old seat,
-/// she writes herself an admin grant on it: refused.
+/// counts for nothing, though the latest list names her; so does a member
+/// grant she writes herself resting on it. Her seat on the founders' list 1
+/// counts. The founders' list 2 then drops her, with a cut-off, and she holds
+/// no seat; a fresh seat on list 1, which still names her, is valid and counts
+/// for nothing either. Last, holding an old seat, she writes herself an admin
+/// grant on it: refused.
 ///
 /// **To make it go red:** in `zomes/coordinator/administration/src/grants.rs`,
 /// make `cites_the_line` return `Ok(true)` at the top: her seat on the rival
-/// counts. Or make `seat_allowed_in` return `true` once the chain is sound: her
-/// fresh seat on list 1 counts. Or, in `zomes/integrity/administration/src/grants.rs`,
+/// counts. Or take `cites_the_line` out of `stands_on_its_authority`: the
+/// member grant resting on the rival seat lets her participate. Or make
+/// `seat_allowed_in` return `true` once the chain is sound: after list 2 drops
+/// her she still holds a seat. Or, in `zomes/integrity/administration/src/grants.rs`,
 /// take out the `AdminSeatedByList` check under `Authority::Grant`: her admin
 /// grant on her old seat is written. (Alice's grant is refused by the app
 /// before validation sees it.)
@@ -3498,6 +3500,36 @@ async fn a_seat_rests_on_a_list_on_the_line_that_names_its_holder() {
         "a seat on a list nobody follows counts for nothing, though the latest list names her"
     );
 
+    // A member grant she writes herself, resting on that seat.
+    let administration = zome_index(&conductors[at], &mallory, "administration_integrity").await;
+    let resting = forge_entry(
+        &conductors[at],
+        &mallory,
+        administration,
+        ROLE_GRANT,
+        RoleGrant {
+            role: "member".to_string(),
+            holder: m.clone(),
+            scope: None,
+            authority: Authority::Grant(off_line.clone()),
+        },
+    )
+    .await
+    .expect("validation accepts a member grant resting on a valid seat");
+    index_under_mallory(&conductors, &mallory, &resting).await;
+    await_consistency_s(60, [alice, bob, &mallory]).await.unwrap();
+    let participates: Option<ActionHash> = conductors[0]
+        .call(
+            &alice.zome("administration"),
+            "can",
+            serde_json::json!({ "agent": m, "ability": "Participate", "scope": null }),
+        )
+        .await;
+    assert_eq!(
+        participates, None,
+        "a grant resting on a seat off the line does not stand"
+    );
+
     // Her seat on the founders' list 1 counts.
     let on_line = take_seat(&conductors[at], &mallory, &list1)
         .await
@@ -3539,7 +3571,6 @@ async fn a_seat_rests_on_a_list_on_the_line_that_names_its_holder() {
     assert!(seated(&conductors[1], bob, &b).await, "Bob holds his");
 
     // Holding an old seat, she writes herself an admin grant on it.
-    let administration = zome_index(&conductors[at], &mallory, "administration_integrity").await;
     let by_her = forge_entry(
         &conductors[at],
         &mallory,

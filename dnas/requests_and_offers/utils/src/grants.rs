@@ -47,7 +47,8 @@ pub const ADMIN_LIST_ENTRY_INDEX: u8 = 3;
 /// `Status.status_type`, so the schema does not change when a role is added.
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Role {
-  /// Configures and runs the network. Granted by the progenitor key or an admin.
+  /// Configures and runs the network. Granted by the progenitor key or an admin; on a
+  /// network founded by a quorum of keys, seated by an admin list alone (spike for #616).
   Admin,
   /// Supports members and handles cases. Granted by an admin or a steward.
   Steward,
@@ -197,46 +198,6 @@ pub fn list_role(scope: &Option<ActionHash>) -> Role {
 pub struct FounderSignature {
   pub key: AgentPubKey,
   pub signature: Signature,
-}
-
-/// Whether `signatures` carry at least `quorum` distinct founding keys that each signed.
-/// A key outside `keys`, a repeated key, or a signature that does not verify counts for
-/// nothing. `verifies` checks one signature over the body; on the network it is
-/// `verify_signature`, in a unit test any stand-in.
-pub fn quorum_met(
-  keys: &[AgentPubKey],
-  quorum: u8,
-  signatures: &[FounderSignature],
-  mut verifies: impl FnMut(&AgentPubKey, &Signature) -> ExternResult<bool>,
-) -> ExternResult<Result<(), GrantValidationError>> {
-  // Bounded: a list longer than the keys is refused before any signature is checked,
-  // so one entry cannot make every validator run thousands of verifications.
-  if signatures.len() > keys.len() {
-    return Ok(Err(GrantValidationError::TooManySignatures {
-      got: signatures.len(),
-      keys: keys.len(),
-    }));
-  }
-  let mut counted: Vec<&AgentPubKey> = Vec::new();
-  for s in signatures {
-    if counted.len() >= quorum as usize {
-      break;
-    }
-    if !keys.contains(&s.key) || counted.contains(&&s.key) {
-      continue;
-    }
-    if verifies(&s.key, &s.signature)? {
-      counted.push(&s.key);
-    }
-  }
-  if counted.len() >= quorum as usize {
-    Ok(Ok(()))
-  } else {
-    Ok(Err(GrantValidationError::BelowQuorum {
-      got: counted.len(),
-      needed: quorum,
-    }))
-  }
 }
 
 /// One agent holding one role in one scope, and what authorised it.
@@ -838,70 +799,5 @@ mod majority_tests {
     assert_eq!(majority(3), 2);
     assert_eq!(majority(4), 3);
     assert_eq!(majority(5), 3);
-  }
-}
-
-#[cfg(test)]
-mod quorum_tests {
-  use super::*;
-
-  fn key(n: u8) -> AgentPubKey {
-    AgentPubKey::from_raw_32(vec![n; 32])
-  }
-
-  /// A stand-in signature: one that "verifies" carries its signer's byte.
-  fn signed_by(n: u8) -> Signature {
-    Signature([n; 64])
-  }
-
-  fn by(key_n: u8, sig_n: u8) -> FounderSignature {
-    FounderSignature {
-      key: key(key_n),
-      signature: signed_by(sig_n),
-    }
-  }
-
-  fn verdict(signatures: &[FounderSignature]) -> Result<(), GrantValidationError> {
-    let keys = [key(1), key(2), key(3)];
-    quorum_met(&keys, 2, signatures, |k, s| Ok(s.0[0] == k.get_raw_32()[0])).unwrap()
-  }
-
-  #[test]
-  fn two_of_three_founding_keys_seat_an_administrator() {
-    assert_eq!(verdict(&[by(1, 1), by(3, 3)]), Ok(()));
-    assert_eq!(verdict(&[by(1, 1), by(2, 2), by(3, 3)]), Ok(()));
-  }
-
-  #[test]
-  fn one_key_seats_nobody_however_it_is_dressed() {
-    let one = GrantValidationError::BelowQuorum { got: 1, needed: 2 };
-    let none = GrantValidationError::BelowQuorum { got: 0, needed: 2 };
-    // One founding key.
-    assert_eq!(verdict(&[by(1, 1)]), Err(one.clone()));
-    // The same key twice.
-    assert_eq!(verdict(&[by(1, 1), by(1, 1)]), Err(one.clone()));
-    // One founding key and a key that is not a founder's.
-    assert_eq!(verdict(&[by(1, 1), by(9, 9)]), Err(one.clone()));
-    // One founding key and a second founder named with a signature that does not verify.
-    assert_eq!(verdict(&[by(1, 1), by(2, 1)]), Err(one));
-    // Nothing at all.
-    assert_eq!(verdict(&[]), Err(none));
-  }
-
-  #[test]
-  fn a_list_longer_than_the_keys_is_refused_before_any_check() {
-    let mut checked = 0;
-    let keys = [key(1), key(2), key(3)];
-    let long = [by(1, 1), by(2, 2), by(3, 3), by(1, 1)];
-    let outcome = quorum_met(&keys, 2, &long, |_, _| {
-      checked += 1;
-      Ok(true)
-    })
-    .unwrap();
-    assert_eq!(
-      outcome,
-      Err(GrantValidationError::TooManySignatures { got: 4, keys: 3 })
-    );
-    assert_eq!(checked, 0);
   }
 }

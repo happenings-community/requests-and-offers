@@ -22,12 +22,13 @@ use crate::errors::CommonError;
 #[serde(deny_unknown_fields)]
 pub struct DnaProperties {
   pub progenitor_pubkey: Option<String>,
-  /// Spike for #616: the network's founding keys, as `uhCAk...` strings. When set, the
-  /// first administrators are seated by a quorum of these keys' signatures
-  /// (`Authority::Founders`), and the single-key root (`Authority::Progenitor`) is closed.
+  /// Spike for #616: the network's founding keys, as `uhCAk...` strings. When set, a
+  /// quorum of these keys signs the first admin list, administrators take their seats on
+  /// the lists (`Authority::List`), and the single-key root (`Authority::Progenitor`) is
+  /// closed.
   #[serde(default)]
   pub founding_keys: Option<Vec<String>>,
-  /// How many distinct founding keys must sign a founding grant.
+  /// How many distinct founding keys must sign an admin list for it to carry their authority.
   #[serde(default)]
   pub founding_quorum: Option<u8>,
 }

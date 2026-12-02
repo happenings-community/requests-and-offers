@@ -97,7 +97,9 @@ fn revocation_stands(lists: &mut Option<Followed>, revocation: &ActionHash) -> E
     return Ok(false);
   }
   if authority.parsed_role() == Ok(Role::Admin) {
-    return act_stands_in(loaded(lists)?, revocation);
+    return Ok(
+      cites_the_line(loaded(lists)?, &authority)? && act_stands_in(loaded(lists)?, revocation)?,
+    );
   }
   Ok(true)
 }
@@ -251,7 +253,7 @@ pub fn can_local(
   // On a founded network (spike for #616) an admin grant counts only while its holder
   // holds a seat (`seat_allowed_in`), and a grant counts only while what it rests on
   // stands (`stands_on_its_authority`). The lists are read once, and only when a check
-  // needs them: a grant resting on the founders' authority needs none.
+  // needs them: a grant whose chain reaches no administrator needs none.
   let founded = DnaProperties::get_founding_quorum()?.is_some();
   let mut lists: Option<Followed> = None;
   let mut seat: Option<bool> = None;
@@ -265,6 +267,8 @@ pub fn can_local(
     if !founded {
       return Ok(Some(hash));
     }
+    // Spike for #616: only the network's lists exist yet. When an organisation's do, its
+    // coordinators' seats need the same two checks against that organisation's line.
     if role == Role::Admin {
       let allowed = match seat {
         Some(allowed) => allowed,
@@ -299,7 +303,11 @@ pub fn require(ability: Ability, scope: Option<ActionHash>) -> ExternResult<Acti
 /// no key is configured, to any caller while no agent holds a live admin grant:
 /// the bootstrap `add_administrator` has always had, which the app reaches only
 /// through `claim_first_administrator` since #600.
-pub fn authority_for(role: Role, scope: &Option<ActionHash>, holder: &AgentPubKey) -> ExternResult<Authority> {
+pub fn authority_for(
+  role: Role,
+  scope: &Option<ActionHash>,
+  holder: &AgentPubKey,
+) -> ExternResult<Authority> {
   // On a founded network (spike for #616) an administrator takes a seat on a list
   // (`take_seat`); validation refuses an admin grant written by anyone else.
   if role == Role::Admin && DnaProperties::get_founding_quorum()?.is_some() {
@@ -310,9 +318,7 @@ pub fn authority_for(role: Role, scope: &Option<ActionHash>, holder: &AgentPubKe
     return Ok(Authority::Grant(grant));
   }
   if role == Role::Admin {
-    // A founded network (spike for #616) is keyed too: its root is the founders' quorum.
-    let progenitor_configured = DnaProperties::get_progenitor_pubkey()?.is_some()
-      || DnaProperties::get_founding_quorum()?.is_some();
+    let progenitor_configured = DnaProperties::get_progenitor_pubkey()?.is_some();
     let bootstrap = !progenitor_configured && live_administrators()?.is_empty();
     if utils::check_if_progenitor()? || bootstrap {
       let body = GrantBody {
@@ -468,12 +474,13 @@ pub fn get_all_grants_for_role(role: Role) -> ExternResult<Vec<Record>> {
 
 /// Spike for #616: the caller takes the seat an admin list offers them, by writing their
 /// own grant citing it. The list is the invitation and the grant the acceptance; nobody
-/// else can write it. Refused here, before anything is written, unless the list names the
-/// caller and is the latest of its scope: validation would accept a seat on an older list
-/// that names them, but the read side would not count it.
+/// else can write it. The app offers only the latest list, and only if it names the
+/// caller. Validation alone would accept a seat on any list that names them; the read side
+/// counts it while that list is on the line and the latest list names them too.
 #[hdk_extern]
 pub fn take_seat(list_hash: ActionHash) -> ExternResult<ActionHash> {
   let me = my_pubkey()?;
+  // Read by shape only: if the record is not an admin list, validation refuses the seat.
   let list = get(list_hash.clone(), GetOptions::network())?
     .and_then(|record| record.entry().to_app_option::<AdminList>().ok().flatten())
     .ok_or(CommonError::RecordNotFound("the admin list".to_string()))?;
@@ -538,6 +545,8 @@ fn cites_the_line(lists: &Followed, grant: &RoleGrant) -> ExternResult<bool> {
   let Authority::List(cited) = &grant.authority else {
     return Ok(false);
   };
+  // Read by shape only: a seat passed validation, which checked the cited record is an
+  // admin list (`load_admin_list`).
   let Some(record) = get(cited.clone(), GetOptions::default())? else {
     return Ok(false);
   };
@@ -572,7 +581,9 @@ fn stands_on_its_authority(
     let Ok(above) = grant_at(parent) else {
       return Ok(false);
     };
-    if above.parsed_role() == Ok(Role::Admin) && !act_stands_in(loaded(lists)?, &at)? {
+    if above.parsed_role() == Ok(Role::Admin)
+      && (!cites_the_line(loaded(lists)?, &above)? || !act_stands_in(loaded(lists)?, &at)?)
+    {
       return Ok(false);
     }
     at = parent.clone();
@@ -594,7 +605,7 @@ fn loaded(lists: &mut Option<Followed>) -> ExternResult<&Followed> {
 /// Where the admin lists stand (spike for #616).
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
 pub enum LatestAdminList {
-  /// No list yet: the grants alone decide, as before lists.
+  /// No list yet. On a founded network nobody holds a seat until list 0 exists.
   NoneYet,
   One {
     hash: ActionHash,

@@ -3689,8 +3689,8 @@ async fn a_seat_rests_on_a_list_on_the_line_that_names_its_holder() {
 /// grant. The founders' list 1 adds Mallory, and Bob, whom the organisation
 /// asks for help; Bob takes his seat and edits it. Mallory takes hers; her
 /// modified client then tries a coordinator grant on it and a revocation of
-/// Alice's seat, both refused. The founders' list 2 drops both with a cut-off
-/// for Mallory: she coordinates nothing, and Bob's next edit is refused.
+/// Alice's seat, both refused. The founders' list 2 drops both, each with a
+/// cut-off: she coordinates nothing, and Bob's next edit is refused.
 ///
 /// A second organisation, with founding keys of its own, keeps its own line:
 /// its list 0 names Alice too, which is a different list from the first's
@@ -3959,12 +3959,26 @@ async fn an_organisations_coordinators_sit_on_its_own_lists() {
     .await;
     refused(&unseat, "by its lists", "Mallory revoking Alice's seat");
 
-    // List 2 drops her, with a cut-off.
+    // List 2 drops her and Bob, each with a cut-off: every list records one for each
+    // member it drops (`RemovalNeedsCutOff`).
     let cut: CutOff = conductors[0]
         .call::<_, Option<CutOff>>(&alice.zome("administration"), "cut_off_for", m.clone())
         .await
         .expect("Alice sees how far Mallory's chain has reached");
-    let list2 = scoped_list(&org_founders, &dna, Some(org.clone()), 2, vec![a.clone()], vec![cut], Some(list1.clone())).await;
+    let bobs_cut: CutOff = conductors[0]
+        .call::<_, Option<CutOff>>(&alice.zome("administration"), "cut_off_for", b.clone())
+        .await
+        .expect("Alice sees how far Bob's chain has reached");
+    let list2 = scoped_list(
+        &org_founders,
+        &dna,
+        Some(org.clone()),
+        2,
+        vec![a.clone()],
+        vec![cut, bobs_cut],
+        Some(list1.clone()),
+    )
+    .await;
     publish_list(&conductors[0], alice, list2).await.expect("the founders' list 2");
     await_consistency_s(60, [alice, bob, &mallory]).await.unwrap();
     assert!(!coordinates(&conductors[1], bob, &m, &org).await, "dropped, Mallory coordinates nothing");

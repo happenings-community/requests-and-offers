@@ -259,7 +259,7 @@ pub fn validate(op: Op) -> ExternResult<ValidateCallbackResult> {
         LinkTypes::AllGrants => validate_grant_index_link(author, base, target, tag, false),
         LinkTypes::GrantRevocations => validate_grant_revocation_link(author, base, target),
         LinkTypes::EntityStatus => validate_create_link_entity_status(author, target),
-        LinkTypes::AcceptedEntity => validate_create_link_accepted_entity(author, tag),
+        LinkTypes::AcceptedEntity => validate_create_link_accepted_entity(author, target, tag),
         LinkTypes::StatusUpdates => validate_create_link_status_updates(
           action.clone(),
           base.clone(),

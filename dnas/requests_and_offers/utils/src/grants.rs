@@ -745,6 +745,51 @@ pub fn grant_from_tag(tag: &LinkTag) -> Result<ActionHash, GrantValidationError>
   ActionHash::try_from_raw_39(tag.0.clone()).map_err(|_| GrantValidationError::TagCarriesNoGrant)
 }
 
+/// An accepted-index link's tag (spike for #616): the accepting grant, then, for an
+/// organisation, the record the acceptance approved. Readers show that record as the
+/// organisation's last edit made without a grant: after acceptance, its creator edits
+/// only through a seat on its lists (Sam, 3 December).
+pub fn accepted_tag(grant: &ActionHash, approved: Option<&ActionHash>) -> LinkTag {
+  let mut bytes = grant.get_raw_39().to_vec();
+  if let Some(approved) = approved {
+    bytes.extend_from_slice(approved.get_raw_39());
+  }
+  LinkTag::new(bytes)
+}
+
+/// The grant and, if there is one, the approved record an accepted-index tag carries.
+pub fn accepted_from_tag(
+  tag: &LinkTag,
+) -> Result<(ActionHash, Option<ActionHash>), GrantValidationError> {
+  let bytes = &tag.0;
+  let hash = |part: &[u8]| {
+    ActionHash::try_from_raw_39(part.to_vec()).map_err(|_| GrantValidationError::TagCarriesNoGrant)
+  };
+  match bytes.len() {
+    39 => Ok((hash(bytes)?, None)),
+    78 => Ok((hash(&bytes[..39])?, Some(hash(&bytes[39..])?))),
+    _ => Err(GrantValidationError::TagCarriesNoGrant),
+  }
+}
+
+/// Whether an organisation counts as accepted, and the records its standing acceptances
+/// approved (spike for #616).
+#[derive(Serialize, Deserialize, Debug, Clone, Default)]
+pub struct OrganizationAcceptance {
+  pub accepted: bool,
+  pub approved: Vec<ActionHash>,
+}
+
+/// Input to the administration coordinator's `organization_edit_stands`: an edit of an
+/// organisation with lists, its author, and the grant it rests on.
+#[derive(Serialize, Deserialize, Debug, Clone)]
+pub struct OrganizationEditInput {
+  pub organization: ActionHash,
+  pub edit: ActionHash,
+  pub author: AgentPubKey,
+  pub grant: ActionHash,
+}
+
 /// Input to the administration coordinator's `revoke_roles_of`.
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct RevokeRolesOfInput {

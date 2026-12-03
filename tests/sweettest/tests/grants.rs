@@ -3690,7 +3690,11 @@ async fn a_seat_rests_on_a_list_on_the_line_that_names_its_holder() {
 /// asks for help; Bob takes his seat and edits it. Mallory takes hers; her
 /// modified client then tries a coordinator grant on it and a revocation of
 /// Alice's seat, both refused. The founders' list 2 drops both, each with a
-/// cut-off: she coordinates nothing, and Bob's next edit is refused.
+/// cut-off: she coordinates nothing, and Bob's next edit is refused. Readers
+/// pass over two edits validation cannot refuse (Sam, 3 December): Mallory's
+/// on her dropped seat, and, once her own organisation is accepted, her edit
+/// of it without a grant; they show what administrators approved. An
+/// acceptance naming another entity's record as approved is refused.
 ///
 /// A second organisation, with founding keys of its own, keeps its own line:
 /// its list 0 names Alice too, which is a different list from the first's
@@ -3723,7 +3727,11 @@ async fn a_seat_rests_on_a_list_on_the_line_that_names_its_holder() {
 /// is written on the status route. Or, in `require_coordinate`, always ask for
 /// `Coordinate`: the app lets Bob's edit as an administrator through, and
 /// validation refuses it with "an administrator moderates it only" instead of
-/// the app's "Not a coordinator".
+/// the app's "Not a coordinator". Or, in `standing_edits`, count every edit
+/// without a grant: Mallory's edit after acceptance is shown. Or count every
+/// edit with a grant: her edit on a dropped seat is shown. Or, in
+/// `validate_create_link_accepted_entity`, skip the approved record's check:
+/// the acceptance naming her profile is written.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_organisations_coordinators_sit_on_its_own_lists() {
     let (conductors, cells, mallory, founding) = setup_a_founded_network(2, 3, 2).await;
@@ -3830,6 +3838,25 @@ async fn an_organisations_coordinators_sit_on_its_own_lists() {
         .expect("Bob's acceptance is in the index")
         .base
         .clone();
+    // An acceptance names the record it approved, and that record must be the
+    // organisation's: Mallory, a live administrator, names her user profile instead.
+    let mut naming_another = mallorys_admin_seat.get_raw_39().to_vec();
+    naming_another.extend_from_slice(mallorys_user.get_raw_39());
+    let approving_another = forge_link(
+        &conductors[at],
+        &mallory,
+        accepted_index.clone(),
+        org.clone().into(),
+        zome_index(&conductors[at], &mallory, "administration_integrity").await,
+        ACCEPTED_ENTITY_LINK,
+        naming_another,
+    )
+    .await;
+    refused(
+        &approving_another,
+        "a record of the entity it accepts",
+        "an acceptance naming another entity's record as approved",
+    );
 
     // Administrators moderate an organisation with lists and do not coordinate it
     // (ruling 20). Bob, a live administrator, is refused by the app; Mallory, live too,
@@ -3956,7 +3983,7 @@ async fn an_organisations_coordinators_sit_on_its_own_lists() {
         &mallory,
         administration,
         ROLE_REVOCATION,
-        RoleRevocation { grant: alices_seat, authority: her_seat, reason: "taken".to_string() },
+        RoleRevocation { grant: alices_seat, authority: her_seat.clone(), reason: "taken".to_string() },
     )
     .await;
     refused(&unseat, "by its lists", "Mallory revoking Alice's seat");
@@ -3989,6 +4016,67 @@ async fn an_organisations_coordinators_sit_on_its_own_lists() {
         "Bob editing once list 2 leaves him off",
     );
     assert!(coordinates(&conductors[1], bob, &a, &org).await, "Alice still coordinates it");
+
+    // Dropped, Mallory's modified client edits on her old seat. Validation cannot see
+    // that list 2 dropped her, so the edit is written; readers pass over it (Sam,
+    // 3 December).
+    let shown = latest_organization(&conductors[1], bob, &org).await;
+    let latest = latest_organization(&conductors[at], &mallory, &org).await;
+    forge_update(
+        &conductors[at],
+        &mallory,
+        latest.action_address(),
+        Organization {
+            name: "Mallory's now".to_string(),
+            grant: Some(her_seat.clone()),
+            ..organization_as_claimed(&latest)
+        },
+    )
+    .await
+    .expect("validation cannot see that a list dropped her, so the edit is written");
+    await_consistency_s(60, [alice, bob, &mallory]).await.unwrap();
+    assert_eq!(
+        latest_organization(&conductors[1], bob, &org).await.action_address(),
+        shown.action_address(),
+        "readers pass over an edit by a coordinator a list has dropped"
+    );
+
+    // A creator edits without a grant only until her organisation is accepted. Mallory
+    // claims one of her own and revises it as a proposal; once Bob accepts it, her
+    // modified client edits it again without a grant.
+    let her_key = SweetAgents::one(keys.keystore()).await;
+    let hers = claim_organization(&conductors[at], &mallory, "Mallory's", Some(vec![her_key]), Some(1))
+        .await
+        .expect("Mallory claims an organisation of her own");
+    let proposal = edit_as(&conductors[at], &mallory, &hers, "Mallory's, revised")
+        .await
+        .expect("before acceptance, her own edit needs no grant");
+    await_consistency_s(60, [alice, bob, &mallory]).await.unwrap();
+    assert_eq!(
+        latest_organization(&conductors[1], bob, &hers).await.action_address(),
+        proposal.action_address(),
+        "before acceptance, the creator's edit is shown"
+    );
+    accept_entity(&conductors[1], bob, ENTITY_ORGANIZATIONS, hers.clone()).await;
+    await_consistency_s(60, [alice, bob, &mallory]).await.unwrap();
+    forge_update(
+        &conductors[at],
+        &mallory,
+        proposal.action_address(),
+        Organization {
+            name: "Mallory's, after".to_string(),
+            grant: None,
+            ..organization_as_claimed(&proposal)
+        },
+    )
+    .await
+    .expect("validation cannot see the acceptance, so her edit without a grant is written");
+    await_consistency_s(60, [alice, bob, &mallory]).await.unwrap();
+    assert_eq!(
+        latest_organization(&conductors[1], bob, &hers).await.action_address(),
+        proposal.action_address(),
+        "after acceptance, readers show the record administrators approved, not the creator's later edit"
+    );
 
     // A second organisation keeps its own line.
     let mut other_keys = Vec::new();

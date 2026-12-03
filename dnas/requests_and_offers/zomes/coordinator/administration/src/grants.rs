@@ -15,9 +15,9 @@ use hdk::prelude::*;
 use utils::{
   errors::{AdministrationError, CommonError},
   grants::{
-    admin_list_tag, first_lists_base, founders_signed_list, founding_for, grant_covers,
-    grant_from_tag, grant_tag, list_role,
-    parse_admin_list_tag, Ability, AdminList, AdminListTag, Authority, CanInput, CutOff,
+    accepted_from_tag, admin_list_tag, first_lists_base, founders_signed_list, founding_for,
+    grant_covers, grant_tag, list_role, parse_admin_list_tag, OrganizationAcceptance,
+    OrganizationEditInput, Ability, AdminList, AdminListTag, Authority, CanInput, CutOff,
     GrantBody, GrantRoleInput, RevokeRolesOfInput, Role, RoleGrant, RoleRevocation,
   },
   DnaProperties,
@@ -379,12 +379,23 @@ fn seat_counts(
 /// status index the interface reads (`check_if_entity_is_accepted`) still counts any link,
 /// so a forged acceptance shows as accepted there while seating nobody.
 fn organization_accepted(lines: &mut Lines, organization: &ActionHash) -> ExternResult<bool> {
+  Ok(acceptance_of(lines, organization, true)?.accepted)
+}
+
+/// Whether an organisation is accepted, and the records its standing acceptances approved
+/// (`accepted_tag`). With `first_only`, stops at the first standing acceptance.
+fn acceptance_of(
+  lines: &mut Lines,
+  organization: &ActionHash,
+  first_only: bool,
+) -> ExternResult<OrganizationAcceptance> {
   let target: AnyLinkableHash = organization.clone().into();
+  let mut acceptance = OrganizationAcceptance::default();
   for link in crate::status::get_accepted_entities("organizations".to_string())? {
     if link.target != target {
       continue;
     }
-    let Ok(hash) = grant_from_tag(&link.tag) else {
+    let Ok((hash, approved)) = accepted_from_tag(&link.tag) else {
       continue;
     };
     let Ok(grant) = grant_at(&hash) else {
@@ -402,9 +413,48 @@ fn organization_accepted(lines: &mut Lines, organization: &ActionHash) -> Extern
     if !stands_on_its_authority(lines, &hash, &grant)? {
       continue;
     }
-    return Ok(true);
+    acceptance.accepted = true;
+    acceptance.approved.extend(approved);
+    if first_only {
+      break;
+    }
   }
-  Ok(false)
+  Ok(acceptance)
+}
+
+/// Whether an organisation counts as accepted, and the records its standing acceptances
+/// approved (spike for #616), for the organisation's readers.
+#[hdk_extern]
+pub fn organization_acceptance(organization: ActionHash) -> ExternResult<OrganizationAcceptance> {
+  acceptance_of(&mut Lines::default(), &organization, false)
+}
+
+/// Whether an edit of an organisation with lists stands on the grant it carries (spike
+/// for #616, Sam, 3 December): the grant is a coordinator seat for that organisation
+/// held by the edit's author, the seat cites the organisation's line, the edit stands as
+/// an act on that line, and the seat stands on its authority. Validation checks only
+/// that the grant is a coordinator grant for the organisation; it cannot see that a list
+/// has since dropped its holder, so readers ask this before they show an edit.
+#[hdk_extern]
+pub fn organization_edit_stands(input: OrganizationEditInput) -> ExternResult<bool> {
+  let mut lines = Lines::default();
+  let Ok(grant) = grant_at(&input.grant) else {
+    return Ok(false);
+  };
+  if grant.holder != input.author
+    || grant.scope.as_ref() != Some(&input.organization)
+    || !matches!(grant.parsed_role(), Ok(Role::OrgCoordinator))
+  {
+    return Ok(false);
+  }
+  let Some(scope) = lines.seat_scope(&grant)? else {
+    return Ok(false);
+  };
+  let line = lines.loaded(&scope)?;
+  if !cites_the_line(line, &grant)? || !act_stands_in(line, &input.edit)? {
+    return Ok(false);
+  }
+  stands_on_its_authority(&mut lines, &input.grant, &grant)
 }
 
 /// The agent's grant that covers an ability in a scope, or none.

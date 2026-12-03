@@ -5,7 +5,7 @@ use status::*;
 use utils::{
   errors::{CommonError, StatusError},
   find_original_action_hash, get_all_revisions_for_entry,
-  grants::{grant_tag, Ability, Authority, Role},
+  grants::{Ability, Authority, Role},
   resolve_chain_root, EntityActionHash, OriginalActionHash, PreviousActionHash,
 };
 
@@ -219,13 +219,32 @@ pub fn get_latest_status_for_entity(input: EntityActionHash) -> ExternResult<Opt
 pub fn create_accepted_entity_link(input: EntityActionHash) -> ExternResult<bool> {
   let grant = require(Ability::ChangeStatus, None)?;
   let path = Path::from(format!("{}.status.accepted", input.entity));
+  // An organisation's acceptance names the record it approved (spike for #616): readers
+  // show that record as its last edit made without a grant.
+  let approved = if input.entity == "organizations" {
+    approved_organization_record(&input.entity_original_action_hash.0)?
+  } else {
+    None
+  };
   create_link(
     path.path_entry_hash()?,
     input.entity_original_action_hash,
     LinkTypes::AcceptedEntity,
-    grant_tag(&grant),
+    utils::grants::accepted_tag(&grant, approved.as_ref()),
   )?;
   Ok(true)
+}
+
+/// The organisation's latest record as its readers show it now, for its acceptance to
+/// name. Read before the acceptance is written, while every edit its creator made
+/// without a grant still counts.
+fn approved_organization_record(organization: &ActionHash) -> ExternResult<Option<ActionHash>> {
+  let latest: Option<Record> = utils::external_local_call(
+    "get_latest_organization_record",
+    "users_organizations",
+    organization.clone(),
+  )?;
+  Ok(latest.map(|record| record.action_address().clone()))
 }
 
 /// Removes every `AcceptedEntity` link for the given entity, unregistering it from the

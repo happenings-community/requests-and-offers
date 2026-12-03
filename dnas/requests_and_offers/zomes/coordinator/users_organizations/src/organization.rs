@@ -4,7 +4,8 @@ use utils::{
   errors::{AdministrationError, CommonError, OrganizationsError, UsersError},
   external_local_call, find_original_action_hash,
   grants::{
-    can_i, grant_tag, require_grant, Ability, CanInput, GrantRoleInput, RevokeRolesOfInput, Role,
+    can_i, grant_tag, require_grant, Ability, CanInput, GrantRoleInput, OrganizationAcceptance,
+    OrganizationEditInput, RevokeRolesOfInput, Role,
   },
   resolve_chain_root, EntityActionHash, OriginalActionHash, OrganizationContactInput,
   OrganizationUserInput, PreviousActionHash,
@@ -148,10 +149,13 @@ pub fn get_latest_organization_record(
   let link_type_filter = LinkTypes::OrganizationUpdates
     .try_into_filter()
     .map_err(|e| CommonError::LinkError(e.to_string()))?;
-  let links = get_links(
+  let mut links = get_links(
     LinkQuery::new(original_action_hash.clone(), link_type_filter),
     GetStrategy::Network,
   )?;
+  if has_lists(&original_action_hash)? {
+    links = standing_edits(&original_action_hash, links)?;
+  }
   let latest_link = links
     .into_iter()
     .max_by(|link_a, link_b| link_a.timestamp.cmp(&link_b.timestamp));
@@ -164,6 +168,57 @@ pub fn get_latest_organization_record(
     None => original_action_hash.clone(),
   };
   get(latest_organization_hash, GetOptions::default())
+}
+
+/// The edits of an organisation with lists that its readers show (spike for #616, Sam,
+/// 3 December). Validation lets an organisation's creator edit without a grant at any
+/// time, and lets any coordinator grant for it carry an edit, because it can see neither
+/// acceptance nor the lists. So readers decide:
+/// - an edit without a grant (only its creator can write one) counts while the
+///   organisation is not accepted; once it is, only the record a standing acceptance
+///   approved counts (`accepted_tag`), so a creator, removed or not, edits from then on
+///   through a seat on its lists like anyone else;
+/// - an edit carrying a grant counts only if it stands on that grant
+///   (`organization_edit_stands`): a coordinator a list has dropped edits nothing after
+///   their cut-off, whatever their client writes.
+///
+/// An edit that does not count is still on the network and still valid; readers pass
+/// over it, and the latest record is chosen from the rest.
+fn standing_edits(organization: &ActionHash, links: Vec<Link>) -> ExternResult<Vec<Link>> {
+  if links.is_empty() {
+    return Ok(links);
+  }
+  let acceptance: OrganizationAcceptance =
+    external_local_call("organization_acceptance", "administration", organization.clone())?;
+  let mut standing = Vec::new();
+  for link in links {
+    let Some(edit) = link.target.clone().into_action_hash() else {
+      continue;
+    };
+    let Some(record) = get(edit.clone(), GetOptions::default())? else {
+      continue;
+    };
+    let Ok(Some(entry)) = record.entry().to_app_option::<Organization>() else {
+      continue;
+    };
+    let counts = match entry.grant {
+      None => !acceptance.accepted || acceptance.approved.contains(&edit),
+      Some(grant) => external_local_call(
+        "organization_edit_stands",
+        "administration",
+        OrganizationEditInput {
+          organization: organization.clone(),
+          edit: edit.clone(),
+          author: record.action().author().clone(),
+          grant,
+        },
+      )?,
+    };
+    if counts {
+      standing.push(link);
+    }
+  }
+  Ok(standing)
 }
 
 #[hdk_extern]

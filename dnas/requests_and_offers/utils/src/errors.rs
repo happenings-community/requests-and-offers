@@ -464,6 +464,9 @@ pub enum StatusValidationError {
   #[error("a status change is a role act: {0}")]
   ChangeIsRoleAct(String),
 
+  #[error("an acceptance's approved record is a record of the entity it accepts")]
+  ApprovedNotTheEntity,
+
   #[error("An EntityStatus link points at a status record")]
   EntityStatusLinkTarget,
 
@@ -1062,6 +1065,10 @@ mod validation_reason_tests {
     reads(
       StatusValidationError::UpdatesLinkDeleteRefused,
       "StatusUpdates links cannot be deleted",
+    );
+    reads(
+      StatusValidationError::ApprovedNotTheEntity,
+      "an acceptance's approved record is a record of the entity it accepts",
     );
   }
 

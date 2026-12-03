@@ -3678,7 +3678,7 @@ async fn a_seat_rests_on_a_list_on_the_line_that_names_its_holder() {
 /// own, two of three, made for it and not her own key. Its claim is fixed:
 /// a claim with no keys on a founded network is refused, as is one naming her
 /// own key; her edit that leaves the keys out keeps them, and an edit from
-/// Mallory's modified client that swaps them is refused.
+/// Mallory's modified client that swaps them, once she coordinates, is refused.
 ///
 /// The organisation's founders sign its list 0, naming Alice. She takes her
 /// seat at once, but it counts only once Bob accepts the organisation.
@@ -3712,7 +3712,8 @@ async fn a_seat_rests_on_a_list_on_the_line_that_names_its_holder() {
 /// grant is written. Or, in `utils/src/grants.rs`, leave `scope` out of
 /// `AdminList::content`: the second organisation's list 0 is read as a copy of
 /// the first's. Or, in `zomes/integrity/users_organizations/src/organization.rs`,
-/// take out the `FoundingKeysFixed` check: the edit that swaps the keys is written.
+/// take out the `FoundingKeysFixed` check: the seated coordinator's edit that swaps
+/// the keys is written.
 /// Or, in `update_organization`, stop carrying the claim over: the honest edit
 /// without the keys is refused. Or, in `utils/src/grants.rs`, make
 /// `check_coordinate` skip the role check: the edit on Mallory's
@@ -3790,29 +3791,9 @@ async fn an_organisations_coordinators_sit_on_its_own_lists() {
             )
             .await,
     );
-    let edited = edited.expect("an edit without the keys is written, with the claim's keys");
-    // Mallory's node needs Alice's edit before it can write an update of it.
-    await_consistency_s(60, [alice, bob, &mallory]).await.unwrap();
-    // Mallory's modified client swaps the keys in an edit.
-    let swapped = forge_update(
-        &conductors[at],
-        &mallory,
-        edited.action_address(),
-        Organization {
-            name: "Alice's".to_string(),
-            description: "Lorem ipsum dolor sit amet, consectetur adipiscing elit.".to_string(),
-            full_legal_name: "Organization Inc.".to_string(),
-            logo: None,
-            email: "abc@abc.com".to_string(),
-            urls: vec!["https://example.com".to_string()],
-            location: "here".to_string(),
-            grant: None,
-            founding_keys: Some(vec![m.clone()]),
-            founding_quorum: Some(1),
-        },
-    )
-    .await;
-    refused(&swapped, "fixed by its claim", "an edit that swaps the founding keys");
+    edited.expect("an edit without the keys is written, with the claim's keys");
+    // The edit swapping the keys comes later, from a seated coordinator, so that only
+    // the claim rule can refuse it.
 
     // List 0, and a seat that counts only once the organisation is accepted.
     let list0 = scoped_list(&org_founders, &dna, Some(org.clone()), 0, vec![a.clone()], vec![], None).await;
@@ -3928,6 +3909,28 @@ async fn an_organisations_coordinators_sit_on_its_own_lists() {
     edit_as(&conductors[1], bob, &org, "Bob's fix")
         .await
         .expect("seated on the organisation's list, Bob edits it");
+    // Seated, Mallory passes the coordinator check, so only the claim rule stands
+    // between her and swapping the keys (Aria's r19 S4: before she was seated, the
+    // coordinator check refused a swap too, so it could not show the claim rule alone).
+    await_consistency_s(60, [alice, bob, &mallory]).await.unwrap();
+    let latest = latest_organization(&conductors[at], &mallory, &org).await;
+    let swapped_as_coordinator = forge_update(
+        &conductors[at],
+        &mallory,
+        latest.action_address(),
+        Organization {
+            grant: Some(her_seat.clone()),
+            founding_keys: Some(vec![m.clone()]),
+            founding_quorum: Some(1),
+            ..organization_as_claimed(&latest)
+        },
+    )
+    .await;
+    refused(
+        &swapped_as_coordinator,
+        "fixed by its claim",
+        "a coordinator's edit that swaps the founding keys",
+    );
     let alices_seat = grant_over(&conductors[1], bob, &a, "Dissolve", &org)
         .await
         .expect("Alice's seat");

@@ -3721,7 +3721,9 @@ async fn a_seat_rests_on_a_list_on_the_line_that_names_its_holder() {
 /// `zomes/integrity/users_organizations/src/organization.rs`, take out the
 /// organisation-with-lists return in the membership rule: her membership link
 /// is written on the status route. Or, in `require_coordinate`, always ask for
-/// `Coordinate`: Bob's edit as an administrator is written.
+/// `Coordinate`: the app lets Bob's edit as an administrator through, and
+/// validation refuses it with "an administrator moderates it only" instead of
+/// the app's "Not a coordinator".
 #[tokio::test(flavor = "multi_thread")]
 async fn an_organisations_coordinators_sit_on_its_own_lists() {
     let (conductors, cells, mallory, founding) = setup_a_founded_network(2, 3, 2).await;

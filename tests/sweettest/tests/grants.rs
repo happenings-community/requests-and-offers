@@ -4022,7 +4022,7 @@ async fn an_organisations_coordinators_sit_on_its_own_lists() {
     // 3 December).
     let shown = latest_organization(&conductors[1], bob, &org).await;
     let latest = latest_organization(&conductors[at], &mallory, &org).await;
-    forge_update(
+    let ghost = forge_update(
         &conductors[at],
         &mallory,
         latest.action_address(),
@@ -4034,6 +4034,19 @@ async fn an_organisations_coordinators_sit_on_its_own_lists() {
     )
     .await
     .expect("validation cannot see that a list dropped her, so the edit is written");
+    // Readers find an organisation's edits by its update links, so her client writes one
+    // too (Aria, r22: without it no reader ever looks at the edit).
+    forge_link(
+        &conductors[at],
+        &mallory,
+        org.clone().into(),
+        ghost.into(),
+        users_organizations,
+        ORGANIZATION_UPDATES_LINK,
+        vec![],
+    )
+    .await
+    .expect("her update link for that edit is written");
     await_consistency_s(60, [alice, bob, &mallory]).await.unwrap();
     assert_eq!(
         latest_organization(&conductors[1], bob, &org).await.action_address(),
@@ -4059,7 +4072,7 @@ async fn an_organisations_coordinators_sit_on_its_own_lists() {
     );
     accept_entity(&conductors[1], bob, ENTITY_ORGANIZATIONS, hers.clone()).await;
     await_consistency_s(60, [alice, bob, &mallory]).await.unwrap();
-    forge_update(
+    let after = forge_update(
         &conductors[at],
         &mallory,
         proposal.action_address(),
@@ -4071,6 +4084,17 @@ async fn an_organisations_coordinators_sit_on_its_own_lists() {
     )
     .await
     .expect("validation cannot see the acceptance, so her edit without a grant is written");
+    forge_link(
+        &conductors[at],
+        &mallory,
+        hers.clone().into(),
+        after.into(),
+        users_organizations,
+        ORGANIZATION_UPDATES_LINK,
+        vec![],
+    )
+    .await
+    .expect("her update link for that edit is written");
     await_consistency_s(60, [alice, bob, &mallory]).await.unwrap();
     assert_eq!(
         latest_organization(&conductors[1], bob, &hers).await.action_address(),

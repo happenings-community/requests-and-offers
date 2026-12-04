@@ -86,7 +86,11 @@ fn register_as_network_administrator(user_hash: ActionHash) -> ExternResult<bool
 /// person makes, never a default.
 #[hdk_extern]
 pub fn can_claim_first_administrator(_: ()) -> ExternResult<bool> {
-  if DnaProperties::get_progenitor_pubkey()?.is_some() {
+  // Spike for #616: a network founded by a quorum seats its first administrators by
+  // `take_founding_seat`, never by the box.
+  if DnaProperties::get_progenitor_pubkey()?.is_some()
+    || DnaProperties::get_founding_quorum()?.is_some()
+  {
     return Ok(false);
   }
   // Asked of the grants, as `add_administrator` asks: the roster is an index anyone can
@@ -104,7 +108,9 @@ pub fn can_claim_first_administrator(_: ()) -> ExternResult<bool> {
 /// itself a root grant on a keyless network, which only a progenitor key does.
 #[hdk_extern]
 pub fn claim_first_administrator(_: ()) -> ExternResult<bool> {
-  if DnaProperties::get_progenitor_pubkey()?.is_some() {
+  if DnaProperties::get_progenitor_pubkey()?.is_some()
+    || DnaProperties::get_founding_quorum()?.is_some()
+  {
     return Err(UsersError::ProgenitorKeyConfigured.into());
   }
   let user_links = get_agent_user(agent_info()?.agent_initial_pubkey)?;

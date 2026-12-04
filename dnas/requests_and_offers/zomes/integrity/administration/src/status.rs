@@ -265,16 +265,33 @@ pub fn validate_create_link_entity_status(
 }
 
 /// An `AcceptedEntity` link is the accepted index itself, so it carries the admin or
-/// steward grant of the agent who wrote it, in its tag.
+/// steward grant of the agent who wrote it, in its tag. For an organisation the tag also
+/// names the record the acceptance approved, which must be a record of that organisation
+/// (`accepted_tag`).
 pub fn validate_create_link_accepted_entity(
   link_author: &AgentPubKey,
+  target: &AnyLinkableHash,
   tag: &LinkTag,
 ) -> ExternResult<ValidateCallbackResult> {
-  let grant = utils::grants::grant_from_tag(tag).ok();
-  match check_act(&grant, link_author, &Ability::ChangeStatus, &None)? {
-    Ok(_) => Ok(ValidateCallbackResult::Valid),
-    Err(reason) => invalid(StatusValidationError::AcceptedIndexWithoutGrant(reason.to_string())),
+  let (grant, approved) = match utils::grants::accepted_from_tag(tag) {
+    Ok((grant, approved)) => (Some(grant), approved),
+    Err(_) => (None, None),
+  };
+  if let Err(reason) = check_act(&grant, link_author, &Ability::ChangeStatus, &None)? {
+    return invalid(StatusValidationError::AcceptedIndexWithoutGrant(reason.to_string()));
   }
+  // The record an organisation's acceptance approved (spike for #616) is the entity
+  // itself or an update of it, so readers can trust it as the last edit without a grant.
+  if let Some(approved) = approved {
+    let of_the_entity = match utils::grants::chain_root(&approved)? {
+      Ok((root, _)) => AnyLinkableHash::from(root) == *target,
+      Err(_) => false,
+    };
+    if !of_the_entity {
+      return invalid(StatusValidationError::ApprovedNotTheEntity);
+    }
+  }
+  Ok(ValidateCallbackResult::Valid)
 }
 
 /// Validates a `Status` delete — always returns `Invalid`.

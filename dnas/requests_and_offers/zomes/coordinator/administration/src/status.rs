@@ -5,7 +5,7 @@ use status::*;
 use utils::{
   errors::{CommonError, StatusError},
   find_original_action_hash, get_all_revisions_for_entry,
-  grants::{grant_tag, Ability, Authority, Role},
+  grants::{Ability, Authority, Role},
   resolve_chain_root, EntityActionHash, OriginalActionHash, PreviousActionHash,
 };
 
@@ -219,17 +219,38 @@ pub fn get_latest_status_for_entity(input: EntityActionHash) -> ExternResult<Opt
 pub fn create_accepted_entity_link(input: EntityActionHash) -> ExternResult<bool> {
   let grant = require(Ability::ChangeStatus, None)?;
   let path = Path::from(format!("{}.status.accepted", input.entity));
+  // An organisation's acceptance names the record it approved (spike for #616): readers
+  // show that record as its last edit made without a grant.
+  let approved = if input.entity == "organizations" {
+    approved_organization_record(&input.entity_original_action_hash.0)?
+  } else {
+    None
+  };
   create_link(
     path.path_entry_hash()?,
     input.entity_original_action_hash,
     LinkTypes::AcceptedEntity,
-    grant_tag(&grant),
+    utils::grants::accepted_tag(&grant, approved.as_ref()),
   )?;
   Ok(true)
 }
 
-/// Removes the `AcceptedEntity` link for the given entity, unregistering it from the
-/// accepted-entity index. No-ops if no matching link is found.
+/// The organisation's latest record as its readers show it now, for its acceptance to
+/// name. Read before the acceptance is written, while every edit its creator made
+/// without a grant still counts.
+fn approved_organization_record(organization: &ActionHash) -> ExternResult<Option<ActionHash>> {
+  let latest: Option<Record> = utils::external_local_call(
+    "get_latest_organization_record",
+    "users_organizations",
+    organization.clone(),
+  )?;
+  Ok(latest.map(|record| record.action_address().clone()))
+}
+
+/// Removes every `AcceptedEntity` link for the given entity, unregistering it from the
+/// accepted-entity index: two administrators accepting at once, or a forged acceptance,
+/// leave more than one, and leaving one behind would keep the entity reading as accepted.
+/// No-ops if no matching link is found.
 pub fn delete_accepted_entity_link(input: EntityActionHash) -> ExternResult<bool> {
   let path = Path::from(format!("{}.status.accepted", input.entity));
   let link_type_filter = LinkTypes::AcceptedEntity
@@ -239,15 +260,9 @@ pub fn delete_accepted_entity_link(input: EntityActionHash) -> ExternResult<bool
     LinkQuery::new(path.path_entry_hash()?, link_type_filter),
     GetStrategy::Network,
   )?;
-  let link = links
-    .iter()
-    .find(|link| link.target == input.entity_original_action_hash.clone().into());
-
-  if let Some(link) = link {
-    delete_link(
-      ActionHash::from(link.clone().create_link_hash),
-      GetOptions::default(),
-    )?;
+  let target: AnyLinkableHash = input.entity_original_action_hash.clone().into();
+  for link in links.iter().filter(|link| link.target == target) {
+    delete_link(link.create_link_hash.clone(), GetOptions::default())?;
   }
 
   Ok(true)
@@ -671,6 +686,14 @@ fn revoke_member_grants(user: &ActionHash, status_type: &str) -> ExternResult<()
 /// revoked, means the first approval has already happened. Giving the role back is a
 /// coordinator's act, through `add_coordinator_to_organization`.
 fn approve_organization(organization: &ActionHash, authority: &ActionHash) -> ExternResult<()> {
+  // An organisation whose claim carries founding keys (spike for #616) seats its
+  // coordinators by its own lists: its founder takes a seat from list 0, which counts once
+  // the organisation is accepted. Its lists are the record of who coordinates it, so
+  // approval writes no grant and no link: who coordinates is read from the lists
+  // (`latest_list_of`, `holds_coordinator_seat`), not from links an approver wrote.
+  if matches!(utils::grants::founding_for(&Some(organization.clone()))?, Ok(Some(_))) {
+    return Ok(());
+  }
   let record = get(organization.clone(), GetOptions::default())?
     .ok_or_else(|| CommonError::RecordNotFound("organization".to_string()))?;
   let creator = record.action().author().clone();

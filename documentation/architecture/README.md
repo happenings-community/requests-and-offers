@@ -51,6 +51,8 @@ The progenitor is a regular, revocable administrator — no permanent elevated p
 
 For a full explanation including configuration, API reference, and test patterns, see [The Progenitor Pattern](../progenitor.md).
 
+A proposed successor for alpha 3, a root of founding keys with the network's governance declared before anyone joins, is set out in [Rooting and governing a network](ROOTING_AND_GOVERNANCE.md) (#616).
+
 ## hREA Integration
 
 The project integrates the hREA (Holochain Resource-Event-Agent) framework for Valueflows-based economic coordination. For details see [hREA Integration](hrea-integration.md).

@@ -367,6 +367,22 @@ fn validate_create_identity_link(
 }
 
 #[cfg(test)]
+mod entry_index_tests {
+  use crate::UnitEntryTypes;
+
+  /// `utils::grants::organization_founding` reads an organisation's claim only from an
+  /// entry of this zome at this index (spike for #616), so the constants there must match
+  /// the enum here.
+  #[test]
+  fn the_organisation_entry_index_validation_relies_on_is_right() {
+    assert_eq!(
+      UnitEntryTypes::Organization as u8,
+      utils::grants::ORGANIZATION_ENTRY_INDEX
+    );
+  }
+}
+
+#[cfg(test)]
 mod record_op_tests {
   //! A create or update reaches the DHT as two ops that go to different
   //! authorities, `CreateEntry` by entry hash and `CreateRecord` by action hash,
@@ -408,6 +424,8 @@ mod record_op_tests {
       urls: vec![],
       location: "Colchester".to_string(),
       grant: None,
+      founding_keys: None,
+      founding_quorum: None,
     }
     .try_into()
     .unwrap()

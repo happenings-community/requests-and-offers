@@ -43,6 +43,11 @@ pub struct Organization {
     pub location: String,
     #[serde(default)]
     pub grant: Option<ActionHash>,
+    /// Spike for #616: the organisation's claim.
+    #[serde(default)]
+    pub founding_keys: Option<Vec<AgentPubKey>>,
+    #[serde(default)]
+    pub founding_quorum: Option<u8>,
 }
 holochain_serialized_bytes::holochain_serial!(Organization);
 
@@ -67,6 +72,83 @@ holochain_serialized_bytes::holochain_serial!(Status);
 pub enum Authority {
     Progenitor { signature: Signature },
     Grant(ActionHash),
+    /// Spike for #616: a seat, written by its holder, citing an admin list that names them.
+    List(ActionHash),
+}
+
+/// Mirror of `FounderSignature` from `utils::grants` (spike for #616).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct FounderSignature {
+    pub key: AgentPubKey,
+    pub signature: Signature,
+}
+
+/// Mirror of `AdminList` from `utils::grants` (spike for #616).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct AdminList {
+    pub scope: Option<ActionHash>,
+    pub number: u32,
+    pub members: Vec<AgentPubKey>,
+    pub removed: Vec<CutOff>,
+    pub previous: Option<ActionHash>,
+    pub signatures: Vec<FounderSignature>,
+}
+
+/// Mirror of `CutOff` from `utils::grants` (spike for #616).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct CutOff {
+    pub agent: AgentPubKey,
+    pub seq: u32,
+    pub action: ActionHash,
+}
+
+/// Mirror of `AdminListBody` from `utils::grants` (spike for #616): what a list's
+/// signers sign.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct AdminListBody {
+    pub dna_hash: DnaHash,
+    pub purpose: String,
+    pub scope: Option<ActionHash>,
+    pub number: u32,
+    pub members: Vec<AgentPubKey>,
+    pub removed: Vec<CutOff>,
+    pub previous: Option<ActionHash>,
+}
+
+/// Mirror of `LatestAdminList` from the administration coordinator (spike for #616).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub enum LatestAdminList {
+    NoneYet,
+    One { hash: ActionHash, list: AdminList },
+    Contested { number: u32 },
+    TooMany,
+}
+
+/// Mirror of `Unseated` from the administration coordinator (spike for #616).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub enum Unseated {
+    NeverTookSeat,
+    DroppedEarlier,
+    ChainNotSound,
+    OrganizationNotAccepted,
+}
+
+/// Mirror of `utils::grants::ADMIN_LIST_PURPOSE`.
+pub const ADMIN_LIST_PURPOSE: &str = "requests-and-offers admin list";
+
+/// Mirror of `ChainStanding` from the administration coordinator (spike for #616).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ChainStanding {
+    pub forked: bool,
+    pub invalid: bool,
+    pub warrants: usize,
+}
+
+impl ChainStanding {
+    /// The read-side rule: a grant by this agent counts only if this is true.
+    pub fn sound(&self) -> bool {
+        !self.forked && !self.invalid && self.warrants == 0
+    }
 }
 
 /// Mirror of `RoleGrant` from `utils::grants`, registered in `administration_integrity`.
@@ -78,6 +160,15 @@ pub struct RoleGrant {
     pub authority: Authority,
 }
 holochain_serialized_bytes::holochain_serial!(RoleGrant);
+
+/// Mirror of `RoleRevocation` from `utils::grants`, registered in `administration_integrity`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct RoleRevocation {
+    pub grant: ActionHash,
+    pub authority: ActionHash,
+    pub reason: String,
+}
+holochain_serialized_bytes::holochain_serial!(RoleRevocation);
 
 /// Mirror of `GrantBody` from `utils::grants`: what the progenitor signs.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

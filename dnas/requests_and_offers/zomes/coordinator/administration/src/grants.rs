@@ -196,6 +196,8 @@ pub fn live_administrators() -> ExternResult<HashSet<AgentPubKey>> {
 /// [`write_grant`] writes both links for every grant and neither can be tombstoned;
 /// a granter with a modified client could write only one, and then the two disagree
 /// about the grant that granter wrote. A third index would have to keep the same pair.
+/// They also differ while a grant record is out of this node's reach: `holds_role`,
+/// through the lenient `can`, answers that the agent holds nothing, and this errors.
 #[hdk_extern]
 pub fn get_live_administrator_agents(_: ()) -> ExternResult<Vec<AgentPubKey>> {
   let mut agents: Vec<AgentPubKey> = live_administrators()?.into_iter().collect();

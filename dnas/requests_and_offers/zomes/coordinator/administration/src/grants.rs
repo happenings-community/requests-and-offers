@@ -122,15 +122,16 @@ fn grants_of(agent: &AgentPubKey, missing: Missing) -> ExternResult<Vec<(ActionH
 /// valid and is returned. That limit is stated in the spec.
 ///
 /// Fails with `RecordNotFound` if any unrevoked grant can't be fetched: this
-/// is the reader for revoking and for deciding whether to write a grant. The
-/// permission question uses [`held_grants_of`].
+/// is the reader for revoking and for deciding whether to write a grant
+/// (also through [`can_local_strict`]). The permission question uses
+/// [`held_grants_of`].
 pub fn live_grants_of(agent: &AgentPubKey) -> ExternResult<Vec<(ActionHash, RoleGrant)>> {
   grants_of(agent, Missing::Refuse)
 }
 
 /// As [`live_grants_of`], leaving out any grant whose record can't be fetched.
 ///
-/// For the permission question only ([`can_local`], and the interface's list).
+/// For the permission question only ([`can_local`] and `get_agent_grants`).
 /// Without it, one grant record out of this conductor's reach made every check
 /// the agent made fail with `RecordNotFound("grant")`, and the interface read
 /// that as having no profile (tester build, 4 December).
@@ -223,23 +224,42 @@ pub fn refuse_to_leave_no_administrator(leaving: &[AgentPubKey]) -> ExternResult
   Ok(())
 }
 
+/// The first of these grants that covers an ability in a scope.
+fn covering(
+  grants: Vec<(ActionHash, RoleGrant)>,
+  ability: &Ability,
+  scope: &Option<ActionHash>,
+) -> Option<ActionHash> {
+  grants.into_iter().find_map(|(hash, grant)| {
+    let role = grant.parsed_role().ok()?;
+    grant_covers(role, &grant.scope, ability, scope).then_some(hash)
+  })
+}
+
 /// The agent's grant that covers an ability in a scope, or none. The app's one
 /// permission question: every coordinator check asks this and attaches the
-/// answer to its write.
+/// answer to its write. Reads [`held_grants_of`], so a grant whose record
+/// can't be fetched counts as not held.
 pub fn can_local(
   agent: &AgentPubKey,
   ability: &Ability,
   scope: &Option<ActionHash>,
 ) -> ExternResult<Option<ActionHash>> {
-  for (hash, grant) in held_grants_of(agent)? {
-    let Ok(role) = grant.parsed_role() else {
-      continue;
-    };
-    if grant_covers(role, &grant.scope, ability, scope) {
-      return Ok(Some(hash));
-    }
-  }
-  Ok(None)
+  Ok(covering(held_grants_of(agent)?, ability, scope))
+}
+
+/// As [`can_local`], failing with `RecordNotFound` if any unrevoked grant
+/// can't be fetched. For the two granting decisions: the authority a new grant
+/// rests on ([`authority_for`]), and whether `add_administrator` should write
+/// an admin grant at all. Read leniently, an unreadable admin grant would there
+/// mean a second grant written, or on a network with no progenitor key the
+/// bootstrap root offered to an administrator who already holds one.
+pub fn can_local_strict(
+  agent: &AgentPubKey,
+  ability: &Ability,
+  scope: &Option<ActionHash>,
+) -> ExternResult<Option<ActionHash>> {
+  Ok(covering(live_grants_of(agent)?, ability, scope))
 }
 
 /// The agent's grant that covers an ability in a scope, or none.
@@ -261,7 +281,7 @@ pub fn require(ability: Ability, scope: Option<ActionHash>) -> ExternResult<Acti
 /// through `claim_first_administrator` since #600.
 pub fn authority_for(role: Role, scope: &Option<ActionHash>, holder: &AgentPubKey) -> ExternResult<Authority> {
   let me = my_pubkey()?;
-  if let Some(grant) = can_local(&me, &Ability::Grant(role), scope)? {
+  if let Some(grant) = can_local_strict(&me, &Ability::Grant(role), scope)? {
     return Ok(Authority::Grant(grant));
   }
   if role == Role::Admin {
@@ -387,8 +407,8 @@ pub fn revoke_roles_of(input: RevokeRolesOfInput) -> ExternResult<usize> {
   revoke_all(&input.holder, input.role, &input.scope, &input.reason)
 }
 
-/// Every live grant an agent holds, as records, for the interface. A grant
-/// whose record can't be fetched is left out, as [`held_grants_of`] does.
+/// Every live grant an agent holds, as records. A grant whose record can't be
+/// fetched is left out, as [`held_grants_of`] does.
 #[hdk_extern]
 pub fn get_agent_grants(agent: AgentPubKey) -> ExternResult<Vec<Record>> {
   let mut records = Vec::new();

@@ -2863,8 +2863,9 @@ async fn a_new_user_registers_when_the_roster_has_been_emptied() {
 /// lose it (removing a role never undoes past acts). Through the honest
 /// calls, on Mallory's own conductor.
 ///
-/// **To make it go red:** have `live_grants_of` leave out any grant whose
-/// authority has been revoked: Mallory then holds nothing.
+/// **To make it go red:** have `walk_grants` (in the administration zome's
+/// `grants.rs`, which both `can` and `live_grants_of` read through) leave out
+/// any grant whose authority has been revoked: Mallory then holds nothing.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_administrator_who_removes_their_appointer_still_stands() {
     let (conductors, cells, mallory) = setup_agents_and_a_forger(1, true).await;

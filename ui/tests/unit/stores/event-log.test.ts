@@ -94,6 +94,12 @@ describe('the export', () => {
     expect(typeof exported[0].payload.userHash).toBe('string');
   });
 
+  it('renders a bigint as its decimal string', () => {
+    eventLog.record('user:deleted', { count: 12345678901234567890n });
+    const exported = JSON.parse(eventLog.export()) as Array<{ payload: { count: unknown } }>;
+    expect(exported[0].payload.count).toBe('12345678901234567890');
+  });
+
   it('exports an empty log as an empty array', () => {
     expect(JSON.parse(eventLog.export())).toEqual([]);
   });

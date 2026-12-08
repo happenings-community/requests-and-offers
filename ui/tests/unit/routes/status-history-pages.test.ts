@@ -84,7 +84,7 @@ describe('the users status-history page', () => {
     expect(started[1].interrupted).toBe(false);
   });
 
-  it('keeps the users and organizations fetches apart', async () => {
+  it('keeps the users and organizations fetches in separate tasks, so one never interrupts the other', async () => {
     render(UsersHistoryPage);
     await settle();
 

@@ -16,14 +16,17 @@ import { Effect as E } from 'effect';
 const reads = vi.hoisted(() => ({
   started: [] as Array<{ name: string; interrupted: boolean }>,
   /** `'pending'` never finishes; `'done'` finishes at once; `'failed'` fails at once. */
-  mode: 'pending' as 'pending' | 'done' | 'failed'
+  mode: 'pending' as 'pending' | 'done' | 'failed',
+  /** Per-read overrides of `mode`, by read name. */
+  modes: {} as Record<string, 'pending' | 'done' | 'failed'>
 }));
 
 const read = <A>(name: string, value: A) => {
   const record = { name, interrupted: false };
   reads.started.push(record);
-  if (reads.mode === 'done') return E.succeed(value);
-  if (reads.mode === 'failed') return E.fail(new Error('refused')) as E.Effect<A, Error>;
+  const mode = reads.modes[name] ?? reads.mode;
+  if (mode === 'done') return E.succeed(value);
+  if (mode === 'failed') return E.fail(new Error('refused')) as E.Effect<A, Error>;
   return E.never.pipe(
     E.onInterrupt(() =>
       E.sync(() => {
@@ -84,6 +87,7 @@ beforeEach(() => {
   cleanup();
   reads.started.length = 0;
   reads.mode = 'pending';
+  reads.modes = {};
   vi.spyOn(console, 'error').mockImplementation(() => undefined);
 });
 
@@ -121,6 +125,47 @@ describe('the request form reads as tasks', () => {
     unmount();
     await settle();
     expect(reads.started.every((r) => r.interrupted)).toBe(true);
+  });
+
+  it('keeps "Loading organizations..." while a re-run replaces the read in flight', async () => {
+    // The mediums read lands first, which re-runs the effect that starts the reads, so the
+    // coordinated-organizations read is replaced while it is still pending.
+    reads.modes = { mediums: 'done' };
+    const { getByText, queryByText } = render(RequestForm, {
+      props: { mode: 'create', onSubmit: vi.fn() }
+    });
+    await settle();
+    await settle();
+
+    expect(reads.started.filter((r) => r.name === 'coordinated')).toHaveLength(2);
+    expect(getByText('Loading organizations...')).toBeTruthy();
+    expect(queryByText(/No organizations available/)).toBeNull();
+  });
+
+  it('keeps the published organization loading while its read is replaced, in edit mode', async () => {
+    reads.modes = { mediums: 'done' };
+    const request = {
+      title: 'Hedge',
+      description: 'Two hours',
+      organization: new Uint8Array(39).fill(2)
+    } as never;
+    const { getByText, queryByText } = render(RequestForm, {
+      props: { mode: 'edit', request, onSubmit: vi.fn() }
+    });
+    await settle();
+    await settle();
+
+    expect(reads.started.filter((r) => r.name === 'published').length).toBeGreaterThanOrEqual(2);
+    expect(getByText('Loading organizations...')).toBeTruthy();
+    expect(queryByText('No organization')).toBeNull();
+  });
+
+  it('lowers the loading flag when the read fails', async () => {
+    reads.modes = { coordinated: 'failed' };
+    const { findByText } = render(RequestForm, { props: { mode: 'create', onSubmit: vi.fn() } });
+    await settle();
+
+    expect(await findByText(/No organizations available/)).toBeTruthy();
   });
 
   it('a failing read is logged and does not stop the form', async () => {

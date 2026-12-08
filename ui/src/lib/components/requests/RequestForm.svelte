@@ -3,7 +3,7 @@
   import { getToastStore, getModalStore, type ModalComponent } from '@skeletonlabs/skeleton';
   import { InputChip } from '@skeletonlabs/skeleton';
   import type { ActionHash } from '@holochain/client';
-  import { Effect as E } from 'effect';
+  import { Effect as E, Exit } from 'effect';
   import { useEffectTask } from '$lib/composables/ui/useEffectTask.svelte';
   import type { UIOrganization, UIRequest } from '$lib/types/ui';
   import type { RequestInput } from '$lib/types/holochain';
@@ -196,10 +196,14 @@
         E.catchAll((error) =>
           E.sync(() => console.error('Error loading published organization:', error))
         ),
-        E.ensuring(
-          E.sync(() => {
-            isLoadingPublishedOrganization = false;
-          })
+        // An interrupted read was replaced (the new run owns the flag) or the form is gone,
+        // so only a read that finished lowers the flag.
+        E.onExit((exit) =>
+          Exit.isInterrupted(exit)
+            ? E.void
+            : E.sync(() => {
+                isLoadingPublishedOrganization = false;
+              })
         )
       )
     );
@@ -227,10 +231,14 @@
         E.catchAll((error) =>
           E.sync(() => console.error('Error loading coordinated organizations:', error))
         ),
-        E.ensuring(
-          E.sync(() => {
-            isLoadingOrganizations = false;
-          })
+        // An interrupted read was replaced (the new run owns the flag) or the form is gone,
+        // so only a read that finished lowers the flag.
+        E.onExit((exit) =>
+          Exit.isInterrupted(exit)
+            ? E.void
+            : E.sync(() => {
+                isLoadingOrganizations = false;
+              })
         )
       )
     );

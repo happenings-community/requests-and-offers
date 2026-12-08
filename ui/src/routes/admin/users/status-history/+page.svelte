@@ -4,14 +4,15 @@
   import administrationStore from '$lib/stores/administration.store.svelte';
   import { storeEventBus } from '$lib/stores/storeEvents';
   import { useEffectTask } from '$lib/composables/ui/useEffectTask.svelte';
+  import type { AdministrationError } from '$lib/errors/administration.errors';
   import { onMount, onDestroy } from 'svelte';
 
   const { allUsersStatusesHistory } = $derived(administrationStore);
 
   // Each fetch is a fiber this page owns: leaving the page interrupts it, and a refetch of the
   // same history replaces one still in flight.
-  const usersHistoryTask = useEffectTask<unknown, unknown>();
-  const organizationsHistoryTask = useEffectTask<unknown, unknown>();
+  const usersHistoryTask = useEffectTask<void, AdministrationError>();
+  const organizationsHistoryTask = useEffectTask<void, AdministrationError>();
 
   let unsubscribeUserStatus: (() => void) | null = null;
   let unsubscribeOrgStatus: (() => void) | null = null;

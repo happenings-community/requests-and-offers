@@ -5,6 +5,7 @@
   import { storeEventBus } from '$lib/stores/storeEvents';
   import { ConicGradient, type ConicStop } from '@skeletonlabs/skeleton';
   import { useEffectTask } from '$lib/composables/ui/useEffectTask.svelte';
+  import type { AdministrationError } from '$lib/errors/administration.errors';
   import { onMount, onDestroy } from 'svelte';
   import { paths } from '$lib/paths';
 
@@ -13,7 +14,7 @@
 
   // The fetch is a fiber this page owns: leaving the page interrupts it, and a refetch
   // replaces one still in flight.
-  const historyTask = useEffectTask<unknown, unknown>();
+  const historyTask = useEffectTask<void, AdministrationError>();
 
   let unsubscribeOrgStatus: (() => void) | null = null;
 

@@ -149,6 +149,30 @@ describe('what the component renders', () => {
   });
 });
 
+describe('run from a component $effect', () => {
+  it('does not make the $effect depend on the task: it runs once while the task starts and ends', async () => {
+    const gate = E.runSync(Deferred.make<string, string>());
+    let effectRuns = 0;
+    let task!: Task;
+    render(EffectTaskHost, {
+      props: {
+        onTask: (t: Task) => (task = t),
+        runInEffect: Deferred.await(gate),
+        onEffectRun: () => effectRuns++
+      }
+    });
+    flushSync();
+    expect(task.running).toBe(true);
+
+    E.runSync(Deferred.succeed(gate, 'done'));
+    for (let i = 0; i < 5; i++) await Promise.resolve();
+    flushSync();
+
+    expect(task.running).toBe(false);
+    expect(effectRuns).toBe(1);
+  });
+});
+
 describe('a replacement and a store loading flag', () => {
   it('keeps the flag raised while the replacement runs: the replaced run finishes first', async () => {
     const { task } = mountTask();

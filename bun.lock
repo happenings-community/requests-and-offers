@@ -5,7 +5,7 @@
     "": {
       "name": "requests_and_offers",
       "devDependencies": {
-        "@holochain/hc-spin": "^0.700.1",
+        "@holochain/hc-spin": "^0.700.2",
         "@theweave/cli": "0.15.10",
         "caniuse-lite": "^1.0.30001735",
         "concurrently": "^6.5.1",
@@ -27,7 +27,7 @@
         "@effect/vitest": "^0.21.1",
         "@faker-js/faker": "^10.5.0",
         "@floating-ui/dom": "1.5.4",
-        "@holochain/client": "^0.21.1",
+        "@holochain/client": "^0.21.2",
         "@msgpack/msgpack": "^2.8.0",
         "@playwright/test": "^1.50.0",
         "@skeletonlabs/skeleton": "2.7.0",
@@ -209,9 +209,9 @@
 
     "@holochain-open-dev/utils": ["@holochain-open-dev/utils@0.600.0", "", { "dependencies": { "@holochain/client": "^0.20.0", "@msgpack/msgpack": "^2.8.0", "blakejs": "^1.2.1", "emittery": "^1.0.1", "lodash-es": "^4.17.21", "sort-keys": "^5.0.0" } }, "sha512-zc/eF1cvVZvumBjLdY/FHZdWO/ICRR95bAM03dnCAhoWs4psIe+HCdMK+mq2u/KV7lXYQU5gKUF+WyUNaB0PFA=="],
 
-    "@holochain/client": ["@holochain/client@0.21.1", "", { "dependencies": { "@bitgo/blake2b": "^3.2.4", "@msgpack/msgpack": "^3.1.2", "emittery": "^1.2.0", "isomorphic-ws": "^5.0.0", "js-base64": "^3.7.8", "js-sha512": "^0.9.0", "libsodium-wrappers": "^0.8", "lodash-es": "^4.17.21", "ws": "^8.18.3" } }, "sha512-Y+x3vO5Rgl++SUS20ZzG7jsmO/yp1bfkR4fiKfHfjL/NUr5s7lBn/N+ZrZbAHZ+3jFU+gPKWzukMtLzHx9bbLg=="],
+    "@holochain/client": ["@holochain/client@0.21.2", "", { "dependencies": { "@bitgo/blake2b": "^3.2.4", "@msgpack/msgpack": "^3.1.2", "emittery": "^1.2.0", "isomorphic-ws": "^5.0.0", "js-base64": "^3.7.8", "js-sha512": "^0.9.0", "libsodium-wrappers": "^0.8", "lodash-es": "^4.17.21", "ws": "^8.18.3" } }, "sha512-CwYlmig+izz9sCH1iww5kaH6qZbuBlSqY0oaVeBqAfbHHLS1ofeS5Lc3m32wbVxyKk+N48Jq3mhuKnC59R2nCA=="],
 
-    "@holochain/hc-spin": ["@holochain/hc-spin@0.700.1", "", { "dependencies": { "@electron-toolkit/preload": "^3.0.2", "@electron-toolkit/utils": "^4.0.0", "@holochain/client": "^0.21.1", "@holochain/hc-spin-rust-utils": "0.700.1", "@msgpack/msgpack": "^3.1.3", "bufferutil": "4.1.0", "commander": "15.0.0", "electron": "^42.5.0", "electron-context-menu": "4.1.2", "get-port": "7.2.0", "js-sha512": "^0.9.0", "nanoid": "5.1.15", "split": "1.0.1" }, "bin": { "hc-spin": "dist/cli.js" } }, "sha512-wIY+MZ44KkVHJTkeQ0IChyBVNUT/89rfsC0pDBwqVpUR2ipQOCj7cqTPcdIyjDa9r/ES+NfSC8jy0RjkEo3RDg=="],
+    "@holochain/hc-spin": ["@holochain/hc-spin@0.700.2", "", { "dependencies": { "@electron-toolkit/preload": "^3.0.2", "@electron-toolkit/utils": "^4.0.0", "@holochain/client": "^0.21.2", "@holochain/hc-spin-rust-utils": "0.700.1", "@msgpack/msgpack": "^3.1.3", "bufferutil": "4.1.0", "commander": "15.0.0", "electron": "^42.5.0", "electron-context-menu": "4.1.2", "get-port": "7.2.0", "js-sha512": "^0.9.0", "nanoid": "5.1.15", "split": "1.0.1" }, "bin": { "hc-spin": "dist/cli.js" } }, "sha512-pe2L+CeVqGdL1AMg8a7+PGM60TBVgo2aHUCo3E01a1FIZtEeLEUAD5Zh9lJuN6AH8yhUoYPNV0fWR7/1AS+pwA=="],
 
     "@holochain/hc-spin-rust-utils": ["@holochain/hc-spin-rust-utils@0.700.1", "", { "optionalDependencies": { "@holochain/hc-spin-rust-utils-darwin-arm64": "0.700.1", "@holochain/hc-spin-rust-utils-darwin-x64": "0.700.1", "@holochain/hc-spin-rust-utils-linux-arm64-gnu": "0.700.1", "@holochain/hc-spin-rust-utils-linux-x64-gnu": "0.700.1", "@holochain/hc-spin-rust-utils-win32-x64-msvc": "0.700.1" } }, "sha512-O8RS6JbjBDD8NwGfGpUj9BuPWk+XLdFKdqhd3OT567kpi6qK2uGJO+ksUDZOO21Mu+AK62Ik4u5CZF78qL9tpw=="],
 

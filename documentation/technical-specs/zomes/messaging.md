@@ -200,7 +200,7 @@ The fold is idempotent for repeated copies of one event, since a send fans out o
 
 ### 6.6. Known limits of cases in alpha 2
 
-None of these lets anybody read or write what they should not. They are about how a case behaves, and are recorded here so that nobody relies on behaviour cases do not have. #483 tracks them for alpha 3.
+None of these lets anybody read or write what they should not. They are about how a case behaves, and are recorded here so that nobody relies on behaviour cases do not have. #483 tracks them for beta 1.
 
 - **Readers do not share an event order.** Each reader orders a case by the timestamps of its own copies, and a send writes a separate copy, with its own timestamp, for every recipient agent. So two holders acting within moments of each other can be folded in a different order by different readers, and reach different states; and a holder with a wrong clock can put a `Complete` before a `Reopen` that followed it.
 - **The latest hand-over offer wins.** A second offer replaces the first, and an accept of the earlier one is then ignored without a trace.

@@ -258,36 +258,15 @@ interface FeedbackEntry {
 
 ### Privacy Architecture
 
-Exchange-related hREA entities are accessible **only to the agents named as participants** in those entities. This is a core architectural constraint, not a UI-layer concern.
+Exchange records are public on alpha 2.
+Every entry of the `exchanges` zome (interest, agreement, response, completion, review, cancellation) is a public entry: its author publishes it to the DHT, and any agent on the network, administrators included, can read it.
+hREA's entries, the mirror's Commitments and EconomicEvents among them, are public as well: the pinned `happ-0.5.0-beta.1` declares no private entry type.
+No capability grant restricts the exchange zome's functions to the two parties; the coordinator's only unrestricted grant is the messaging zome's `recv_remote_signal`.
+There is no `conversations` zome: a conversation is the `messaging` zome, which encrypts a message's content to each recipient's key while who wrote to whom, and when, stays public.
 
-#### Scope of Private Exchange Data
-
-The following entities are private to exchange participants only:
-
-- `Agreement` — accessible only to the two agents named in the agreement
-- `Commitment` — accessible only to the commitment parties
-- `EconomicEvent` — accessible only to the agents who created and received it
-- `Fulfillment` links — traversable only by exchange participants
-- Conversations and counter-proposals (see `conversations` zome in `requests_and_offers` DNA)
-
-#### Agent-Centric Enforcement
-
-Holochain's agent-centric model provides the underlying enforcement:
-
-- Entries are stored in participants' source chains, not in a shared public DHT
-- `get_*` zome calls are validated against the calling agent's identity
-- Capability tokens on exchange zome functions restrict access to named participants
-- No admin-level capability token grants access to exchange, commitment, or economic event data
-
-#### Administrator Exclusion
-
-Administrator agents are **explicitly excluded** from exchange data access:
-
-- The `admin` zome in `requests_and_offers` DNA handles platform-level operations only: user approval/suspension, service type and organization management
-- Admin capability tokens do NOT grant access to `Agreement`, `Commitment`, `EconomicEvent`, or `Fulfillment` queries
-- This separation is intentional — peer-to-peer exchange contracts are private to their parties
-
-For the full privacy model including conversation privacy and the `ConversationToAgreement` link architecture, see [Exchange Process — Privacy Model](../requirements/post-mvp/exchange-process.md#privacy-model-critical).
+Public records let both parties and their peers validate each step against the one before it.
+Private exchange data would be a design of its own: a private entry is validated only on its author's chain, so the rules that today refuse a forged counter or a second live interest would need another anchor.
+The earlier design for private exchanges is kept in [Exchange Process, Privacy Model](../requirements/post-mvp/exchange-process.md#privacy-model-critical).
 
 ## Future Evolution
 
@@ -324,7 +303,8 @@ This feedback-driven approach ensures quality while maintaining the decentralize
 
 The mirror is live end to end, event-driven and UI-layer only: the R&O
 zomes do not know hREA exists. Store events (`request:created`,
-`offer:created`, `exchange:accepted`, `exchange:completed`) drive
+`offer:created`, `exchange:accepted`, `exchange:completed`,
+`exchange:cancelled`, `exchanges:loaded`) drive
 handlers in `hrea.store.svelte.ts`; removing those handlers removes the
 integration.
 
@@ -342,6 +322,67 @@ What is implemented:
 - Each party's completion records an EconomicEvent (`realizationOf` the
   agreement) and marks their Commitment `finished`. Both sides verified
   on two peers.
+- Every accepted exchange has both Commitments, as the design system's hREA page draws it (alpha 2).
+  A reciprocal that moves no resource (a gift, or a term to be discussed) is a Commitment with no `resourceConformsTo` and the note "Nothing owed, framed by <medium>", and the receiver's side done is an EconomicEvent with no resource that fulfils it.
+  A listing whose medium is a base category (Time Banking) publishes its reciprocal Intent with no resource either; the medium keeps its ResourceSpecification.
+- An edit, an archive or a delete retires every Proposal hREA holds for the listing, with its Intents (`retireListingProposals`); an edit then mirrors it afresh, but only when retiring succeeded or there was nothing to retire (`replaceListingProposal`). hREA keeps every record, so a second Proposal could not be taken back: when hREA cannot be read, or a Proposal will not delete, an edit writes nothing and the listing keeps its old Proposal until a later edit. A delete or an archive still retires the Proposal mapped in this session when hREA cannot be read.
+  Proposals are found by the `Original <kind> hash` line of their note, read from the note's mapping block only (after its last `--- hREA Mapping ---` line, since the note opens with the listing's description, which its author writes), and matched by chain root, so one written before a reload, or under a revision's hash (My Listings names a listing by its latest revision), is found too.
+  Each Proposal is deleted before its Intents, and an Intent that will not delete is logged and left, so one failure part-way does not leave a listing that can never be retired. A retired Proposal leaves the in-memory map under every hash it was mapped by, and one known only from the map that will not delete, when hREA's list was read and does not show it, is taken as already gone (a Proposal written moments ago that the list has not caught up with, whose delete then fails, is missed that way; its note still names the listing, so the next edit or delete retires both). One retirement or replacement runs at a time per kind of listing, so two quick edits, or an edit and a delete, cannot both read hREA before either writes; it is per kind rather than per hash because the same listing reaches the store under more than one hash. Creating a listing's first Proposal does not take it, so a create still in flight can race a quick edit.
+  A deleted listing's chain can no longer be walked (the zome reads a deleted action as null), so the requests and offers stores read the chain before the delete (`listingChain`) and send it on the `request:deleted` and `offer:deleted` events; a Proposal whose noted hash is in it is retired.
+- `ref:` notes carry the hash in base64 (`ref:serviceType:uhCkk…`); every reader still matches the byte list older notes carry (`utils/hrea-ref.ts`).
+- A mirror that fails when an exchange is accepted (the conductor away, a
+  refusal) is repaired, not lost. Each read of a member's own exchanges
+  (a page load, the nav bar's polling, Messages) emits `exchanges:loaded`,
+  and the hREA store mirrors each accepted exchange that the mapper maps,
+  whose acceptance that member wrote (they are its `counterparty`), that
+  neither side has marked done, and of which hREA holds no Agreement with
+  its primary Commitment (`exchangesToMirror`). The repair stays with the
+  member who would have written the mirror, so an administrator never
+  writes a party's Commitments and two parties never race to write one
+  Agreement. An exchange cancelled since it was accepted is mirrored and
+  then its Commitments finished, as the cancellation would have done. One
+  read of hREA's lists sorts out what it holds, remembered for the
+  session, from what it does not, which is read again inside the
+  one-at-a-time lock before it is written. An exchange whose mirror is
+  still writing is left to that mirror. Each
+  exchange is tried once a session, so the polling does not ask hREA again
+  on every reload. A pass whose own read of hREA failed has tried nothing:
+  its exchanges are asked again on the next reload.
+- **One mirror per exchange at a time.** Accepting from Messages fires the
+  live mirror and then reloads the member's exchanges, which starts the
+  repair a moment later. hREA keeps every record it is given, so a second
+  Agreement would be permanent: `createAgreementFromExchange` lets the
+  second caller wait for the first's answer, and a cancellation waits for
+  a mirror under way before it closes the Commitments. The close itself runs
+  one at a time per exchange, so a cancel and the repair of a cancelled
+  exchange never both update from the same revision. Two tabs of the
+  same member each keep their own record, so they can still race at boot.
+- Both Commitments are checked before the Agreement is written
+  (`commitmentProblem`: ids present, a quantity that is a finite number
+  above zero, dates that are dates hREA's adapter can carry as an exact
+  i64, roughly 1685 to 2255). hREA cannot name what was wrong with an
+  input it could not decode, since its zome answers with the input's
+  bytes, so the check gives the reason in words, and no Agreement is left
+  without Commitments by a refusal the check could have seen. A failed
+  mirror is logged with the zome's own sentence where it gave one
+  (`reasonOf`).
+- **Not repaired**, and listed on the audit page: an exchange either side
+  marked done before its mirror landed (the completion was recorded
+  without an Agreement), and a mirror that wrote its Agreement and primary
+  Commitment but not its reciprocal. A mirror that wrote its Agreement and
+  failed on the primary Commitment is repaired with a new Agreement, and
+  the empty one stays in hREA. A cancellation whose own close of the
+  Commitments failed leaves them open: closing them again from the next
+  pass would cost reads every session, and either party may be closing
+  them too, so two closes could race and fork a revision.
+- **The audit page reads each Commitment's latest revision.** hREA's list
+  returns every Commitment's first revision, so read as listed a finished
+  one looks open. The audit snapshot reads the latest revisions, and the
+  graph marks each Commitment finished, open, or "open, behind R&O" when
+  R&O says that side is over (done, or the exchange cancelled). A
+  Commitment whose latest revision cannot be read (not arrived yet, or the
+  read failed) says "state unread", never open. It costs one zome call per
+  Commitment each time the page loads or is refreshed.
 - Cross-DHT identity uses chain roots as the join key: refs carry true
   Create-action hashes, resolved by the R&O DHT (`resolve_to_original`),
   never chosen client-side. Link anchors are canonicalised at receipt in

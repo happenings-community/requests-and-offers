@@ -3,13 +3,18 @@ import {
   MediumsOfExchangeServiceTag,
   MediumsOfExchangeServiceLive
 } from '$lib/services/zomes/mediums-of-exchange.service';
-import { Effect as E, pipe, Schedule } from 'effect';
-import { HolochainClientServiceLive } from '$lib/services/HolochainClientService.svelte';
+import { Deferred, Effect as E, FiberId, Option, pipe, Schedule } from 'effect';
+import {
+  HolochainClientServiceLive,
+  HolochainClientServiceTag
+} from '$lib/services/HolochainClientService.svelte';
 import { storeEventBus } from '$lib/stores/storeEvents';
 import usersStore from '$lib/stores/users.store.svelte';
 import type { UIExchange } from '$lib/types/ui';
 import {
   agreementRefsFromHrea,
+  commitmentProblem,
+  exchangesToMirror,
   type HreaAgreementRefs,
   mapAgreementToHrea,
   mapCompletionToEvent,
@@ -17,10 +22,16 @@ import {
   type ResolvedParties,
   type ResolvedSpecs,
   setUnitRegistry,
+  setUnitLabels,
   unitRegistryFrom
 } from '$lib/services/mappers/agreement-commitment.mapper';
 import { HreaError } from '$lib/errors';
-import { proposalIntentLinks } from '$lib/services/mappers/proposal-links';
+import { reasonOf } from '$lib/utils/error-shape';
+import {
+  chainRoot,
+  listingHashOfProposal,
+  proposalIntentLinks
+} from '$lib/services/mappers/proposal-links';
 
 // Import standardized store helpers
 import {
@@ -28,12 +39,15 @@ import {
   createStandardEventEmitters,
   type LoadingStateSetter
 } from '$lib/utils/store-helpers';
-import type { Agent, ResourceSpecification, Proposal, EconomicEvent, Intent, Agreement, Commitment } from '$lib/types/hrea';
+import type { Agent, ResourceSpecification, Proposal, EconomicEvent, Intent, Agreement, Commitment, ProposalWithIntents } from '$lib/types/hrea';
 import type { ApolloClient, NormalizedCacheObject } from '@apollo/client/core';
+import type { ActionHash } from '@holochain/client';
+import { decode } from '@msgpack/msgpack';
 import type { HreaSnapshot } from '$lib/utils/hrea-dashboard';
 import type { UIUser, UIOrganization, UIServiceType, UIRequest, UIOffer } from '$lib/types/ui';
 import type { UIMediumOfExchange } from '$lib/schemas/mediums-of-exchange.schemas';
 import { formatUserName } from '$lib/schemas/users.schemas';
+import { noteRefersTo, refHashFromNote, refNote } from '$lib/utils/hrea-ref';
 import {
   createProposalFromRequest as mapRequestToProposal,
   validateRequestMappingRequirements
@@ -168,8 +182,25 @@ export type HreaStore = {
   readonly loadAuditSnapshot: () => E.Effect<HreaSnapshot, HreaError>;
   /** Marks an accepted exchange's still-open Commitments finished when it is cancelled; returns how many. */
   readonly mirrorCancellation: (exchange: UIExchange) => E.Effect<number, HreaError>;
-  readonly deleteProposalForRequest: (requestHash: string) => E.Effect<boolean, HreaError>;
-  readonly deleteProposalForOffer: (offerHash: string) => E.Effect<boolean, HreaError>;
+  /**
+   * `chainHashes`: every hash of the listing's chain, read before a delete (listingChain). A
+   * deleted listing's chain can no longer be walked, so without it only a proposal noted
+   * under the very hash deleted is found.
+   */
+  readonly deleteProposalForRequest: (
+    requestHash: string,
+    chainHashes?: readonly string[]
+  ) => E.Effect<boolean, HreaError>;
+  readonly deleteProposalForOffer: (
+    offerHash: string,
+    chainHashes?: readonly string[]
+  ) => E.Effect<boolean, HreaError>;
+  /**
+   * What an edit does to the listing's proposal (`request:updated`, `offer:updated`): the
+   * old ones retired, then a new one written, or nothing written when they could not be.
+   */
+  readonly handleRequestUpdatedEffect: (request: UIRequest) => E.Effect<Proposal | null, HreaError>;
+  readonly handleOfferUpdatedEffect: (offer: UIOffer) => E.Effect<Proposal | null, HreaError>;
   readonly createRetroactiveProposalMappings: (
     requests: UIRequest[],
     offers: UIOffer[]
@@ -195,8 +226,7 @@ const createUserAgentMapping = (user: UIUser): { name: string; note: string } =>
   const displayName = formatUserName(user.name) || user.nickname || 'Unknown User';
 
   // Store the action hash as the primary reference, with minimal additional info
-  const actionHashRef = user.original_action_hash?.toString() || 'unknown';
-  const note = `ref:user:${actionHashRef}`;
+  const note = refNote('user', user.original_action_hash);
 
   return { name: displayName, note };
 };
@@ -210,8 +240,7 @@ const createOrganizationAgentMapping = (
   const displayName = organization.name || 'Unknown Organization';
 
   // Store the action hash as the primary reference
-  const actionHashRef = organization.original_action_hash?.toString() || 'unknown';
-  const note = `ref:organization:${actionHashRef}`;
+  const note = refNote('organization', organization.original_action_hash);
 
   return { name: displayName, note };
 };
@@ -225,8 +254,7 @@ const createServiceTypeResourceSpecMapping = (
   const displayName = serviceType.name || 'Unknown Service Type';
 
   // Store the action hash as the primary reference
-  const actionHashRef = serviceType.original_action_hash?.toString() || 'unknown';
-  const note = `ref:serviceType:${actionHashRef}`;
+  const note = refNote('serviceType', serviceType.original_action_hash);
 
   return { name: displayName, note };
 };
@@ -240,8 +268,7 @@ const createMediumOfExchangeResourceSpecMapping = (
   const displayName = mediumOfExchange.name || 'Unknown Medium of Exchange';
 
   // Store the action hash as the primary reference
-  const actionHashRef = mediumOfExchange.original_action_hash?.toString() || 'unknown';
-  const note = `ref:mediumOfExchange:${actionHashRef}`;
+  const note = refNote('mediumOfExchange', mediumOfExchange.original_action_hash);
 
   return { name: displayName, note };
 };
@@ -249,16 +276,14 @@ const createMediumOfExchangeResourceSpecMapping = (
 /**
  * Extracts action hash from a note reference
  */
+/**
+ * Extracts the action hash a note names, as the map key (`toString()`), from a note written
+ * in either form: base64, or the byte list notes carried before (hrea-ref.ts).
+ */
 const extractActionHashFromNote = (
   note: string,
   entityType: 'user' | 'organization' | 'serviceType' | 'mediumOfExchange'
-): string | null => {
-  const prefix = `ref:${entityType}:`;
-  if (note.startsWith(prefix)) {
-    return note.substring(prefix.length);
-  }
-  return null;
-};
+): string | null => refHashFromNote(note, entityType);
 
 /**
  * Finds an hREA agent by original action hash reference
@@ -354,8 +379,14 @@ const createEventHandlers = (
   createAgreementFromExchange: (exchange: UIExchange) => E.Effect<HreaAgreementRefs | null, HreaError>,
   recordCompletionEvent: (exchange: UIExchange) => E.Effect<EconomicEvent | null, HreaError>,
   mirrorCancellation: (exchange: UIExchange) => E.Effect<number, HreaError>,
-  deleteProposalForRequest: (requestHash: string) => E.Effect<boolean, HreaError>,
-  deleteProposalForOffer: (offerHash: string) => E.Effect<boolean, HreaError>,
+  deleteProposalForRequest: (
+    requestHash: string,
+    chainHashes?: readonly string[]
+  ) => E.Effect<boolean, HreaError>,
+  deleteProposalForOffer: (
+    offerHash: string,
+    chainHashes?: readonly string[]
+  ) => E.Effect<boolean, HreaError>,
   handleRequestUpdatedFn: (request: UIRequest) => E.Effect<Proposal | null, HreaError>,
   handleOfferUpdatedFn: (offer: UIOffer) => E.Effect<Proposal | null, HreaError>,
   retryPendingProposals: () => void
@@ -514,19 +545,19 @@ const createEventHandlers = (
 
   const handleExchangeAccepted = (exchange: UIExchange) => {
     pipe(createAgreementFromExchange(exchange), E.runPromise).catch((err) =>
-      console.error('hREA Store: Failed to mirror accepted exchange:', err)
+      console.error('hREA Store: Failed to mirror accepted exchange:', reasonOf(err), err)
     );
   };
 
   const handleExchangeCompleted = (exchange: UIExchange) => {
     pipe(recordCompletionEvent(exchange), E.runPromise).catch((err) =>
-      console.error('hREA Store: Failed to mirror completion:', err)
+      console.error('hREA Store: Failed to mirror completion:', reasonOf(err), err)
     );
   };
 
   const handleExchangeCancelled = (exchange: UIExchange) => {
     pipe(mirrorCancellation(exchange), E.runPromise).catch((err) =>
-      console.error('hREA Store: Failed to mirror cancellation:', err)
+      console.error('hREA Store: Failed to mirror cancellation:', reasonOf(err), err)
     );
   };
 
@@ -537,16 +568,16 @@ const createEventHandlers = (
     );
   };
 
-  const handleRequestDeleted = (requestHash: string) => {
+  const handleRequestDeleted = (requestHash: string, chainHashes?: readonly string[]) => {
     console.log('hREA Store: Request deleted, cleaning up proposal:', requestHash);
-    pipe(deleteProposalForRequest(requestHash), E.runPromise).catch((err) =>
+    pipe(deleteProposalForRequest(requestHash, chainHashes), E.runPromise).catch((err) =>
       console.error('hREA Store: Failed to delete proposal for request:', err)
     );
   };
 
-  const handleOfferDeleted = (offerHash: string) => {
+  const handleOfferDeleted = (offerHash: string, chainHashes?: readonly string[]) => {
     console.log('hREA Store: Offer deleted, cleaning up proposal:', offerHash);
-    pipe(deleteProposalForOffer(offerHash), E.runPromise).catch((err) =>
+    pipe(deleteProposalForOffer(offerHash, chainHashes), E.runPromise).catch((err) =>
       console.error('hREA Store: Failed to delete proposal for offer:', err)
     );
   };
@@ -602,8 +633,8 @@ const createEventSubscriptions = (
   handleMediumOfExchangeDeleted: (mediumOfExchangeHash: string) => void,
   handleRequestCreated: (request: UIRequest) => void,
   handleOfferCreated: (offer: UIOffer) => void,
-  handleRequestDeleted: (requestHash: string) => void,
-  handleOfferDeleted: (offerHash: string) => void,
+  handleRequestDeleted: (requestHash: string, chainHashes?: readonly string[]) => void,
+  handleOfferDeleted: (offerHash: string, chainHashes?: readonly string[]) => void,
   handleRequestUpdated: (request: UIRequest) => void,
   handleOfferUpdated: (offer: UIOffer) => void,
   handleExchangeAccepted: (exchange: UIExchange) => void,
@@ -692,13 +723,19 @@ const createEventSubscriptions = (
 
   // Subscribe to request and offer deletion events to clean up proposals
   const unsubscribeRequestDeleted = storeEventBus.on('request:deleted', (payload) => {
-    const { requestHash } = payload;
-    handleRequestDeleted(requestHash.toString());
+    const { requestHash, chainHashes } = payload;
+    handleRequestDeleted(
+      requestHash.toString(),
+      chainHashes?.map((h) => h.toString())
+    );
   });
 
   const unsubscribeOfferDeleted = storeEventBus.on('offer:deleted', (payload) => {
-    const { offerHash } = payload;
-    handleOfferDeleted(offerHash.toString());
+    const { offerHash, chainHashes } = payload;
+    handleOfferDeleted(
+      offerHash.toString(),
+      chainHashes?.map((h) => h.toString())
+    );
   });
 
   // Subscribe to request and offer update events to recreate proposals
@@ -777,6 +814,9 @@ export const createHreaStore = (): E.Effect<
   E.gen(function* () {
     const hreaService = yield* HreaServiceTag;
     const mediumsOfExchangeService = yield* MediumsOfExchangeServiceTag;
+    // Optional: reads listing records to find their chain root (listingRootKey). Absent in
+    // unit tests, where a hash is its own root.
+    const holochainClient = yield* E.serviceOption(HolochainClientServiceTag);
 
     // ========================================================================
     // STATE INITIALIZATION
@@ -1462,6 +1502,7 @@ export const createHreaStore = (): E.Effect<
               // member picks the same Unit for it (#441).
               const registry = unitRegistryFrom([...existing, ...created]);
               setUnitRegistry(registry);
+              setUnitLabels([...existing, ...created]);
               console.log(
                 `hREA Store: unit registry ready - ${Object.keys(registry).length} labels`
               );
@@ -1481,7 +1522,10 @@ export const createHreaStore = (): E.Effect<
         hreaService.getUnits(),
         E.tap((units) =>
           E.sync(() => {
-            if (units.length > 0) setUnitRegistry(unitRegistryFrom(units));
+            if (units.length > 0) {
+              setUnitRegistry(unitRegistryFrom(units));
+              setUnitLabels(units);
+            }
           })
         ),
         E.asVoid,
@@ -1905,6 +1949,7 @@ export const createHreaStore = (): E.Effect<
 
           // 3. Find medium of exchange resource specification
           let mediumOfExchangeResourceSpec: ResourceSpecification | null = null;
+          let mediumIsBaseCategory = false;
           if (request.medium_of_exchange_hashes && request.medium_of_exchange_hashes.length > 0) {
             const mediumRootHash = yield* pipe(
               mediumsOfExchangeService.resolveToOriginal(request.medium_of_exchange_hashes[0]),
@@ -1915,8 +1960,9 @@ export const createHreaStore = (): E.Effect<
             const mediumOfExchangeHash = mediumRootHash.toString();
             mediumOfExchangeResourceSpec =
               state.resourceSpecifications.find((spec) =>
-                spec.note?.includes(`ref:mediumOfExchange:${mediumOfExchangeHash}`)
+                noteRefersTo(spec.note, 'mediumOfExchange', mediumOfExchangeHash)
               ) || null;
+            mediumIsBaseCategory = yield* isBaseCategoryMedium(mediumRootHash);
           }
 
           // 4. Validate requirements
@@ -1932,7 +1978,8 @@ export const createHreaStore = (): E.Effect<
             request,
             requesterAgent,
             serviceTypeResourceSpecs,
-            mediumOfExchangeResourceSpec: mediumOfExchangeResourceSpec!
+            mediumOfExchangeResourceSpec: mediumOfExchangeResourceSpec!,
+            mediumIsBaseCategory
           });
 
           // 6. Create the intents, then the proposal that publishes them: hREA
@@ -2064,8 +2111,43 @@ export const createHreaStore = (): E.Effect<
       );
     };
 
-    /** One hREA Agreement and two Commitments for an accepted R&O agreement. Idempotent per R&O hash, across reloads. */
-    const createAgreementFromExchange = (exchange: UIExchange): E.Effect<HreaAgreementRefs | null, HreaError> => {
+    /**
+     * Mirrors under way, by R&O ref. The live mirror on acceptance and the repair after
+     * the next read of the member's exchanges can start on the same exchange within a
+     * second of each other, and hREA keeps every record it is given, so a second
+     * Agreement would be permanent. The second caller waits for the first's answer.
+     */
+    const mirroring = new Map<string, Deferred.Deferred<HreaAgreementRefs | null, HreaError>>();
+
+    /** One hREA Agreement and two Commitments for an accepted R&O agreement. Idempotent per R&O hash, across reloads, and one at a time per R&O hash. */
+    const createAgreementFromExchange = (
+      exchange: UIExchange
+    ): E.Effect<HreaAgreementRefs | null, HreaError> =>
+      // Uninterruptible from the check to the entry into `onExit`, and interruptible again
+      // only around the mirror itself (`restore`). The fiber runtime can yield between two
+      // steps, and an interruption landing in that gap would leave the entry set with no
+      // `onExit` to clear it, so every later caller would wait on an answer that never comes.
+      E.uninterruptibleMask((restore) =>
+        E.suspend(() => {
+          const ref = rnoAgreementRef(exchange);
+          const existing = state.agreementMappings.get(ref);
+          if (existing) return E.succeed(existing);
+          const running = mirroring.get(ref);
+          if (running) return restore(Deferred.await(running));
+          const answer = Deferred.unsafeMake<HreaAgreementRefs | null, HreaError>(FiberId.none);
+          mirroring.set(ref, answer);
+          // onExit, not exit then tap: it also runs when the fiber is interrupted, so a
+          // waiter is never left on an answer that cannot come.
+          return pipe(
+            // Suspended, so a synchronous throw while it is built still reaches onExit.
+            restore(E.suspend(() => mirrorAgreement(exchange))),
+            E.onExit((exit) => Deferred.done(answer, exit)),
+            E.ensuring(E.sync(() => mirroring.delete(ref)))
+          );
+        })
+      );
+
+    const mirrorAgreement = (exchange: UIExchange): E.Effect<HreaAgreementRefs | null, HreaError> => {
       const ref = rnoAgreementRef(exchange);
       const existing = state.agreementMappings.get(ref);
       if (existing) return E.succeed(existing);
@@ -2082,7 +2164,7 @@ export const createHreaStore = (): E.Effect<
               console.warn('hREA Store: exchange parties have no hREA agents yet, not mirroring', ref);
               return E.succeed(null);
             }
-            return createAgreementFromExchange(exchange);
+            return mirrorAgreement(exchange);
           })
         );
       }
@@ -2107,19 +2189,31 @@ export const createHreaStore = (): E.Effect<
     };
 
     // A Commitment is written once, dates included. hREA's adapter turns each
-    // ISO date into microseconds before the zome sees it, and datesFor makes
-    // well-formed dates or throws before anything is written, so there is no
-    // date refusal to work around. A failure fails the mirror as any hREA write
-    // does, and is never retried: after a timeout the first write may have
-    // landed. An Agreement left without its primary Commitment is skipped on
-    // the next attempt (agreementRefsFromHrea).
+    // ISO date into microseconds before the zome sees it, and datesFor only makes
+    // dates within that range, so there is no date refusal to work around. A
+    // failure fails the mirror as any hREA write does; it is not retried here,
+    // since after a timeout the first write may have landed. The repair
+    // (repairMissingMirrors) reads hREA first and mirrors only what it does not
+    // hold. An Agreement left without its primary Commitment by a failure is
+    // skipped by that read (agreementRefsFromHrea), so the repair writes a new
+    // one and the empty Agreement stays: the audit page lists that gap.
     const createCommitment = (input: CommitmentInput) => hreaService.createCommitment(input);
 
     const createMirror = (
       ref: string,
       mapped: NonNullable<ReturnType<typeof mapAgreementToHrea>>
-    ): E.Effect<HreaAgreementRefs, HreaError> =>
-      pipe(
+    ): E.Effect<HreaAgreementRefs, HreaError> => {
+      // Both Commitments are checked before the Agreement is written, in our words,
+      // because hREA cannot say what was wrong with an input it could not decode (it
+      // answers with the input's bytes), and an Agreement written before a refused
+      // Commitment would stay in hREA with nothing in it.
+      const problem =
+        commitmentProblem(mapped.primary) ??
+        (mapped.reciprocal ? commitmentProblem(mapped.reciprocal) : null);
+      if (problem !== null) {
+        return E.fail(new HreaError({ message: `hREA mirror: ${problem}`, context: 'createMirror' }));
+      }
+      return pipe(
         hreaService.createAgreement(mapped.agreement),
         E.flatMap((agreement) =>
           pipe(
@@ -2153,6 +2247,7 @@ export const createHreaStore = (): E.Effect<
           return refs;
         })
       );
+    };
 
     /** The completing party's EconomicEvent, and its Commitment marked finished. */
     const recordCompletionEvent = (exchange: UIExchange): E.Effect<EconomicEvent | null, HreaError> => {
@@ -2194,6 +2289,28 @@ export const createHreaStore = (): E.Effect<
       );
     };
 
+    /**
+     * Commitments for the audit, each with its latest revision's `finished`: hREA's
+     * list returns original revisions, so read as listed every Commitment would look
+     * open. A Commitment whose latest revision cannot be read (not arrived yet, or the
+     * read failed) has `finished` left unknown rather than shown as open, one by one;
+     * the fallback below is a guard should the read as a whole fail. One zome call per
+     * Commitment on each load of the page and each Refresh.
+     */
+    const latestForAudit = (): E.Effect<Commitment[], HreaError> =>
+      pipe(
+        hreaService.getCommitments(),
+        E.flatMap((listed) =>
+          pipe(
+            hreaService.getLatestCommitments(listed, { unread: 'unknown' }),
+            E.catchAll((error) => {
+              console.error('hREA Store: latest Commitment revisions unread for the audit:', error);
+              return E.succeed(listed.map((c) => ({ ...c, finished: undefined })));
+            })
+          )
+        )
+      );
+
     const loadAuditSnapshot = (): E.Effect<HreaSnapshot, HreaError> =>
       withInitialization(
         () =>
@@ -2204,7 +2321,7 @@ export const createHreaStore = (): E.Effect<
               proposals: hreaService.getProposalsWithIntents(),
               intents: hreaService.getIntents(),
               agreements: hreaService.getAgreements(),
-              commitments: hreaService.getCommitments(),
+              commitments: latestForAudit(),
               events: hreaService.getEconomicEvents()
             },
             { concurrency: 'unbounded' }
@@ -2220,33 +2337,66 @@ export const createHreaStore = (): E.Effect<
      * Revisions are read fresh from hREA, since the cached ones go stale once
      * a completion finishes its side. Before acceptance hREA holds nothing for
      * the exchange (decline and withdrawal never reach it), so nothing is written.
+     * A mirror still under way for it (the live one, or a repair) is waited for
+     * first, so a cancel that comes while its Commitments are being written still
+     * closes them.
      */
-    const mirrorCancellation = (exchange: UIExchange): E.Effect<number, HreaError> => {
+    const mirrorCancellation = (exchange: UIExchange): E.Effect<number, HreaError> =>
+      E.suspend(() => {
+        const running = mirroring.get(rnoAgreementRef(exchange));
+        // Whatever the mirror's answer (written, failed, interrupted), close what is there.
+        return pipe(
+          running ? E.asVoid(E.exit(Deferred.await(running))) : E.void,
+          E.flatMap(() => closeCommitments(exchange))
+        );
+      });
+
+    /**
+     * One close at a time per R&O ref. The cancel handler and the repair of a cancelled
+     * exchange can both reach `closeCommitments` for the same exchange once its mirror
+     * ends, and each reads the open Commitments before it updates them: two closes from
+     * one revision would fork it. Queued behind the first, the second reads revisions
+     * that are already finished and writes nothing.
+     */
+    const closeLocks = new Map<string, E.Semaphore>();
+    const closeLockFor = (ref: string): E.Semaphore => {
+      let lock = closeLocks.get(ref);
+      if (!lock) {
+        lock = E.unsafeMakeSemaphore(1);
+        closeLocks.set(ref, lock);
+      }
+      return lock;
+    };
+
+    const closeCommitments = (exchange: UIExchange): E.Effect<number, HreaError> => {
       if (exchange.response?.accepted !== true) return E.succeed(0);
       const parties = resolveParties(exchange);
       if (!parties) return E.succeed(0);
-      return pipe(
-        findAgreementRefs(rnoAgreementRef(exchange), parties),
-        E.flatMap((refs) =>
-          !refs
-            ? E.succeed(0)
-            : pipe(
-                hreaService.getCommitments(),
-                // The list holds the original revisions: read this agreement's
-                // commitments at their latest, so `finished` and the revision
-                // to update from are current (see getLatestCommitments).
-                E.map((all) => all.filter((c) => c.clauseOf === refs.agreementId)),
-                E.flatMap(hreaService.getLatestCommitments),
-                E.flatMap((commitments) => {
-                  const open = commitments.filter((c) => !c.finished && c.revisionId);
-                  return pipe(
-                    E.forEach(open, (c) =>
-                      hreaService.updateCommitment({ revisionId: c.revisionId!, finished: true })
-                    ),
-                    E.map(() => open.length)
-                  );
-                })
-              )
+      const ref = rnoAgreementRef(exchange);
+      return closeLockFor(ref).withPermits(1)(
+        pipe(
+          findAgreementRefs(ref, parties),
+          E.flatMap((refs) =>
+            !refs
+              ? E.succeed(0)
+              : pipe(
+                  hreaService.getCommitments(),
+                  // The list holds the original revisions: read this agreement's
+                  // commitments at their latest, so `finished` and the revision
+                  // to update from are current (see getLatestCommitments).
+                  E.map((all) => all.filter((c) => c.clauseOf === refs.agreementId)),
+                  E.flatMap(hreaService.getLatestCommitments),
+                  E.flatMap((commitments) => {
+                    const open = commitments.filter((c) => !c.finished && c.revisionId);
+                    return pipe(
+                      E.forEach(open, (c) =>
+                        hreaService.updateCommitment({ revisionId: c.revisionId!, finished: true })
+                      ),
+                      E.map(() => open.length)
+                    );
+                  })
+                )
+          )
         )
       );
     };
@@ -2303,6 +2453,7 @@ export const createHreaStore = (): E.Effect<
 
           // 3. Find medium of exchange resource specification
           let mediumOfExchangeResourceSpec: ResourceSpecification | null = null;
+          let mediumIsBaseCategory = false;
           if (offer.medium_of_exchange_hashes && offer.medium_of_exchange_hashes.length > 0) {
             const mediumRootHash = yield* pipe(
               mediumsOfExchangeService.resolveToOriginal(offer.medium_of_exchange_hashes[0]),
@@ -2313,8 +2464,9 @@ export const createHreaStore = (): E.Effect<
             const mediumOfExchangeHash = mediumRootHash.toString();
             mediumOfExchangeResourceSpec =
               state.resourceSpecifications.find((spec) =>
-                spec.note?.includes(`ref:mediumOfExchange:${mediumOfExchangeHash}`)
+                noteRefersTo(spec.note, 'mediumOfExchange', mediumOfExchangeHash)
               ) || null;
+            mediumIsBaseCategory = yield* isBaseCategoryMedium(mediumRootHash);
           }
 
           // 4. Validate requirements
@@ -2330,7 +2482,8 @@ export const createHreaStore = (): E.Effect<
             offer,
             offererAgent,
             serviceTypeResourceSpecs,
-            mediumOfExchangeResourceSpec: mediumOfExchangeResourceSpec!
+            mediumOfExchangeResourceSpec: mediumOfExchangeResourceSpec!,
+            mediumIsBaseCategory
           });
 
           // 6. Create the intents, then the proposal that publishes them: hREA
@@ -2413,139 +2566,279 @@ export const createHreaStore = (): E.Effect<
     // PROPOSAL DELETION METHODS
     // ========================================================================
 
-    const deleteProposalForRequest = (requestHash: string): E.Effect<boolean, HreaError> => {
-      const proposalId = state.requestProposalMappings.get(requestHash);
-      if (!proposalId) {
-        console.log('hREA Store: No proposal mapping found for request:', requestHash);
-        return E.succeed(false);
-      }
+    /**
+     * A listing hash's chain root, as a map key. Reads each record through the R&O zome;
+     * without a client in the context (unit tests) a hash is its own root.
+     */
+    const listingRootKey = async (kind: 'request' | 'offer', key: string): Promise<string> => {
+      if (Option.isNone(holochainClient)) return key;
+      const client = holochainClient.value;
+      const bytes = new Uint8Array(key.split(',').map(Number));
+      const zome = kind === 'request' ? 'requests' : 'offers';
+      const root = await chainRoot(bytes, (h) => client.callZome(zome, `get_${kind}`, h));
+      return root.toString();
+    };
+
+    /**
+     * Whether a medium is a base category (it frames a deal, it is not a resource), read from
+     * its record. A read that fails answers false, which keeps the reciprocal intent
+     * conforming to the medium's specification, as before.
+     */
+    const isBaseCategoryMedium = (hash: ActionHash): E.Effect<boolean> =>
+      pipe(
+        E.suspend(() => mediumsOfExchangeService.getMediumOfExchange(hash)),
+        E.map((record) => {
+          // eslint-disable-next-line @typescript-eslint/no-explicit-any
+          const present = (record?.entry as any)?.Present?.entry;
+          if (!present) return false;
+          return (decode(present) as { exchange_type?: string }).exchange_type === 'base';
+        }),
+        E.catchAllCause(() => E.succeed(false))
+      );
+
+    /**
+     * Retires every proposal hREA holds for one listing, with the intents each publishes:
+     * `removed`, `none` when it holds none, or `failed` when hREA could not be read or a
+     * proposal would not delete.
+     *
+     * The in-memory map knows the proposal written in this session; hREA's own records,
+     * read by the hash line every proposal note carries (`listingHashOfProposal`), know the
+     * rest: the one written before a reload, and the copies earlier edits left behind. A
+     * delete, an archive and an edit all come through here, so none of them leaves a
+     * proposal in hREA for a listing that no longer offers it.
+     *
+     * An edit writes its new proposal only after `removed` or `none`: hREA keeps every
+     * record, so a second proposal beside an old one could not be taken back. An edit
+     * retires nothing when hREA cannot be read (`whenUnreadable: 'nothing'`), so the
+     * listing keeps its proposal until a later edit; a delete or an archive still retires
+     * the mapped one then, since the listing is going anyway.
+     *
+     * Each proposal goes before its intents: once it is gone the listing no longer offers
+     * it, whatever happens to them. An intent that will not delete is left unpublished and
+     * logged, since a retry would only fail on it again and must not hold the listing back.
+     * A retired proposal leaves the map at once, under every hash it was mapped by, so a
+     * later failure in the same pass, or a later edit under another of the listing's hashes,
+     * does not find it there again. A proposal known only from the map that will not delete,
+     * when hREA's list was read and does not show it, is taken as already gone. The cost: a
+     * proposal written moments ago that the list has not caught up with, whose delete then
+     * fails for another reason, is missed, and the edit writes a second one; its note still
+     * names the listing, so the next edit or delete retires both.
+     */
+    const retireListingProposalsOutcome = (
+      kind: 'request' | 'offer',
+      listingHash: string,
+      chainHashes: readonly string[] = [],
+      // A delete or an archive retires the mapped proposal even when hREA cannot be read;
+      // an edit retires nothing then, since it would write nothing new and leave none.
+      whenUnreadable: 'map-only' | 'nothing' = 'map-only'
+    ): E.Effect<'removed' | 'none' | 'failed'> => {
+      const proposalMap =
+        kind === 'request' ? state.requestProposalMappings : state.offerProposalMappings;
+      const intentMap =
+        kind === 'request'
+          ? state.requestProposalIntentMappings
+          : state.offerProposalIntentMappings;
 
       return pipe(
         E.gen(function* () {
-          // Get intent IDs from local tracking (fallback for known hREA bug)
-          const intentIds = state.requestProposalIntentMappings.get(requestHash) || [];
-
-          // Delete each intent (look up revisionId from stored entities)
-          for (const intentId of intentIds) {
-            const intent = state.intents.find((i) => i.id === intentId);
-            yield* withInitialization(
-              () => hreaService.deleteIntent({ revisionId: intent?.revisionId || intentId }),
-              state.apolloClient,
-              initialize
-            );
+          let readFailed = false;
+          const listed = yield* pipe(
+            hreaService.getProposalsWithIntents(),
+            E.catchAll((error) => {
+              if (whenUnreadable === 'nothing') return E.fail(error);
+              // The mapped proposal can still go; but what else hREA holds is unknown, so
+              // the outcome is `failed` and an edit writes nothing new.
+              console.warn(
+                'hREA Store: could not read proposals to retire, using the map only',
+                error
+              );
+              readFailed = true;
+              return E.succeed([] as ProposalWithIntents[]);
+            })
+          );
+          const targets = new Map<
+            string,
+            { revisionId: string; intentIds: readonly string[]; listedByHrea: boolean }
+          >();
+          // The same listing can be noted under any hash of its chain (see chainRoot), so a
+          // proposal is this listing's when its noted hash has the same root.
+          const roots = new Map<string, Promise<string>>();
+          const rootOf = (key: string) => {
+            if (!roots.has(key)) roots.set(key, listingRootKey(kind, key));
+            return roots.get(key)!;
+          };
+          // A deleted listing's chain cannot be walked any more (the zome reads a deleted
+          // action as null), so the delete hands over the chain it read beforehand.
+          const chain = new Set([listingHash, ...chainHashes]);
+          const ownRoot = yield* E.promise(() => rootOf(listingHash));
+          for (const p of listed) {
+            const noted = listingHashOfProposal(p.note, kind);
+            if (noted === null) continue;
+            const same = chain.has(noted) || (yield* E.promise(() => rootOf(noted))) === ownRoot;
+            if (same)
+              targets.set(p.id, {
+                revisionId: p.revisionId || p.id,
+                intentIds: p.intentIds,
+                listedByHrea: true
+              });
+          }
+          // A proposal this session wrote, which hREA's list may not show yet.
+          const mappedId = proposalMap.get(listingHash);
+          if (mappedId && !targets.has(mappedId)) {
+            const known = state.proposals.find((p) => p.id === mappedId);
+            targets.set(mappedId, {
+              revisionId: known?.revisionId || mappedId,
+              intentIds: intentMap.get(listingHash) || [],
+              listedByHrea: false
+            });
+          }
+          if (targets.size === 0) {
+            console.log(`hREA Store: No proposal found for ${kind}:`, listingHash);
+            return readFailed ? ('failed' as const) : ('none' as const);
           }
 
-          // Delete the proposal (look up revisionId from stored entities)
-          const proposal = state.proposals.find((p) => p.id === proposalId);
-          yield* withInitialization(
-            () => hreaService.deleteProposal({ revisionId: proposal?.revisionId || proposalId }),
-            state.apolloClient,
-            initialize
-          );
-
-          // Remove from local state
-          state.proposals = state.proposals.filter((p) => p.id !== proposalId);
-          state.intents = state.intents.filter((i) => !intentIds.includes(i.id));
-          state.requestProposalMappings.delete(requestHash);
-          state.requestProposalIntentMappings.delete(requestHash);
-
-          console.log(
-            `hREA Store: Deleted proposal "${proposalId}" and ${intentIds.length} intents for request "${requestHash}"`
-          );
-          return true;
+          let failed = readFailed;
+          for (const [proposalId, target] of targets) {
+            const deleted = yield* pipe(
+              withInitialization(
+                () => hreaService.deleteProposal({ revisionId: target.revisionId }),
+                state.apolloClient,
+                initialize
+              ),
+              E.as(true),
+              E.catchAll((error) => {
+                console.error(`hREA Store: proposal "${proposalId}" would not delete:`, error);
+                return E.succeed(false);
+              })
+            );
+            if (!deleted) {
+              if (target.listedByHrea || readFailed) {
+                failed = true;
+                continue;
+              }
+              // Known only from the map, absent from a list that was read: retired already,
+              // under another of the listing's hashes (an edit from My Listings names a
+              // revision). Taken as gone, so a stale map entry cannot hold every later edit.
+              console.warn(`hREA Store: proposal "${proposalId}" is not in hREA; taken as gone`);
+            }
+            // A proposal taken as gone took its intents with it.
+            for (const intentId of deleted ? target.intentIds : []) {
+              const intent = state.intents.find((i) => i.id === intentId);
+              yield* pipe(
+                withInitialization(
+                  () => hreaService.deleteIntent({ revisionId: intent?.revisionId || intentId }),
+                  state.apolloClient,
+                  initialize
+                ),
+                E.catchAll((error) => {
+                  console.warn(`hREA Store: intent "${intentId}" left unpublished:`, error);
+                  return E.void;
+                })
+              );
+            }
+            state.proposals = state.proposals.filter((p) => p.id !== proposalId);
+            state.intents = state.intents.filter((i) => !target.intentIds.includes(i.id));
+            // Every entry naming it, under whichever of the listing's hashes it was mapped.
+            for (const [key, id] of [...proposalMap]) {
+              if (id === proposalId) {
+                proposalMap.delete(key);
+                intentMap.delete(key);
+              }
+            }
+            if (!deleted) continue;
+            console.log(
+              `hREA Store: Deleted proposal "${proposalId}" and its ${target.intentIds.length} intents for ${kind} "${listingHash}"`
+            );
+          }
+          return failed ? ('failed' as const) : ('removed' as const);
         }),
-        E.catchAll((error) => {
-          console.error('hREA Store: Failed to delete proposal for request:', error);
-          return E.succeed(false);
+        E.catchAllCause((cause) => {
+          console.error(`hREA Store: Failed to retire the proposals for ${kind}:`, cause);
+          return E.succeed('failed' as const);
         })
       );
     };
 
-    const deleteProposalForOffer = (offerHash: string): E.Effect<boolean, HreaError> => {
-      const proposalId = state.offerProposalMappings.get(offerHash);
-      if (!proposalId) {
-        console.log('hREA Store: No proposal mapping found for offer:', offerHash);
-        return E.succeed(false);
+    /**
+     * One retirement or replacement at a time, per kind of listing. Two quick edits, or an
+     * edit and a delete, would otherwise both read hREA before either wrote, and so leave a
+     * duplicate (from #564). Per kind rather than per hash: the same listing reaches the
+     * store under its original hash from its own page and under a revision's hash from My
+     * Listings, and a lock keyed by hash would not hold those apart. Each pass is a few
+     * hREA calls, so making the rest of the kind wait costs little; a hung call holds the
+     * kind until it times out. Creating a listing's first proposal (on create, a pending
+     * retry, the retroactive mapping) does not take the lock, so a create still in flight
+     * can race a quick edit, as before.
+     */
+    const kindLocks = new Map<string, E.Semaphore>();
+    const oneAtATime = <A, Err>(
+      kind: 'request' | 'offer',
+      run: E.Effect<A, Err>
+    ): E.Effect<A, Err> => {
+      let lock = kindLocks.get(kind);
+      if (!lock) {
+        lock = E.unsafeMakeSemaphore(1);
+        kindLocks.set(kind, lock);
       }
-
-      return pipe(
-        E.gen(function* () {
-          // Get intent IDs from local tracking (fallback for known hREA bug)
-          const intentIds = state.offerProposalIntentMappings.get(offerHash) || [];
-
-          // Delete each intent (look up revisionId from stored entities)
-          for (const intentId of intentIds) {
-            const intent = state.intents.find((i) => i.id === intentId);
-            yield* withInitialization(
-              () => hreaService.deleteIntent({ revisionId: intent?.revisionId || intentId }),
-              state.apolloClient,
-              initialize
-            );
-          }
-
-          // Delete the proposal (look up revisionId from stored entities)
-          const proposal = state.proposals.find((p) => p.id === proposalId);
-          yield* withInitialization(
-            () => hreaService.deleteProposal({ revisionId: proposal?.revisionId || proposalId }),
-            state.apolloClient,
-            initialize
-          );
-
-          // Remove from local state
-          state.proposals = state.proposals.filter((p) => p.id !== proposalId);
-          state.intents = state.intents.filter((i) => !intentIds.includes(i.id));
-          state.offerProposalMappings.delete(offerHash);
-          state.offerProposalIntentMappings.delete(offerHash);
-
-          console.log(
-            `hREA Store: Deleted proposal "${proposalId}" and ${intentIds.length} intents for offer "${offerHash}"`
-          );
-          return true;
-        }),
-        E.catchAll((error) => {
-          console.error('hREA Store: Failed to delete proposal for offer:', error);
-          return E.succeed(false);
-        })
-      );
+      return lock.withPermits(1)(run);
     };
+
+    /** `true` when a proposal was retired, as the delete and archive paths expect. */
+    const retireListingProposals = (
+      kind: 'request' | 'offer',
+      listingHash: string,
+      chainHashes: readonly string[] = []
+    ): E.Effect<boolean, HreaError> =>
+      oneAtATime(
+        kind,
+        E.map(retireListingProposalsOutcome(kind, listingHash, chainHashes), (r) => r === 'removed')
+      );
+
+    const deleteProposalForRequest = (
+      requestHash: string,
+      chainHashes?: readonly string[]
+    ): E.Effect<boolean, HreaError> => retireListingProposals('request', requestHash, chainHashes);
+
+    const deleteProposalForOffer = (
+      offerHash: string,
+      chainHashes?: readonly string[]
+    ): E.Effect<boolean, HreaError> => retireListingProposals('offer', offerHash, chainHashes);
 
     // ========================================================================
     // PROPOSAL UPDATE METHODS (delete + recreate)
     // ========================================================================
 
-    const handleRequestUpdatedEffect = (
-      request: UIRequest
+    /**
+     * An edited listing's proposal is replaced: the old ones retired, then a new one
+     * written, one listing at a time. If the old ones could not be retired nothing new is
+     * written, so a listing never ends up with two proposals.
+     */
+    const replaceListingProposal = (
+      kind: 'request' | 'offer',
+      listing: { original_action_hash?: ActionHash },
+      create: () => E.Effect<Proposal | null, HreaError>
     ): E.Effect<Proposal | null, HreaError> => {
-      const requestHash = request.original_action_hash?.toString();
-      if (!requestHash) return E.succeed(null);
-
-      const existingProposalId = state.requestProposalMappings.get(requestHash);
-      if (existingProposalId) {
-        // Delete old proposal, then create new one
-        return pipe(
-          deleteProposalForRequest(requestHash),
-          E.flatMap(() => createProposalFromRequest(request))
-        );
-      }
-      // No existing proposal — create one
-      return createProposalFromRequest(request);
+      const hash = listing.original_action_hash?.toString();
+      if (!hash) return E.succeed(null);
+      return oneAtATime(
+        kind,
+        E.flatMap(retireListingProposalsOutcome(kind, hash, [], 'nothing'), (outcome) => {
+          if (outcome === 'failed') {
+            console.warn(
+              `hREA Store: ${kind} "${hash}" keeps its old proposal; not writing a second`
+            );
+            return E.succeed(null);
+          }
+          return create();
+        })
+      );
     };
 
-    const handleOfferUpdatedEffect = (offer: UIOffer): E.Effect<Proposal | null, HreaError> => {
-      const offerHash = offer.original_action_hash?.toString();
-      if (!offerHash) return E.succeed(null);
+    const handleRequestUpdatedEffect = (request: UIRequest): E.Effect<Proposal | null, HreaError> =>
+      replaceListingProposal('request', request, () => createProposalFromRequest(request));
 
-      const existingProposalId = state.offerProposalMappings.get(offerHash);
-      if (existingProposalId) {
-        // Delete old proposal, then create new one
-        return pipe(
-          deleteProposalForOffer(offerHash),
-          E.flatMap(() => createProposalFromOffer(offer))
-        );
-      }
-      // No existing proposal — create one
-      return createProposalFromOffer(offer);
-    };
+    const handleOfferUpdatedEffect = (offer: UIOffer): E.Effect<Proposal | null, HreaError> =>
+      replaceListingProposal('offer', offer, () => createProposalFromOffer(offer));
 
     // ========================================================================
     // RETROACTIVE PROPOSAL CREATION
@@ -2714,12 +3007,127 @@ export const createHreaStore = (): E.Effect<
       handleExchangeCancelled
     );
 
+    // ========================================================================
+    // REPAIR: accepted exchanges whose mirror never landed
+    // ========================================================================
+
+    /**
+     * Refs already tried in this session, so the nav bar's polling of My Exchanges
+     * does not ask hREA again about the same exchange every time it reloads.
+     */
+    const repairTried = new Set<string>();
+
+    /**
+     * Mirrors the accepted exchanges this member wrote the acceptance of and that hREA
+     * has no record of (`exchangesToMirror`). A mirror that failed when the exchange was
+     * accepted (the conductor away, a refusal) was only logged; this is what brings it
+     * back. One read of hREA's lists sorts out what it already holds (remembered for the
+     * session) from what it does not, which is mirrored one at a time. Each exchange is tried once a
+     * session; a failure to write is logged with hREA's reason and tried again next session. A
+     * failure to read hREA at all is not a try: the exchanges are tried again on the next reload.
+     */
+    const repairMissingMirrors = (exchanges: UIExchange[]): E.Effect<number> => {
+      const me = usersStore.currentUser?.original_action_hash?.toString();
+      if (!me) return E.succeed(0);
+      const known = new Set([...state.agreementMappings.keys(), ...repairTried]);
+      const todo = exchangesToMirror(exchanges, me, known);
+      if (todo.length === 0) return E.succeed(0);
+      for (const ex of todo) repairTried.add(rnoAgreementRef(ex));
+      // One read of hREA's lists for the pass decides what it already holds, and that
+      // is remembered for the session, so an exchange mirrored long ago costs nothing
+      // after the first pass instead of two full reads every session. An exchange it
+      // does not hold is read again inside the one-at-a-time lock before it is written.
+      const sortOut = ([agreements, commitments]: [Agreement[], Commitment[]]) => {
+        const missing: UIExchange[] = [];
+        for (const ex of todo) {
+          const ref = rnoAgreementRef(ex);
+          // A mirror under way may have written only part of what it will: its own
+          // answer is the one to keep, so this exchange waits for it in repairOne.
+          if (mirroring.has(ref) || state.agreementMappings.has(ref)) {
+            missing.push(ex);
+            continue;
+          }
+          const parties = resolveParties(ex);
+          const refs = parties ? agreementRefsFromHrea(ref, parties, agreements, commitments) : null;
+          if (!refs) {
+            missing.push(ex);
+            continue;
+          }
+          // Held by hREA: nothing to write. A cancelled one is not closed again here:
+          // either party may be closing it too, and two closes could race and fork a
+          // revision. A close that failed stays open (the audit page says so).
+          state.agreementMappings.set(ref, refs);
+        }
+        return missing;
+      };
+      const repairOne = (ex: UIExchange) =>
+        pipe(
+          withFreshUnits(createAgreementFromExchange)(ex),
+          E.catchAll((err) =>
+            E.sync(() => {
+              console.error('hREA Store: repair of an unmirrored exchange failed:', reasonOf(err), err);
+              return null;
+            })
+          ),
+          // Mirrored after the exchange was cancelled: its Commitments were written
+          // open, so they are finished now, as the cancellation would have done.
+          E.tap((refs) =>
+            refs && ex.cancellation
+              ? pipe(
+                  mirrorCancellation(ex),
+                  E.catchAll((err) =>
+                    E.sync(() =>
+                      console.error(
+                        'hREA Store: a repaired exchange was cancelled, and closing its Commitments failed:',
+                        reasonOf(err),
+                        err
+                      )
+                    )
+                  )
+                )
+              : E.void
+          ),
+          E.map((refs) => (refs ? 1 : 0))
+        );
+      // An exchange is matched to hREA through its parties' agents, so they are loaded
+      // first when any of them is not yet known (the app loads them at boot, but a
+      // repair can come first).
+      const partiesKnown = todo.every((ex) => resolveParties(ex) !== null);
+      return pipe(
+        partiesKnown ? E.void : E.asVoid(E.all([getAllAgents(), getAllResourceSpecifications()])),
+        E.flatMap(() =>
+          E.all([hreaService.getAgreements(), hreaService.getCommitments()], {
+            concurrency: 'unbounded'
+          })
+        ),
+        E.map(sortOut),
+        E.flatMap((missing) => E.forEach(missing, repairOne, { concurrency: 1 })),
+        E.map((done) => done.reduce((a: number, b: number) => a + b, 0)),
+        E.catchAll((err) =>
+          E.sync(() => {
+            console.error('hREA Store: could not read hREA to repair unmirrored exchanges:', reasonOf(err), err);
+            // Nothing was tried: the next reload asks again, instead of leaving these
+            // exchanges unrepaired until the next session.
+            for (const ex of todo) repairTried.delete(rnoAgreementRef(ex));
+            return 0;
+          })
+        )
+      );
+    };
+
+    const unsubscribeExchangesLoaded = storeEventBus.on('exchanges:loaded', ({ exchanges }) => {
+      E.runPromise(repairMissingMirrors(exchanges)).catch((err) =>
+        console.error('hREA Store: repair of unmirrored exchanges stopped:', reasonOf(err), err)
+      );
+    });
+
     const dispose = () => {
       // Clear in-flight operations
       inFlightOperations.clear();
 
       // Unsubscribe from all events
       cleanupEventSubscriptions();
+      unsubscribeExchangesLoaded();
 
       // Reset state
       state.eventSubscriptionsActive = false;
@@ -2798,6 +3206,8 @@ export const createHreaStore = (): E.Effect<
       mirrorCancellation,
       deleteProposalForRequest,
       deleteProposalForOffer,
+      handleRequestUpdatedEffect,
+      handleOfferUpdatedEffect,
       createRetroactiveProposalMappings,
       // Manual sync methods for independent updates
       syncUserToAgent,

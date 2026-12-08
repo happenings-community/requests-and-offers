@@ -83,7 +83,7 @@ Only one edge is hard: coordination must land before the import boundary, becaus
 
 Soushi decided on 20 November 2026 how the phases map onto the releases.
 The platform move comes first, and any slice that writes Effect code lands after it, so it is written once.
-Only the slices that run no code a member sees went in before the alpha 2 freeze: the re-baselined docs, the ratchet test and the deleted glue module; the event log waited, because it is runtime code and SvelteKit 3 would have rewritten it.
+Only the slices that run no code a member sees went in before the alpha 2 freeze: the re-baselined docs, the ratchet test and the deleted glue module; the event log waited, because it is runtime code.
 
 He confirmed the map on 30 November, planning beta 1.
 The platform upgrade (#303 SvelteKit 3, #228 Effect 4) stays in beta 1: it has dragged on too long, and being as current as possible matters for the release of the pilot network.
@@ -98,7 +98,7 @@ After it, stabilisation runs through beta 2, beta 3 and later betas, possibly re
 | **After v0.6.0** | Phase 4 |
 
 #303 and #228 are never in flight together.
-The event log (PR 0.1) imports `dev` from `$app/environment`, which SvelteKit 3 renames `$app/env`, so it lands after U2.
+The event log (PR 0.1) reads `import.meta.env.DEV`, which Vite replaces with a literal and SvelteKit 3 leaves alone, so its imports no longer tie it to U2 (an earlier draft imported `dev` from `$app/environment`, which Kit 3 renames `$app/env`); whether it merges before U2 or after is still the open question stated above, how these pull requests meet U2 and U3.
 `$lib` becomes `#lib` in SvelteKit 3 and rewrites every import line a later slice touches, which is the second reason the slices wait for U2.
 
 ## Phase 0. Instrumentation and safety net

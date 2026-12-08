@@ -158,6 +158,25 @@ describe.each([
     expect(reads.started[0].interrupted).toBe(true);
   });
 
+  it('replaces the read in flight when its organization changes', async () => {
+    const { rerender, unmount } = render(Card as never, { props: props() as never });
+    await settle();
+    expect(reads.started).toHaveLength(1);
+
+    const changed = props() as Record<string, Record<string, unknown>>;
+    changed[prop].organization = hash(4);
+    await rerender(changed as never);
+    await settle();
+
+    expect(reads.started).toHaveLength(2);
+    expect(reads.started[0].interrupted).toBe(true);
+    expect(reads.started[1].interrupted).toBe(false);
+
+    unmount();
+    await settle();
+    expect(reads.started[1].interrupted).toBe(true);
+  });
+
   it('shows the organization once the read finishes', async () => {
     reads.organization = 'found';
     render(Card as never, { props: props() as never });

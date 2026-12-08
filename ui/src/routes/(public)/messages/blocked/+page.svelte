@@ -1,4 +1,7 @@
 <script lang="ts">
+  import { pageTitle } from '$lib/utils/page-title';
+  import { formatDateTime } from '$lib/utils/dates';
+  import PageHeader from '$lib/components/shared/PageHeader.svelte';
   import { decodeHashFromBase64, type ActionHash } from '@holochain/client';
   import messagingStore from '$lib/stores/messaging.store.svelte';
   import usersStore from '$lib/stores/users.store.svelte';
@@ -57,13 +60,7 @@
   });
 
   const when = (at: number) =>
-    new Date(at).toLocaleString('en-GB', {
-      day: 'numeric',
-      month: 'short',
-      year: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit'
-    });
+    formatDateTime(at);
 
   function unblock(b64: string) {
     const hash = hashOf(b64);
@@ -71,13 +68,13 @@
   }
 </script>
 
-<svelte:head><title>{S.blocked.title}</title></svelte:head>
+<svelte:head><title>{pageTitle(S.blocked.title)}</title></svelte:head>
 
-<section class="container mx-auto flex max-w-3xl flex-col gap-5 p-4">
+<section class="container mx-auto flex max-w-reading flex-col gap-5 p-4">
   <a class="text-sm text-surface-500 no-underline" href={paths.messages()}
     >← {S.conversation.back}</a
   >
-  <h1 class="h1">{S.blocked.title}</h1>
+  <PageHeader title={S.blocked.title} />
 
   <div class="flex flex-col gap-2">
     <h2 class="h4">{S.blocked.now}</h2>

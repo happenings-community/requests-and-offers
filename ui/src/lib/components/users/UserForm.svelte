@@ -23,7 +23,7 @@
   import administrationStore from '$lib/stores/administration.store.svelte';
   import { runEffect } from '$lib/utils/effect';
   import { ADMIN_SHORTCUT_HINT } from '$lib/utils/admin-shortcut';
-  import { needsSelfAcceptance } from '$lib/utils/progenitor-hint';
+  import { needsSelfAcceptance, SELF_ACCEPTANCE_STEP } from '$lib/utils/progenitor-hint';
   import weaveStore from '$lib/stores/weave.store.svelte';
   import MarkdownField from '$lib/components/shared/MarkdownField.svelte';
   import { paths } from '$lib/paths';
@@ -31,7 +31,7 @@
   type Props = {
     mode: 'create' | 'edit';
     user?: UIUser;
-    onSubmit: (input: UserInDHT) => Promise<void>;
+    onSubmit: (input: UserInDHT, options?: { claimFirstAdministrator?: boolean }) => Promise<void>;
   };
 
   const { mode = 'create', user, onSubmit }: Props = $props();
@@ -63,6 +63,33 @@
     meta
   });
 
+  // The first administrator of a network with no progenitor key is a choice made here, never
+  // a side effect of the first profile (#600). The box shows only while this node sees no
+  // administrator on such a network; a node that has not synced yet can see none on a
+  // network that has one, which is why it is unticked by default and says who should tick it.
+  let canClaimFirstAdmin = $state(false);
+  let claimFirstAdmin = $state(false);
+
+  $effect(() => {
+    if (mode !== 'create') return;
+    runEffect(usersStore.canClaimFirstAdministrator())
+      .then((possible) => (canClaimFirstAdmin = possible))
+      .catch(() => (canClaimFirstAdmin = false));
+  });
+
+  // The create page passes the box to the store's createUser, which claims after the profile
+  // exists and says so when the network refused (`firstAdministratorClaimRefused`).
+  const claimOptions = () => ({
+    claimFirstAdministrator: mode === 'create' && canClaimFirstAdmin && claimFirstAdmin
+  });
+
+  const claimRefusedModal = (): ModalSettings =>
+    alertModal({
+      id: 'first-administrator-refused',
+      message: `<p>Your profile was created, but you were not made the first administrator: this network may already have one, or the claim did not go through. An administrator will accept your membership.</p>`,
+      confirmLabel: 'Got it'
+    });
+
   // Form state
   let form: HTMLFormElement | undefined = $state();
   let userPicture: Blob | null = $state(null);
@@ -81,9 +108,9 @@
     <div class="rounded-lg border-l-4 border-blue-500 p-4">
       <h3 class="text-tertiary-500 text-lg font-bold">Important Next Steps:</h3>
       <ul class="mt-2 list-disc space-y-2 pl-5 text-left">
-        <li>A network administrator will contact you via email and platform message shortly.</li>
-        <li>You'll be invited to schedule a meeting for identity verification.</li>
-        <li>After successful verification, your status will update to "accepted".</li>
+        <li>A network administrator will review your profile.</li>
+        <li>If they need to know more about you, they will ask you here, in the app.</li>
+        <li>Once they accept your profile, the app tells you, and your status reads "accepted".</li>
       </ul>
     </div>
     <p class="text-sm">
@@ -99,10 +126,7 @@
   <div class="space-y-4">
     <div class="rounded-lg border-l-4 border-blue-500 p-4">
       <h3 class="text-tertiary-500 text-lg font-bold">One step left</h3>
-      <p class="mt-2 text-left">
-        Accept your own membership. Until you do, your status is pending and the app treats you
-        as a new member.
-      </p>
+      <p class="mt-2 text-left">${SELF_ACCEPTANCE_STEP}</p>
     </div>
     <p class="text-sm">Tip: ${ADMIN_SHORTCUT_HINT}.</p>
   </div>`;
@@ -120,7 +144,7 @@
     return alertModal({
       id: 'welcome-and-next-steps',
       message: welcomeAndNextStepsMessage(escapeHtml(name)),
-      confirmLabel: 'Ok !'
+      confirmLabel: 'Got it'
     });
   }
 
@@ -174,11 +198,15 @@
       const { createMockedUsers } = await loadMocks();
       let userData: UserInDHT = (await createMockedUsers())[0];
 
-      await onSubmit(userData);
+      await onSubmit(userData, claimOptions());
       await refreshAfterCreate();
       isLoading = false;
 
-      modalStore.trigger(welcomeModal(formatUserName(userData.name)));
+      modalStore.trigger(
+        usersStore.firstAdministratorClaimRefused
+          ? claimRefusedModal()
+          : welcomeModal(formatUserName(userData.name))
+      );
 
       goto(paths.myProfile());
     } catch (err) {
@@ -212,7 +240,7 @@
       };
       const userInput: UserInDHT = formInputToDHT(formInput);
 
-      await onSubmit(userInput);
+      await onSubmit(userInput, claimOptions());
       if (mode === 'create') await refreshAfterCreate();
 
       // Persist migration banner acknowledgment so it doesn't return on subsequent edits.
@@ -221,7 +249,11 @@
       }
 
       if (mode === 'create') {
-        modalStore.trigger(welcomeModal(formatUserName(userInput.name)));
+        modalStore.trigger(
+          usersStore.firstAdministratorClaimRefused
+            ? claimRefusedModal()
+            : welcomeModal(formatUserName(userInput.name))
+        );
       }
 
       goto(paths.myProfile());
@@ -417,6 +449,25 @@
     Location :
     <input type="text" class="input" name="location" value={user?.location || ''} />
   </label>
+
+  {#if mode === 'create' && canClaimFirstAdmin}
+    <label class="border-surface-400-500-token flex items-start gap-3 rounded-lg border p-4">
+      <input
+        type="checkbox"
+        class="checkbox mt-1"
+        name="claim_first_administrator"
+        bind:checked={claimFirstAdmin}
+        data-testid="claim-first-administrator"
+      />
+      <span class="space-y-1">
+        <span class="block font-semibold">I am creating this network</span>
+        <span class="block text-sm text-surface-600 dark:text-surface-400">
+          Become its first administrator. Tick this only if you are starting a new network: if you
+          were invited to join one, leave it unticked and an administrator will accept you.
+        </span>
+      </span>
+    </label>
+  {/if}
 
   <div class="flex justify-center gap-4">
     <button

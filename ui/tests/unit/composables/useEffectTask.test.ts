@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import { flushSync } from 'svelte';
 import { render, cleanup } from '@testing-library/svelte';
 import { Deferred, Effect as E, Exit, Fiber, Option } from 'effect';
+import { withLoadingState } from '$lib/utils/store-helpers/core';
 import EffectTaskHost from '../../mocks/EffectTaskHost.svelte';
 import { taskValue, type useEffectTask } from '$lib/composables/ui/useEffectTask.svelte';
 
@@ -126,6 +127,53 @@ describe('a task owned by a component', () => {
     E.runSync(Deferred.succeed(gate, 'ok'));
     await E.runPromise(Fiber.await(second));
     expect(task.running).toBe(false);
+  });
+});
+
+describe('what the component renders', () => {
+  it('re-renders on running, and on taskValue read through $derived', async () => {
+    const { task, getByTestId } = mountTask();
+    const gate = E.runSync(Deferred.make<string, string>());
+    expect(getByTestId('running').textContent).toBe('idle');
+    expect(getByTestId('value').textContent).toBe('none');
+
+    const fiber = task.run(Deferred.await(gate));
+    flushSync();
+    expect(getByTestId('running').textContent).toBe('running');
+
+    E.runSync(Deferred.succeed(gate, 'loaded'));
+    await E.runPromise(Fiber.await(fiber));
+    flushSync();
+    expect(getByTestId('running').textContent).toBe('idle');
+    expect(getByTestId('value').textContent).toBe('loaded');
+  });
+});
+
+describe('a replacement and a store loading flag', () => {
+  it('keeps the flag raised while the replacement runs: the replaced run finishes first', async () => {
+    const { task } = mountTask();
+    const state = { loading: false };
+    const setters = {
+      setLoading: (value: boolean) => {
+        state.loading = value;
+      },
+      setError: () => undefined
+    };
+    const fetch = (effect: E.Effect<string, never>) => withLoadingState(() => effect)(setters);
+
+    task.run(fetch(E.never as E.Effect<string, never>));
+    await Promise.resolve();
+    expect(state.loading).toBe(true);
+
+    const gate = E.runSync(Deferred.make<string, never>());
+    const second = task.run(fetch(Deferred.await(gate)));
+    for (let i = 0; i < 5; i++) await Promise.resolve();
+    // The first run's interruption lowered the flag before the second raised it again.
+    expect(state.loading).toBe(true);
+
+    E.runSync(Deferred.succeed(gate, 'ok'));
+    await E.runPromise(Fiber.await(second));
+    expect(state.loading).toBe(false);
   });
 });
 

@@ -150,7 +150,7 @@ describe('status events go through the log, not the console', () => {
     expect(entry.source).toBe('updateUserStatus');
   });
 
-  it('prints nothing to the console, which the old emitStatusUpdate did', () => {
+  it('keeps a status event silent on the console: the source goes to the log only', () => {
     const spy = vi.spyOn(console, 'log').mockImplementation(() => undefined);
     storeEventBus.emit('user:status:updated', { user }, 'updateUserStatus');
     expect(spy).not.toHaveBeenCalled();

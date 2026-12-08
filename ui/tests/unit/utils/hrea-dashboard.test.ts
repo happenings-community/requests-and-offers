@@ -129,7 +129,7 @@ describe('countVfTypes', () => {
 });
 
 describe('expectedFromExchanges', () => {
-  it('expects one agreement per accepted exchange, two commitments for a paid one, one per completed side', () => {
+  it('expects one agreement per accepted exchange, both commitments on every one (a gift included), one event per completed side', () => {
     const accepted = exchange({ provider_done: { created_at: 3 } });
     const gift = exchange(
       { agreement_hash: hash(10) },
@@ -150,19 +150,19 @@ describe('expectedFromExchanges', () => {
     const tbd = exchange({ agreement_hash: hash(13) }, { primary: term({ resource_kind: 'Tbd' }) });
     expect(expectedFromExchanges([accepted, gift, proposed, declined, tbd])).toEqual({
       agreements: 2,
-      commitments: 3,
+      commitments: 4,
       events: 1
     });
   });
 
-  it('does not expect a receiver event for a gift', () => {
+  it("expects the receiver's event of a gift too: the side done fulfils its clause, moving nothing", () => {
     const gift = exchange(
       { receiver_done: { created_at: 4 } },
       {
         reciprocal: term({ direction: 'Receive', resource_conforms_to: '', resource_kind: 'Gift' })
       }
     );
-    expect(expectedFromExchanges([gift]).events).toBe(0);
+    expect(expectedFromExchanges([gift]).events).toBe(1);
   });
 });
 
@@ -240,6 +240,62 @@ describe('buildExchangeFlow', () => {
     });
   });
 
+  describe("a Commitment's progress, read from its latest revision", () => {
+    const progressOf = (ex: UIExchange, snap: HreaSnapshot) =>
+      Object.fromEntries(
+        buildExchangeFlow(ex, ctx, snap)
+          .filter((n) => n.kind === 'commitment')
+          .map((n) => [n.id, { progress: n.progress, behind: !!n.behind, fields: n.fields }])
+      );
+    const withFinished = (ex: UIExchange, p?: boolean, r?: boolean): HreaSnapshot => {
+      const snap = fullSnapshot(ex);
+      snap.commitments = snap.commitments.map((c) =>
+        c.id === 'c-p' ? { ...c, finished: p } : { ...c, finished: r }
+      );
+      return snap;
+    };
+
+    it('marks each Commitment finished or open, from its latest revision', () => {
+      const ex = exchange({ provider_done: { created_at: 3 } });
+      const got = progressOf(ex, withFinished(ex, true, false));
+      expect(got.commitP.progress).toBe('finished');
+      expect(got.commitP.behind, 'finished, and its side done: not behind').toBe(false);
+      expect(got.commitR.progress).toBe('open');
+      expect(got.commitR.behind, 'open, but its side is not done').toBe(false);
+      expect(got.commitP.fields).toContainEqual(['hREA state', 'finished']);
+      expect(got.commitP.fields).toContainEqual(['R&O state', 'this side done']);
+      expect(got.commitR.fields).toContainEqual(['R&O state', 'under way']);
+    });
+
+    it('flags an open Commitment R&O says is over as behind R&O', () => {
+      // The cancellation record, not the status, is what says it was cancelled after acceptance.
+      const cancelled = exchange({ cancellation: { created_at: 4 } } as never);
+      const got = progressOf(cancelled, withFinished(cancelled, false, false));
+      expect(got.commitP).toMatchObject({ progress: 'open', behind: true });
+      expect(got.commitR).toMatchObject({ progress: 'open', behind: true });
+      expect(got.commitP.fields).toContainEqual(['R&O state', 'cancelled']);
+      expect(got.commitP.fields.map(([k]) => k)).toContain('behind R&O');
+
+      const done = exchange({ provider_done: { created_at: 3 } });
+      expect(progressOf(done, withFinished(done, false, false)).commitP.behind).toBe(true);
+    });
+
+    it('says unread, never open, when the latest revision was not read', () => {
+      const ex = exchange({ provider_done: { created_at: 3 } });
+      const got = progressOf(ex, withFinished(ex, undefined, undefined));
+      expect(got.commitP.progress).toBe('unknown');
+      expect(got.commitP.behind, 'unread is not open, so not behind').toBe(false);
+      expect(got.commitP.fields).toContainEqual(['hREA state', 'state unread']);
+    });
+
+    it('gives no progress to a Commitment hREA does not hold', () => {
+      const ex = exchange();
+      const got = progressOf(ex, { ...fullSnapshot(ex), commitments: [] });
+      expect(got.commitP.progress).toBeUndefined();
+      expect(got.commitP.fields.some(([k]) => k === 'hREA state')).toBe(false);
+    });
+  });
+
   it('marks a node missing when the stage expects it and hREA does not have it', () => {
     const ex = exchange({ provider_done: { created_at: 3 } });
     const snap = { ...fullSnapshot(ex), agreements: [], commitments: [], events: [] };
@@ -252,7 +308,7 @@ describe('buildExchangeFlow', () => {
     expect(state.eventR).toBe('not-yet');
   });
 
-  it('does not expect agreement nodes before acceptance, nor reciprocal nodes for a gift', () => {
+  it('does not expect agreement nodes before acceptance; a gift draws both clauses and no reciprocal spec', () => {
     const proposed = exchange({ status: 'Proposed', response: undefined });
     const p = Object.fromEntries(
       buildExchangeFlow(proposed, ctx, emptySnapshot()).map((n) => [n.id, n.state])
@@ -270,9 +326,63 @@ describe('buildExchangeFlow', () => {
     const g = Object.fromEntries(
       buildExchangeFlow(gift, ctx, emptySnapshot()).map((n) => [n.id, n.state])
     );
-    expect(g.commitR).toBe('not-mapped');
-    expect(g.specM).toBe('not-mapped');
-    expect(g.eventR).toBe('not-mapped');
+    expect(g.commitR).toBe('missing');
+    expect(g.intentR).toBe('missing');
+    expect(g.specM).toBe('no-resource');
+    expect(g.eventR).toBe('not-yet');
+    expect(Object.values(g)).not.toContain('not-mapped');
+  });
+
+  it('draws the same node set for a reviewed gift and a cancelled one, in the DS model', () => {
+    const giftTerm = {
+      reciprocal: term({ direction: 'Receive', resource_conforms_to: '', resource_kind: 'Gift' })
+    };
+    const reviewed = exchange(
+      { status: 'Reviewed', provider_done: { created_at: 3 }, receiver_done: { created_at: 4 } },
+      giftTerm
+    );
+    const cancelled = exchange(
+      { status: 'Cancelled', cancellation: { created_at: 5 } } as Partial<UIExchange>,
+      giftTerm
+    );
+    const ids = (ex: UIExchange) => buildExchangeFlow(ex, ctx, emptySnapshot()).map((n) => n.id);
+    expect(ids(reviewed)).toEqual(ids(cancelled));
+    const r = Object.fromEntries(
+      buildExchangeFlow(reviewed, ctx, emptySnapshot()).map((n) => [n.id, n.state])
+    );
+    expect(r.commitR).toBe('missing');
+    expect(r.eventR).toBe('missing');
+  });
+
+  it("says a cancelled exchange's undelivered events will not happen, rather than not yet", () => {
+    const cancelled = exchange({
+      status: 'Cancelled',
+      cancellation: { created_at: 5 }
+    } as Partial<UIExchange>);
+    const c = Object.fromEntries(
+      buildExchangeFlow(cancelled, ctx, fullSnapshot(cancelled)).map((n) => [n.id, n.state])
+    );
+    expect(c.eventP).toBe('present'); // the full snapshot holds the provider event
+    const none = Object.fromEntries(
+      buildExchangeFlow(cancelled, ctx, { ...fullSnapshot(cancelled), events: [] }).map((n) => [
+        n.id,
+        n.state
+      ])
+    );
+    expect(none.eventP).toBe('ended');
+    expect(none.eventR).toBe('ended');
+    expect(none.agreement).toBe('present');
+
+    const declined = exchange({
+      status: 'Declined',
+      response: { agreement: hash(9), accepted: false, note: '', created_at: 2 }
+    });
+    const d = Object.fromEntries(
+      buildExchangeFlow(declined, ctx, emptySnapshot()).map((n) => [n.id, n.state])
+    );
+    expect(d.agreement).toBe('ended');
+    expect(d.commitP).toBe('ended');
+    expect(d.eventR).toBe('ended');
   });
 
   it('matches intents only among the ones the listing proposal publishes', () => {
@@ -316,6 +426,19 @@ describe('KNOWN_MAPPING_GAPS', () => {
     const text = KNOWN_MAPPING_GAPS.map((g) => `${g.title} ${g.detail}`).join(' ');
     expect(text).not.toMatch(/Fulfillment/);
     expect(text).not.toMatch(/agreementMappings/);
-    expect(KNOWN_MAPPING_GAPS).toHaveLength(1);
+    expect(KNOWN_MAPPING_GAPS).toHaveLength(3);
+  });
+
+  it('names what the repair of a failed mirror leaves', () => {
+    const text = KNOWN_MAPPING_GAPS.map((g) => `${g.title} ${g.detail}`).join(' ');
+    expect(text).toMatch(/marked it done/);
+    expect(text).toMatch(/not its reciprocal/);
+  });
+
+  it('names what was mirrored before alpha 2: one-clause gifts, leftover proposals, byte-list notes', () => {
+    const text = KNOWN_MAPPING_GAPS.map((g) => `${g.title} ${g.detail}`).join(' ');
+    expect(text).toMatch(/one Commitment/);
+    expect(text).toMatch(/left behind/);
+    expect(text).toMatch(/byte values/);
   });
 });

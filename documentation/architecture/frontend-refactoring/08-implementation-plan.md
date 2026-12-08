@@ -29,8 +29,8 @@ Each is open and marked ready for review, with CI green on its head; none is mer
 | #546 | 0.3, `useEffectTask` | #545 | mergeable |
 | #547 | 0.2, status events through the log | #546 | mergeable |
 | #548 | 0.4, first slice: the two admin status-history pages; direct-run ceiling 23 to 19 | #547 | mergeable |
-| #549 | 0.4, second slice: detail modals and listing cards; 19 to 15 | #548 | conflicts: merged with `dev`, `UserDetailsModal.svelte` conflicts |
-| #550 | 0.4, third slice: the request form; 15 to 11 | #549 | mergeable onto its base, carries #549's conflict |
+| #549 | 0.4, second slice: detail modals and listing cards; 19 to 15 | #548 | mergeable; the `UserDetailsModal.svelte` conflict with `dev` was resolved when the stack merged `dev` on 8 December |
+| #550 | 0.4, third slice: the request form; 15 to 11 | #549 | mergeable |
 
 The stack orders 0.3 before 0.2, and the three 0.4 slices convert only `run*` calls: after #550, 11 direct calls and all 222 `runEffect` calls remain for the rest of the sweep.
 These pull requests were opened on 20 November on Effect 3 and SvelteKit 2, before the platform upgrade; the event log reads `import.meta.env.DEV` rather than `$app/environment`, so SvelteKit 3's rename does not reach it.

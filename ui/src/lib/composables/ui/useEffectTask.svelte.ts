@@ -21,8 +21,13 @@ export type TaskExit<A, Err> = Option.Option<Exit.Exit<A, Err>>;
  * $effect(() => { statusTask.run(administrationStore.getLatestStatusForEntity(hash)); });
  * ```
  *
- * Starting a run while one is in flight interrupts the first, and only the latest run's exit
- * is kept. The effect must have its services provided already (`R` is `never`).
+ * Starting a run while one is in flight interrupts the first, waits for that interruption to
+ * finish, then starts the new one; only the latest run's exit is kept. The effect must have its
+ * services provided already (`R` is `never`).
+ *
+ * Call `run` from an `$effect` or an event handler, not from the script body: the teardown that
+ * interrupts the fiber is registered by the composable's own `$effect`, which has not run yet
+ * while the script body executes.
  */
 export function useEffectTask<A, Err>() {
   let running = $state(false);
@@ -36,11 +41,15 @@ export function useEffectTask<A, Err>() {
   };
 
   const run = (effect: E.Effect<A, Err>): Fiber.RuntimeFiber<A, Err> => {
-    if (fiber) interrupt(fiber);
+    const previous = fiber;
     const mine = ++generation;
     running = true;
+    // The replacement starts only once the run it replaces has finished interrupting, so the
+    // old run's finalizers (a store lowering its `loading` flag) cannot land after the new run
+    // has begun and undo what it set.
+    const body = previous ? Fiber.interrupt(previous).pipe(E.zipRight(effect)) : effect;
     const started = E.runFork(
-      effect.pipe(
+      body.pipe(
         E.onExit((result) =>
           E.sync(() => {
             if (mine !== generation) return;
@@ -51,7 +60,8 @@ export function useEffectTask<A, Err>() {
         )
       )
     );
-    fiber = started;
+    // An effect that completes synchronously has already run its exit above; keep `fiber` null.
+    if (mine === generation && running) fiber = started;
     return started;
   };
 

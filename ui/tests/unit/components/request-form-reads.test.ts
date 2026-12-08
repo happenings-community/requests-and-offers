@@ -160,6 +160,33 @@ describe('the request form reads as tasks', () => {
     expect(queryByText('No organization')).toBeNull();
   });
 
+  it('lets the form go on when the mediums read fails: the reads start again once', async () => {
+    reads.modes = { mediums: 'failed' };
+    render(RequestForm, { props: { mode: 'create', onSubmit: vi.fn() } });
+    await settle();
+    await settle();
+
+    // The failure still marks the mediums initialized, which re-runs the reads once.
+    expect(reads.started.filter((r) => r.name === 'coordinated')).toHaveLength(2);
+    expect(reads.started.filter((r) => r.name === 'mediums')).toHaveLength(1);
+  });
+
+  it('shows the published organization once its read finishes, in edit mode', async () => {
+    reads.modes = { published: 'done' };
+    const request = {
+      title: 'Hedge',
+      description: 'Two hours',
+      organization: new Uint8Array(39).fill(2)
+    } as never;
+    const { findByText, queryByText } = render(RequestForm, {
+      props: { mode: 'edit', request, onSubmit: vi.fn() }
+    });
+    await settle();
+
+    expect(await findByText('Acme')).toBeTruthy();
+    expect(queryByText('Loading organizations...')).toBeNull();
+  });
+
   it('lowers the loading flag when the read fails', async () => {
     reads.modes = { coordinated: 'failed' };
     const { findByText } = render(RequestForm, { props: { mode: 'create', onSubmit: vi.fn() } });

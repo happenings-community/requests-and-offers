@@ -48,10 +48,12 @@ export function useEffectTask<A, Err>() {
     // old run's finalizers (a store lowering its `loading` flag) cannot land after the new run
     // has begun and undo what it set.
     const body = previous ? Fiber.interrupt(previous).pipe(E.zipRight(effect)) : effect;
+    let finished = false;
     const started = E.runFork(
       body.pipe(
         E.onExit((result) =>
           E.sync(() => {
+            finished = true;
             if (mine !== generation) return;
             exit = Option.some(result);
             running = false;
@@ -61,7 +63,9 @@ export function useEffectTask<A, Err>() {
       )
     );
     // An effect that completes synchronously has already run its exit above; keep `fiber` null.
-    if (mine === generation && running) fiber = started;
+    // A plain local, not `running`: reading a rune here would make the caller's `$effect`
+    // depend on it, and every run would start the effect again.
+    if (!finished && mine === generation) fiber = started;
     return started;
   };
 

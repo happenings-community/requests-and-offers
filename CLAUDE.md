@@ -42,13 +42,17 @@ cd ui && bun run lint && bun run format && bun run check
 
 ## Continuous Integration
 
-Pull requests to `dev` and `main` run type check, the front-end unit suite, a lint report and a zome build that packs the hApp. Sweettest and e2e are not on that path: label a pull request `run:sweettest`, `run:e2e` or `run:heavy` to run them against it, or dispatch **Heavy tests (manual)** from the Actions tab against a branch or tag. Full detail: `documentation/guides/continuous-integration.md`.
+Pull requests to `dev` and `main` run type check, the front-end unit suite, a lint report, the zome crates' own unit tests (`Zomes (unit tests)`, `cargo test --lib`) and a zome build that packs the hApp.
+Sweettest and e2e are not on that path: label a pull request `run:sweettest`, `run:e2e` or `run:heavy` to run them against it, or dispatch **Heavy tests (manual)** from the Actions tab against a branch or tag.
+A separate check warns when a pull request changes a zome without the matching label: `zome:integrity` and `breaking-change` for an integrity zome, `zome:coordinator` for a coordinator zome.
+Full detail: `documentation/guides/continuous-integration.md`.
 
 Three rules worth holding when touching the pipeline. Change any `package.json` and you must run `bun install` and commit `bun.lock` in the same commit, because CI installs with `--frozen-lockfile`. And `.github` is no longer blanket-ignored, but two paths in it still are (the issue and pull-request templates), each commented in `.gitignore`. And lint any workflow change before committing: `actionlint`, or at least `bash -n` over each `run:` block. A comment inside a single-quoted `bash -c '...'` script is still code, and an apostrophe in it closes the quote, which has broken every Sweettest leg before now. `actionlint` reports one known false positive (SC2016 on the sampler's `trap`), so read its findings rather than its exit code.
 
 ## Architecture Overview
 
-**Holochain hApp** with **SvelteKit frontend** using a **7-layer Effect-TS architecture**. Peer-to-peer bulletin board for requests and offers.
+**Holochain hApp** with **SvelteKit frontend** using a **7-layer Effect-TS architecture**. Peer-to-peer mutual aid app for requests and offers.
+R&O is a mutual aid app, and the term "bulletin board" is retired (Soushi, 25 November 2026): do not use it in code, docs, commits or PRs.
 
 ### 7-Layer Pattern
 1. **Service** - Effect-native services with `Context.Tag` dependency injection
@@ -172,8 +176,8 @@ The sealed trait guards only `invalid` and `verdict`: a refusal written as `Vali
 
 ## Domains
 
-All 8 domains follow the 7-layer pattern. Use **Service Types** as the reference template:
-- Service Types, Requests, Offers, Users, Organizations, Administration, Exchanges, Mediums of Exchange
+All 9 domains follow the 7-layer pattern. Use **Service Types** as the reference template:
+- Service Types, Requests, Offers, Users, Organizations, Administration, Exchanges, Mediums of Exchange, Messaging
 
 ## Testing Gotchas
 
@@ -181,6 +185,7 @@ All 8 domains follow the 7-layer pattern. Use **Service Types** as the reference
 - **msgpack encoding**: `createUIEntityFromRecord` uses `@msgpack/msgpack` `decode()` — mock records must use `encode()` for entry fields
 - **Module-level mocks**: `administrationStore` is imported at module level in several stores — `vi.mock()` it BEFORE importing the store under test
 - **Promise-based mocks**: Mock `callZome` with `mockResolvedValue`/`mockRejectedValue` (it's Promise-based, not Effect)
+- **Plain data across effect boundaries**: desktop zome calls cross Electron IPC, which cannot clone a `$state` proxy ("An object could not be cloned", #621); web and e2e never see it. Every payload goes through `toZomePayload` (`ui/src/lib/utils/zome-payload.ts`) at the raw client, pinned by INV9 in `tests/unit/seam/invariants.test.ts`; never hand a raw client or a new boundary a reactive value, and test one with `structuredClone`. Invariant 9 in `documentation/architecture/frontend-refactoring/00-unified-refactoring-design.md`
 - **Path aliases**: `$lib` → `src/lib`, `@` → `src` (configured in `ui/vitest.config.ts`)
 - **hREA service tests**: Need module mocks for `@valueflows/vf-graphql-holochain` and `@apollo/client/link/schema`
 - **Sweettest**: run tests the way CI does, one case per process (`cargo test ... --test <target> -- --exact <case>`). The `bun run test:sweettest*` scripts run one case at a time, which is fine for a quick check. A bare `cargo test` at default parallelism fails on setup timeouts that are not bugs, and a setup failure locally (app install, database timeout, conductor start) is environment, not a result: re-run that case alone before concluding. `cargo test` also does **not** repack the DNA, so run `bun run build:happ` after any zome change or you are testing the previous wasm.
@@ -193,7 +198,7 @@ Nix is required for anything that compiles or packs Holochain artifacts: `bun bu
 `bun build:happ`, `bun package`, and the sweettest suite. It is **not** required for the
 front-end unit suite, despite what this file said until 2026-09-14: `@valueflows/vf-graphql-holochain`
 is a prebuilt JavaScript package installed from npm (0.700.0-rc.0, published from hREA by CI with
-provenance; the `vendor/` tarball it replaced is gone), and `cd ui && bun run test:unit` passes 646/646 outside the shell.
+provenance; the `vendor/` tarball it replaced is gone), and `cd ui && bun run test:unit` passes outside the shell (counts: `documentation/status.md`).
 CI relies on that, which is why the frontend job takes two minutes rather than ten.
 ```bash
 nix develop --command bun run build:happ   # needs Nix

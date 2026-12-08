@@ -1,5 +1,10 @@
 import { test, expect } from '@playwright/test';
-import { gotoApp, selectTimezone, createTestClient, closeTestClient } from '../utils/e2e-helpers.js';
+import {
+  gotoApp,
+  selectTimezone,
+  createTestClient,
+  closeTestClient
+} from '../utils/e2e-helpers.js';
 import type { AppWebsocket } from '@holochain/client';
 
 // ============================================================================
@@ -13,9 +18,10 @@ import type { AppWebsocket } from '@holochain/client';
 // helper instead, so it can also run standalone.
 //
 // Flow: connect → create-profile CTA → gated marketplace → create profile
-// via /user/create → pending gate → self-approve from the admin dashboard
-// (the first user auto-registers as network administrator, see
-// users_organizations::create_user) → gate lifts → edit profile via UI.
+// via /user/create, ticking "I am creating this network" → pending gate →
+// self-approve from the admin dashboard (the box makes the first user the
+// network administrator, users_organizations::claim_first_administrator)
+// → gate lifts → edit profile via UI.
 // ============================================================================
 
 test.describe.serial('00 — onboarding: from visitor to accepted member', () => {
@@ -95,12 +101,20 @@ test.describe.serial('00 — onboarding: from visitor to accepted member', () =>
     // and request forms — drive it with the keyboard-based helper.
     await selectTimezone(page);
 
+    // On a network with no progenitor key the first administrator is a choice, not a side
+    // effect of the first profile (#600): the box shows while no administrator exists.
+    const claim = page.getByTestId('claim-first-administrator');
+    await expect(claim).toBeVisible({ timeout: 15_000 });
+    await claim.check();
+
     await page.getByRole('button', { name: 'Create Profile' }).click();
 
-    // The first user becomes the network's administrator with their own
-    // membership still pending, so the first-run message replaces the
+    // Ticking the box made the first user the network's administrator, with
+    // their own membership still pending, so the first-run message replaces the
     // standard welcome and its button opens the members page (#358).
-    await expect(page.getByRole('heading', { name: /You're the first administrator/i })).toBeVisible({
+    await expect(
+      page.getByRole('heading', { name: /You're the first administrator/i })
+    ).toBeVisible({
       timeout: 15_000
     });
     await page.getByRole('button', { name: 'Open the members page' }).click();
@@ -124,18 +138,20 @@ test.describe.serial('00 — onboarding: from visitor to accepted member', () =>
     await gotoApp(page, '/offers');
 
     // A pending member is blocked like a rejected one (#335), and told about
-    // their status rather than about a missing profile (#331): listings open
-    // once an administrator approves the profile.
+    // their status rather than about a missing profile (#331). The e2e agent is the
+    // network's first administrator, so the wall tells them to accept their own
+    // membership rather than to wait for the administrators (dogfooding F14).
     await expect(
       page.getByRole('heading', { name: 'Your application is waiting for approval' })
     ).toBeVisible({ timeout: 15_000 });
     await expect(
       page
         .getByText(
-          "You can't see listings, members or organisations until an administrator approves your profile."
+          "You can't see listings, members or organisations until you accept your own membership."
         )
         .first()
-    ).toBeVisible();
+    ).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByRole('link', { name: 'Open the members page' })).toBeVisible();
   });
 
   test('pending profile can still open its own profile page', async ({ page }) => {
@@ -149,7 +165,7 @@ test.describe.serial('00 — onboarding: from visitor to accepted member', () =>
   });
 
   test('first agent approves its own profile from the admin dashboard', async ({ page }) => {
-    // The first user auto-registered as network administrator, so the admin
+    // The first user claimed the administrator seat, so the admin
     // dashboard's moderation queue is reachable and lists the pending user.
     await gotoApp(page, '/admin');
 
@@ -192,7 +208,7 @@ test.describe.serial('00 — onboarding: from visitor to accepted member', () =>
   test('accepted profile can now create offers', async ({ page }) => {
     await gotoApp(page, '/offers');
 
-    await expect(page.getByRole('button', { name: 'Create Offer', exact: true })).toBeVisible({
+    await expect(page.getByRole('link', { name: '+ Offer', exact: true })).toBeVisible({
       timeout: 15_000
     });
     await expect(page.getByTestId('nav-exchanges')).toBeVisible();

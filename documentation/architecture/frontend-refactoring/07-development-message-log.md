@@ -99,7 +99,7 @@ A log is worth much more when two of them can be lined up. Each entry carries `a
 
 **Paid.** Almost nothing. Guarded by `dev`, so it compiles out of production builds. The ring buffer is bounded. The one real cost is the slice snapshot, which is why `slice` is optional and off by default; deep-cloning a store's data on every event would be noticeable on list-heavy admin screens.
 
-**Superseded.** `emitStatusUpdate` and its emoji `console.log` should be deleted once this lands. It is the same idea, worse, for two events.
+**Superseded.** `emitStatusUpdate` and its emoji `console.log` were deleted in PR 0.2 (#547). It was the same idea, worse, for two events; the two status events now go through `emit`, which records their `source` in the log.
 
 ## Alternatives considered
 

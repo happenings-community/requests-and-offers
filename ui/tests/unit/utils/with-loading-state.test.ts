@@ -75,7 +75,7 @@ describe('withLoadingState', () => {
     expect(state.error).toBeNull();
   });
 
-  it('lowers the flag when a slow fetch is interrupted by its owner going away', async () => {
+  it('lowers the flag when a fetch still sleeping is interrupted', async () => {
     const { state, setters } = flags();
     const slow = E.sleep('1 hour').pipe(E.as('late'));
 

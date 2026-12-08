@@ -7,20 +7,77 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Known issues
+
+<!-- An item leaves this list when the PR that fixes it merges. -->
+
+Found in the alpha 2 dogfooding round on 21 November 2026 and still open once that round's fixes are in.
+The enforcement limits are listed under Known gaps in 0.6.0-alpha.2 below.
+
+- **Offers**: the "Generate a mocked offer" button on the offer form fails with a TypeError when no service type is ticked; filling the form by hand works ([#581](https://github.com/happenings-community/requests-and-offers/issues/581)).
+- **Exchanges**: the proposal page labels a request's estimate "Hours offered" for the member answering it, and a zero estimate reads "estimated at none" ([#582](https://github.com/happenings-community/requests-and-offers/issues/582)).
+- **hREA**: a request estimated at zero hours is mirrored with "Estimated time: 0 hours" in its Proposal note, while its Intent carries no hours ([#583](https://github.com/happenings-community/requests-and-offers/issues/583)).
+- **My Listings**: a listing's latest revision hash is passed on as its `original_action_hash`; nothing visible breaks today, but a screen comparing it with a hash from elsewhere can miss after an edit ([#584](https://github.com/happenings-community/requests-and-offers/issues/584)).
+- **Exchanges**: a Base Category medium such as Time Banking reads as "Gift, nothing owed" on an exchange; what it should mean is an open product question ([#585](https://github.com/happenings-community/requests-and-offers/issues/585)).
+- **Messages**: a conversation row's "new" count adds exchange cards to messages, so one message after an exchange can read "5 new"; a label that tells them apart is proposed ([#586](https://github.com/happenings-community/requests-and-offers/issues/586)).
+- **Exchanges**: a new interest does not reach the listing owner's open page; the owner sees it after a reload ([#588](https://github.com/happenings-community/requests-and-offers/issues/588)).
+- **hREA, upstream, tracked for beta 1**: deleting a Proposal leaves its purpose index link behind; latent here, because the app sets no purpose.
+- **hREA, upstream, tracked for beta 1**: updating a Commitment leaves the `all_commitments` index on its first revision; the app reads each Commitment's latest revision itself until it is fixed.
+- **hREA, upstream, tracked for beta 1**: there is no way to find a Proposal by an external reference, so the app finds a listing's Proposals by the hash line in their note.
+
+### Changed
+
+- **Navigation**: My Listings now comes before My Exchanges, on the bar, in the menu drawer and among the home page's cards.
+
+## [0.6.0-alpha.2] - 2026-11-23
+
+### 🚀 Exchange on hREA and Platform 0.7
+
 ### ⚠️ Network reset
 
 Alpha 2 moves to Holochain 0.7 and changes the DNA, so it starts on a new, empty network: profiles, organisations, requests, offers and exchanges from alpha 1 do not carry over. Alpha data stays disposable until the breaking-version migration lands (#144). Notice to testers: `documentation/releases/v0.6.0-alpha.2-network-reset.md` (#195).
 
+### The network's first admin
+
+The release network carries a progenitor key, and only that key can write a root admin grant, for as long as the key exists: guard the steward's keystore like a root credential (#600).
+The desktop app generates a fresh agent key at install, so no desktop install can be the progenitor: the key belongs to a headless steward conductor, run by the team, and the release writes it into the hApp from the repository variable `PROGENITOR_PUBKEY`.
+The steward installs first and creates its profile, which makes it the first administrator; each team member then installs the desktop app, creates a profile, and the steward grants them administrator (`documentation/progenitor.md`).
+With the key in the DNA properties, validation refuses any root admin grant the key did not sign and write, from the app as published and from a modified client alike.
+A joining member's profile is pending, whatever their node has received: on the 22 November rehearsal, a build without a key handed the seat to a joiner whose node had not yet synced, which is what #600 closed.
+A test build with no key gives the seat only to the person who ticks "I am creating this network" when creating their profile.
+Moss is out of scope for this release: Moss installs the same webhapp per group, every group would be keyed to the steward, and none would get an administrator, so Moss builds stay unkeyed.
+Beta 1's Create Network flow (#95) is to bind the creator's own device key as the progenitor at install, with no steward; the join service and onboarding are to arrive with it.
+
+### What testers should know
+
+- **No tester keeps their old data.**
+  Holochain 0.7 changes every DNA hash, so alpha 2 is a new network: everyone creates a profile again and is accepted again.
+- **Expect breaking changes, and possibly network forks, before 0.6.0 final.**
+  A later alpha can start a new network again, and alpha data stays disposable until the migration lands (#144).
+
+### Known gaps
+
+What alpha 2 does not yet enforce, most of it reachable only by a member running a modified client.
+`documentation/architecture/validation.md` lists each one with the rest of the known limits, and the work that closes it.
+
+- **Roles**: on a test build without a progenitor key, a modified client can still write itself a root grant, and so give itself any role; the release network is keyed and refuses it (#600).
+- **Listings and the catalogue**: the latest version of a listing, a service type or a medium of exchange is read from a link nothing validates, so a modified client can make another member's listing show text of its own (#400, #234).
+- **Statuses**: a member's current status is read from a link that validation checks only for its shape, so a modified client can make every reader that holds its link show another status as a member's current one.
+- **Acceptance**: a modified client can remove a member from the accepted list.
+  Wherever that removal has reached, the member's messages are hidden from every inbox, and the app refuses the listings and messages they try to send.
+- **Exchanges**: the network checks only that a completion or a review is written by one of the exchange's two members, not that the exchange was accepted first, nor that each member writes at most one of each.
+- **Cancellation**: either member can cancel an exchange at any stage, after both have completed and reviewed it too; the app offers Cancel only until both parts are done, so a completed exchange can be voided only from a modified client.
+- **Administrators' edits**: an administrator's edit or archive of another member's listing can leave the old version on the active list, when the administrator's node has not yet received that listing's link.
+
 ### Platform
 
 - **Holochain**: The hApp moves to Holochain 0.7 and hREA `happ-0.5.0-beta.1` (`a2c5fd40`, #295, closes #192)
-- **hREA**: The GraphQL adapter `0.700.0-rc.0` is vendored as a release tarball until npm serves it (`3282e649`, #317, closes #316), and `hrea.dna` is pinned by sha256 so a pin bump reaches existing clones (`e15b0e2a`, #290, closes #223)
-- **hREA**: The GraphQL adapter is installed from npm and the vendored tarball is gone (`04aeee0d`, #455)
+- **hREA**: The GraphQL adapter `0.700.0-rc.0` was vendored as a release tarball (`3282e649`, #317, closes #316) and is now installed from npm, the tarball gone (`04aeee0d`, #455); `hrea.dna` is pinned by sha256 so a pin bump reaches existing clones (`e15b0e2a`, #290, closes #223)
 - **Zomes**: chrono moves from 0.3 to 0.4 before the network reset, which changes the DNA hash (`bac79cf4`, #366, closes #305)
 
 ### Features
 
-- **hREA**: Listings, exchanges and their completion are mirrored into hREA end to end (`30a7b7b6`, #255); the exchange record stays as it is for alpha 2, with no migration (`a83fda1b`, #402, closes #250)
+- **hREA**: Listings, exchanges and their completion are mirrored into hREA end to end (`30a7b7b6`, #255); the `exchanges` zome stays as the validated record under that mirror, and no alpha 1 exchange is migrated, because alpha 2 starts on a new network (`a83fda1b`, #402, closes #250)
 - **Requests and Offers**: A listing names exactly one service type, and needs an approved service type before it can be published. Several services in one exchange belong on the agreement, as separate commitments. Not yet enforced in validation; tracked in #257 (`4992fb30`, #256)
 - **Exchanges**: Either party may mark their part done first (`de9f2410`, #259)
 - **Exchanges**: A quantity is an exact decimal string (`"12.50"`), not a float, in the zome and in the UI; validation refuses malformed values and a counter compares amounts as numbers. This changes the `Agreement` entry format, inside the alpha 2 network reset; hREA still receives a number, converted at one place until h-REA/hREA#382 lands (`093e56d7`, #475)
@@ -37,7 +94,7 @@ Alpha 2 moves to Holochain 0.7 and changes the DNA, so it starts on a new, empty
 - **hREA**: A cancelled exchange ends its hREA Commitments (`984944a6`, #444)
 - **Administration**: An hREA dashboard audits the mirror against R&O (`73416bff`, #421)
 - **Administration**: The progenitor is told to accept their own membership (`480a2fd9`, #361, closes #358)
-- **Administration**: Roles are grants the network validates: a `RoleGrant` gives one agent one role in one scope, a `RoleRevocation` withdraws it, and adding or removing an administrator and changing a status carry the grant they rest on (`06c391bd`, #377)
+- **Administration**: Roles are grants the network validates: a `RoleGrant` gives one agent one role in one scope, a `RoleRevocation` withdraws it, and adding or removing an administrator and changing a status carry the grant they rest on: a `Status` entry and the accepted index carry it, while the link readers follow to a status's latest revision is checked only for its shape (see *Known gaps*) (`06c391bd`, #377)
 - **Messaging**: Members have an encrypted inbox: a message's content is encrypted to each recipient's key; who wrote to whom, and when, stays public for the life of the network. A member must be accepted to send, and only an administrator may write to a member not yet accepted (`931311e2`, #301)
 - **Messaging**: A message to the administrator role reaches every administrator, who work it together as a case (claim, release, hand over, note, complete, reopen). There is no interface for cases yet (`5ee9f1bd`, #304)
 - **Messaging**: Read state and blocks live in the member's own app, not on the chain, and read receipts travel as signals, never stored (`b3084fe4`, #364)
@@ -46,9 +103,9 @@ Alpha 2 moves to Holochain 0.7 and changes the DNA, so it starts on a new, empty
 - **Users**: A profile, your own or another member's, in the design system's layout (`aff3b113`, #353, part of #350)
 - **Navigation**: The bar reads Requests, Offers, My Exchanges, My Listings, Community, an envelope for Messages with the unopened count, the connection status, Admin and your picture; Service Types joins Community, and the open page is marked (`964987f0`, #521)
 - **Administration**: The Admin button becomes a menu of the admin pages, with how many members and organisations are waiting to be accepted (`881b955c`, #411, closes #359)
-- **Requests and Offers**: A listing's timeframe is typed: a preset, which is a turnaround counted from agreeing, or a window of calendar dates that validation checks ends after it is written, within 365 days, and does not start after it ends. A request or an offer can also publish an estimate of the task in hours, an exact decimal with zero allowed, and an amount it asks or offers in payment. This changes the request and offer entry formats, so it needs a network reset (closes #307, part of #370)
-- **Exchanges**: An agreement's timeframe is typed and checked as a listing's is, and a counter compares timeframes as values. This changes the `Agreement` entry format, inside the same reset. A proposal starts from the listing's estimate as written, its amount when it is in the medium chosen, and its timeframe while that can still be met (closes #525)
-- **hREA**: A Commitment's due date comes from the agreement's timeframe, counted from acceptance for a preset, or a window's end, and is written with the Commitment in one write
+- **Requests and Offers**: A listing's timeframe is typed: a preset, which is a turnaround counted from agreeing, or a window of calendar dates that validation checks ends after it is written, within 365 days, and does not start after it ends. A request or an offer can also publish an estimate of the task in hours, an exact decimal with zero allowed, and an amount it asks or offers in payment. This changes the request and offer entry formats, so it needs a network reset (`f5c799ad`, #380, closes #307, part of #370)
+- **Exchanges**: An agreement's timeframe is typed and checked as a listing's is, and a counter compares timeframes as values. This changes the `Agreement` entry format, inside the same reset. A proposal starts from the listing's estimate as written, its amount when it is in the medium chosen, and its timeframe while that can still be met (`f5c799ad`, #380, closes #525)
+- **hREA**: A Commitment's due date comes from the agreement's timeframe, counted from acceptance for a preset, or a window's end, and is written with the Commitment in one write (`f5c799ad`, #380)
 
 ### Security
 
@@ -57,19 +114,32 @@ Alpha 2 moves to Holochain 0.7 and changes the DNA, so it starts on a new, empty
 - **UI**: DOMPurify moves to 3.4.18, past the bypasses published against 3.3.1 (`93444f3e`, #530)
 - **UI**: A typed link opens only when it is a web address (`9ce13eac`, #382), inside rendered markdown too (`551f157f`, #312)
 - **Build**: Faker and the mock data stay out of the production build (`cae758a7`, #365, part of #363)
+- **Build**: `Cargo.lock` moves the crates behind the Holochain 0.7 advisories to patched releases, and holds `quinn-proto` back until Holochain itself moves (`710f5560`, #557, part of #363)
+- **Build**: `rustls-webpki` moves to 0.103.13 in `Cargo.lock` (`6a4f9c49`, #537)
 - **Users**: Validation decides who may write `UserAgents` and `MyUser` links: only a User's author links agents to it, only to their own key, and `MyUser` runs from the author's key to the author's User (`11bcf7a4`, #473)
-- **Validation**: Every role-gated write outside the administration zome carries the grant it rests on, and the network refuses an act by anyone never given the role. Requests, offers, interests and agreements need the author's member grant, and an organisation is updated by its creator, a coordinator of it, or an administrator. On a network with no progenitor key, as alpha 2 is (#466), validation accepts a root grant from any author, so a modified client can still grant itself a role (`c3db8659`, #378)
-- **Messaging**: A message carries its author's member grant, and validation refuses one that does not. On a network with no progenitor key, as alpha 2 is (#466), a modified client can write itself a root grant and so a member grant (`a677c286`, #412); validation refuses a ciphertext over 3,840 bytes, inside the 3,959 a recipient's keystore can open (`20c05eee`, #488)
+- **Validation**: Every role-gated write outside the administration zome carries the grant it rests on, and the network refuses an act by anyone never given the role. Requests, offers, interests and agreements need the author's member grant, and an organisation is updated by its creator, a coordinator of it, or an administrator. The release network is keyed to the steward (see *The network's first admin*), so only the progenitor's key can write a root grant there; on a test build without a key, validation accepts a root grant from any author and a modified client can still grant itself a role (`c3db8659`, #378)
+- **Messaging**: A message carries its author's member grant, and validation refuses one that does not. On a test build without a progenitor key, a modified client can write itself a root grant and so a member grant; the keyed release network refuses it (`a677c286`, #412); validation refuses a ciphertext over 3,840 bytes, inside the 3,959 a recipient's keystore can open (`20c05eee`, #488)
 - **Messaging**: A message to a role goes to the agents its live grants name, so a revoked administrator, an emptied roster or a roster link written by a modified client no longer changes who receives it (`c1784a45`, #520, closes #518)
 - **Administration**: A temporary suspension's end is a timestamp that validation checks is after its writing; it was text nothing checked, and a malformed one made every later read of that status fail. This changes the Status entry format, so it needs a network reset (`e8b51aac`, #528)
 
 ### Bug Fixes
 
+- **Administration**: a profile no longer makes anyone network administrator on a network with no progenitor key; the first administrator ticks "I am creating this network" on the profile form, which calls the new `claim_first_administrator` (refused once an administrator is visible, on a keyed network, or without a profile), and `can_claim_first_administrator` decides whether the box shows (#600). Two `UsersError` variants are added, which changes every integrity zome's wasm and so the DNA hash; the keyed release moves the network anyway
+- **hREA**: An accepted exchange whose mirror never landed is mirrored again the next time the member who accepted it reads their exchanges, once a session, and never twice at once; a cancel that comes while its mirror is being written waits for it, then closes its Commitments. Both Commitments are checked before the Agreement is written, so a malformed one fails with a reason in words instead of hREA's bytes, and a failed mirror is logged with hREA's own reason (`3ad995ef`, #556, takes over #532)
+- **hREA**: The admin audit page marks each Commitment finished or open, read from its latest revision; hREA's list returns the first, so a finished one showed as open (`a96af548`, #562)
+- **hREA**: The admin's economic-flow graph fits its panel and zooms and pans like a whiteboard (buttons, Ctrl or Cmd with the wheel, a drag, the arrow keys), instead of a sideways scroll that cut off its left column; each node opens in the inspector on focus or a tap, not only on hover (`f6dba8b6`, #566)
+- **hREA**: The admin's Test managers find a medium of exchange (every medium read "not found": they looked up a field mediums lack, and an approved medium is listed at a later revision than its specification's note names, so they now compare root hashes), show note hashes as short labels instead of a list of bytes, let their chips wrap, and give every coloured text a dark-mode shade that reads at 4.5:1 (`f6dba8b6`, #566)
+- **hREA**: The admin's economic-flow graph names an edited listing's exchange instead of "(unknown listing)", which had also left its proposal and intents unmatched (`f6dba8b6`, #566)
+- **hREA**: The admin's Proposals test manager finds an edited listing's source (it read "Source Missing"): it reads the listing's latest revision by the original hash the proposal is mapped under (`f6dba8b6`, #566)
 - **Exchanges**: Every write that carries a payload is decoded (`499927c0`, #273)
 - **Exchanges**: Interest actions are hidden from members who are not accepted (`4474f97e`, #336, closes #330)
+- **Listings**: Offers, requests and their tables name every medium of exchange a listing accepts, instead of the first one or two and "+N more" (`28e8e2f1`, #563)
+- **Exchanges**: On My Exchanges, an exchange and its Go to chat share one hover, and the four group counts start at the top of their cards (`28e8e2f1`, #563)
+- **UI**: The navigation bar stays pinned to the top of the window while a page scrolls under it, as in the admin area and the design system; a focused element scrolls into view below it, not under it, and a long menu opened from the bar scrolls within the window (`ab7255d2`, #572)
 - **Exchanges**: A counter keeps each quantity's unit; only the amount may change, enforced by validation (`279f9a64`, #422)
 - **hREA**: A mirrored proposal publishes its intents; the link step had silently failed since the adapter has no `proposeIntent` (`42848be5`, #431)
 - **hREA**: Every member picks the same seed Unit, so the Commitments two members write name one hours Unit (`e3c95711`, #443, closes #441)
+- **hREA**: A request's estimated hours reach hREA in the hours Unit, not a label hREA rejected, so a request with hours is mirrored again (`b3a5fc8f`, #558)
 - **hREA**: After a reload, a completion finds its agreement's mirror again and an acceptance is not mirrored twice (`f40f1b4d`, #437)
 - **Exchanges**: The propose page names the other member, not the listing's author, when the author proposes to an interested member (`260887fa`, #436, closes #435)
 - **Users**: Pending members are gated like rejected members (`4d836957`, #338, closes #335), and see their approval without a reload (`8f73606f`, #337, closes #329), also when their profile was created without its status in the same page load, a defensive case (`4eb7adb8`, #429)
@@ -79,22 +149,35 @@ Alpha 2 moves to Holochain 0.7 and changes the DNA, so it starts on a new, empty
 - **UI**: Alt+A no longer fires while typing, and the Admin button shows at once (`0627f26b`, #356, closes #206)
 - **UI**: The network status shows the iroh relay, not the tx5 signal server (`f8687cdc`, #283)
 - **UI**: The users and organizations lists take the page width, and the service type headers line up (`1e4736e8`, #389, part of #387)
-- **Requests and Offers**: A listing stays in the list its status names, and archiving acts at the chain root (`7c45fb11`, #457)
+- **Requests and Offers**: A listing stays in the list its status names, and archiving acts at the chain root (`7c45fb11`, #457); this holds on a node that already holds the listing's active link, such as its author's, while an edit or an archive made from another node can leave the old version on the active list (see *Known gaps*)
 - **UI**: A save is announced once, by its form, and a failed one says so (`b7acda37`, #459)
 - **Mediums of Exchange**: The store keeps the type the DHT holds, so a currency is no longer shown as Base (`109b7aa0`, #453)
 - **Mediums of Exchange**: The wording says a base is a kind of exchange and a currency a unit people pay in, with no payment methods (`a5a9f15d`, #467); the listing forms always call the section Medium of Exchange (`8e950b8d`, #471)
 - **Users**: A blocked member is told about their status, not about a missing profile (`a47b8d8d`, #392)
-- **UI**: The loading screen gives an honest first-start wait (`9b2f5946`, #469)
+- **UI**: The loading screen gives an honest first-start wait (`9b2f5946`, #469); a spinner turns on one step through every wait, including the member's profile, the bar reaches 100% when a non-critical step is skipped, and Network Verification tries once more when a new install's first start-up keeps it waiting past 30 seconds (`ceb7f6cd`, #597)
 - **Zomes**: Given a revision's hash, the seven latest-record reads return the latest version, and deleting an edited listing removes the whole listing, from the active and archived lists too (`dbd42041`, #487, closes #229)
-- **Exchanges**: A member holds one live interest per listing, enforced by validation; a withdrawn interest does not count (`ed628e2e`, #362, closes #354)
+- **Exchanges**: A member holds one live interest per listing, enforced by validation; a withdrawn interest does not count (`ed628e2e`, #362 with #492, closes #354)
 - **Messaging**: A message is limited to 3 KiB, what the keystore can encrypt, and under Holochain 0.7 a refusal from the zome is shown as a refusal again, rather than waiting in the outbox (`20c05eee`, #488)
-- **UI**: A chip's text wraps inside its background instead of running past it (`415dd056`, #515)
+- **UI**: A chip's text wraps inside its background instead of running past it (`415dd056`, #515), the rule kept in the components layer (`40bef2d1`, #534)
 - **UI**: Each nav bar's status dot opens its own network details, on the admin pages too (`7db2b546`, #522)
 - **Administration**: The admin Users page moves a member between its lists as soon as a status is written, without a reload, and Retry Loading loads again after a failed load (`960e289e`, #524)
 - **Exchanges**: A proposal its author has withdrawn can no longer be accepted or declined (`fc50275f`, #485, closes #484)
+- **Exchanges**: The proposal page says calmly why it cannot open (no listing chosen, a link missing its type, a listing not found, or a read that failed) and offers ways on, instead of a red bar (`65ddd3ef`, #577); it says the proposal could not be prepared when a read after the listing fails, and Back leads to the listing or My exchanges when the page was opened directly (`9b161a45`, #590)
+- **Exchanges**: Accept, Decline, Withdraw and Cancel read the exchange before they write, and say so when the other member has moved it on first, instead of showing a refusal; Decline, Withdraw and Cancel ask before they run, with the other member's name shown as text, and Delete on an offer or request page asks in the app rather than through the browser (`10addd93`, #579 with #591)
+- **Users**: The approval is no longer queued behind the welcome dialog, which acceptance now closes, and the welcome dialogs say an administrator reviews the profile instead of promising an email and a meeting (`10addd93`, #579)
+- **UI**: Dates read in one format, such as "21 Nov 2026, 16:38", the hREA test page aside, and every page titles itself through one helper (`10addd93`, #579)
 - **UI**: The nav bar's menus work from the keyboard (Enter, Space and the arrows open them; arrows, Home and End move; Escape closes) and announce themselves to a screen reader, and their items are links the router follows (`8ad643f9`, #352, closes #204)
 - **Administration**: The admin lists hold accepted members and organisations only, and a status an administrator writes stands until a read at least as new returns, so the minute re-read no longer moves a member back (`881b955c`, #411)
 - **UI**: The drawer's counts read "9+" past nine, as the bar's do, with the full number in words (`9c8c3327`, #533)
+- **Administration**: Admin pages stay put while the background check re-verifies admin status, instead of being rebuilt once a minute and losing what was typed (`7d746ad4`, #510, closes #508)
+- **UI**: Cards and fields are drawn as the design system draws them (`08720168`, #551)
+- **Navigation**: Requests and Offers stay in the bar on phones, and the bar fits (`85a8ea93`, #552)
+- **UI**: Labels are drawn as the design system's pills (`19ba0c07`, #553)
+- **UI**: Every page starts at the top of the window (`071f64e6`, #554)
+- **UI**: Every list page has one header, and Requests and Offers follow the same layout as the other lists (`1043621e`, #555, part of #350)
+- **UI**: Listings and most other pages sit in one centred column capped at 1280px; the exchange, proposal, conversation and organisation edit pages share a 768px reading column; service type and medium tags stay on one line, cut with an ellipsis when too long (`7fd6ffec`, #576); a tag name cut short shows in full above it on hover, and on keyboard focus where the tag is a link (`15ae19fa`, #589)
+- **Administration**: Add administrator lists the members when the page is opened directly, and the administrators table takes a member in or out as soon as they are added or removed; the prerequisite wall names what is actually missing; a time preference reads "No Preference"; a pending first administrator is told to accept their own membership rather than wait; a zero time estimate is refused at the form, and one already stored reads as no estimate and opens blank (`1842751d`, #578)
+- **hREA**: The admin hREA dashboard tells the truth about every exchange: each accepted exchange carries both Commitments (one that moves no resource names no resource specification), what a cancelled, declined or withdrawn exchange never reached reads "will not happen", Units are named, `ref:` notes carry base64 hashes, and an edit, archive or delete retires the listing's Proposals after a reload too (`fff8f33d`, #580); an edit writes no second Proposal when the old one could not be retired, the listing's hash is read from the note's mapping block only, and retirement runs one at a time (`58bdd91a`, #595)
 
 ### Performance
 
@@ -105,25 +188,37 @@ Alpha 2 moves to Holochain 0.7 and changes the DNA, so it starts on a new, empty
 
 - **Exchanges**: The domain lands on the seven-layer architecture (`3950bf84`, #264, closes #251)
 - **Validation**: Every reason a validation callback gives is a variant of its domain's enum, so a string reason no longer compiles through `invalid` or `verdict`; the wording of every reason is unchanged, and every integrity zome's wasm and the DNA hash change, inside the alpha 2 network reset (`b250479e`, #476)
+- **UI**: The unused `effect-svelte-integration` module is deleted (`9b8108c1`, #540)
+- **UI**: Eleven components nothing references are deleted (`484dae4b`, #542)
+- **UI**: Four composables and a guard nothing references are deleted (`18ffc8fb`, #543)
 
 ### Documentation
 
+- **Progenitor**: `documentation/progenitor.md` describes the keyed release: who holds the key, the repository variable, the commands that start the headless conductor and the steward's, and the order from the steward's install to the link going out
+- **Release**: The release checklist sets `PROGENITOR_PUBKEY` before the tag and adds a per-release check that a second person joining on a fresh device is pending, with administration closed to them
 - **Versioning**: The rule before 1.0, minor for breaking DNA changes and patch for the rest, with breaking changes batched (`documentation/guides/versioning.md`), and the alpha 2 network reset notice (`be951c66`, #385)
 - **Architecture**: What validation enforces, and the known limits (`7333eedd`, #401)
 - **Contributing**: The review rules are written down (`d852be25`, #293, closes #225)
 - **Release**: The announcement is gated on a launched packaged build (`162ca5e4`, #271); a discussion form for release feedback (`d110f10b`, #294); the Homebrew cask is installed by full name for tap trust (`14666074`, #267); production checks: never on a Friday, the built app run before the tag, two peers checked before announcing (`f71f5aa4`, #447, part of #276)
 - **Zome errors**: Zome errors come from `utils/src/errors.rs`, written down as a rule in `CLAUDE.md` (`23825ddc`, #472)
-- **Installation**: The Kangaroo desktop app does not set the progenitor key, so a new desktop network runs in development mode and its first profile becomes admin (`8ad45332`, #445)
+- **Installation**: A desktop network built without a progenitor key runs in development mode (`8ad45332`, #445); since #601 its first administrator ticks the first-administrator box rather than becoming admin with a first profile, and the release itself is keyed
 - **Development**: The inspector's adapter contract, packaging options and a Nondominium trial (`15d069e8`, #446); the guides follow what `bun start` and `bun start:web` now launch, and the ports they take (`ff26c178`, #449)
-- **Installation**: A desktop release runs in development mode: what that protects, what it does not, and the first-admin practice (`ca31467f`, #466)
+- **Installation**: What development mode protects, what it does not, and the first-admin practice (`ca31467f`, #466); the release is now built keyed to the steward instead (#601)
 - **Status**: The status page matches the alpha 2 tree (`725fe638`, #489, part of #415)
 - **README**: The roadmap names what shipped, what is in progress and what comes later (`e65039c4`, #501)
 - **Messaging**: The notes from the stack reviews, and that a block holds on this device only (`bd2b0d60`, #519)
 - **Alpha 2 sync**: The documentation matches the alpha 2 code: 61 broken links fixed, renamed commands and scripts, the names in the front-end specs and the structs in the requirements (`72098ffe`, #477, part of #415)
 - **Validation**: What the sealed reason trait guards, and three examples from before #476 brought up to date (`8e187dd1`, #531)
+- **Architecture**: The refactoring counts are re-baselined at `f5c799ad` (`c8f3d915`, #538)
+- **README**: Status, release, docs, license, stack and DeepWiki badges (`e9de91e0`, #536)
+- **Alpha 2 sync**: The counts are measured in one place, `status.md`, with their commands; the `Zomes (unit tests)` job and the zome labels are documented, the commands that no longer exist are replaced, nine domains are named, every page is in `SUMMARY.md`, and the organisation name in the clone and issue links is corrected (`65166e85`, #567, closes #415)
 
 ### CI and Testing
 
+- **Release**: A tag is refused unless the README's `release-ready` marker names its version, checked before the heavy suites, and the script tests fail while the marker and `package.json` disagree
+- **Release**: A release is built with the steward's progenitor key, so no joining member can become network administrator on a desktop build (#600). `scripts/release-progenitor.ts` writes the repository variable `PROGENITOR_PUBKEY` into the `requests_and_offers` role of `workdir/happ.yaml` before the hApp is packed, and a tag push fails there when the variable is empty or not an AgentPubKey. A dispatch gets an `allow_dev_mode` input for dry runs before the key exists, never for a published release
+- **Release**: `release-manifest.json` records the key under `network.progenitorPubkey`, `null` for a build without one
+- **Release**: `scripts/progenitor-steward.ts` is the operator tool for the headless steward conductor: `keygen`, `install` (refuses a hApp not keyed for the agent), `grant` (the steward's profile, then administrator for each agent) and `status`
 - **CI**: The fast checks run on every pull request and the heavy suites on demand (`bcd17fa4`, #262); the zome crates' own unit tests run (`6f798a2c`, #272); runners are pinned to ubuntu-24.04 with actions on Node 24 (`a201e5d2`, #282); `impl-issue-status` points at the In Review column (`feaa65e7`, #313)
 - **Release**: A tag-triggered release chain with a gated build (`120ea83b`, #277)
 - **Sweettest**: The scripts are fixed and `link_canonicalisation` runs in CI (`c9967fd4`, #298, closes #297)
@@ -131,7 +226,10 @@ Alpha 2 moves to Holochain 0.7 and changes the DNA, so it starts on a new, empty
 - **Exchanges**: The derived state and the exchange UI predicates are pinned by tests (`8ce42848`, #258)
 - **Lint**: ESLint errors cleared in the files no open pull request touches (`922aeb07`, #450); the contrast test also reads Skeleton token pairs (`ab1a9419`, #448)
 - **E2E**: The test conductor runs on its own network (`9b2d8b24`, #372); the onboarding connection probes can go red (`5ad458df`, #314, closes #252); the organisation is re-read after the update toast (`5fcdc272`, #275, closes #274); the offer form test accepts either Medium of Exchange heading (`5fed7656`, #470)
+- **Architecture**: A ratchet test, so the refactoring counts may only go down (`33633f27`, #539)
+- **Unit tests**: The exchange page is imported once, in a hook with its own timeout (`2d7c880b`, #544)
 - **Release**: Every release is published as Latest, alphas included, so the alpha 2 tag shows as the repository's latest (`b60bf26d`, #502); the first-admin seat on a new desktop network is taken in the dry run, before the tag, and the desktop installers wait in a draft until it is held (`36fcff39`, #504)
+- **CI**: A check warns when a pull request changes an integrity zome without `zome:integrity` and `breaking-change`, or a coordinator zome without `zome:coordinator` (`169743ed`, #560)
 
 ## [0.6.0-alpha.1] - 2026-09-14
 

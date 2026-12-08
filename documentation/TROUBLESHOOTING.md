@@ -75,7 +75,7 @@ ps aux | grep lair-keystore
 ```bash
 # Check whether progenitor_pubkey is configured in your happ.yaml
 grep "progenitor_pubkey" workdir/happ.yaml
-# null (~) means dev mode — first user becomes admin
+# null (~) means dev mode: nobody becomes admin until someone ticks "I am creating this network" on the profile form
 # a base64 key means production mode — only that key becomes admin
 ```
 
@@ -473,7 +473,7 @@ async fn debug_service_type_creation() -> anyhow::Result<()> {
 ### Community Support
 
 - **Discord**: [Join our community](https://discord.gg/happening) for real-time help
-- **GitHub Issues**: [Report bugs and get support](https://github.com/Happening-Community/requests-and-offers/issues)
+- **GitHub Issues**: [Report bugs and get support](https://github.com/happenings-community/requests-and-offers/issues)
 - **Holochain Documentation**: [Official Holochain docs](https://developer.holochain.org/)
 - **Effect-TS Documentation**: [Effect-TS official docs](https://effect.website/)
 

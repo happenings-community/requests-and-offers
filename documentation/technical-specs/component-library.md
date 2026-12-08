@@ -88,6 +88,20 @@ Components are organized by domain with a feature-based approach, located in `ui
 
 ### Shared Components
 
+#### PageHeader.svelte
+
+**Purpose**: The top of a list page, drawn one way on every one: a bold title at the left (the design system's h1, black), an optional line under it, and the page's own buttons at the right, which wrap under the title on a narrow screen.
+
+**Props**:
+
+- `title`: string - The page's title, its only `<h1>`. A Community page is titled as the menu names it ("All Users", "Organizations", "Service Types").
+- `subtitle`: string - Optional line under the title
+- `actions`: Snippet - Optional buttons at the right, small (`btn-sm`). A create button on Requests, Offers or My Listings is "+ Request" in gold or "+ Offer" in orange.
+
+**Used on**: My Exchanges, My Listings, Messages, Blocked members, Requests, Offers, All Users, Organizations, Service Types. A page added to that list takes its title from `PageHeader` too: `tests/unit/components/shared/PageHeader.test.ts` checks each.
+
+**Around it**: a list's search sits in one row at the left, with the count under it ("Showing 3 of 10", or "10 in all"); buttons that choose a view are drawn as My Exchanges' tabs, violet when chosen (`variant-filled-primary`), plain otherwise (`variant-ghost`), with `aria-pressed`. On Requests, Offers and My Listings an empty list is a card, with a create button where one can be made, and a search that matches none of a list says so instead.
+
 #### TagAutocomplete.svelte
 
 **Purpose**: Tag input with autocomplete suggestions.
@@ -119,6 +133,22 @@ Components are organized by domain with a feature-based approach, located in `ui
 
 - `error`: any - Error object to display
 - `retry`: () => void - Optional retry function
+
+For an operation that failed inside a page that did open. A page that cannot show what it was opened for uses `ErrorState` instead.
+
+#### ErrorState.svelte
+
+**Purpose**: A page that cannot show what it was opened for, said calmly and with a way on: the app's port of the design system's `ErrorView`. A card on the surface colour with the brand band along its top, an icon, an eyebrow, a title, one sentence of what happened, an optional quieter detail line, and actions. Theme colours only, so it reads the same in light and dark; no error-red block.
+
+**Props**:
+
+- `title`, `body`: string - What cannot be shown, and why, in one sentence
+- `icon`, `eyebrow`: string - Optional
+- `detail`, `detailLabel`: string - What the app reported, kept apart from the explanation
+- `actions`: `{ label, href, primary? }[]` - Ways on, at most one primary
+- `retryLabel`: string, `onretry`: () => void - A Try again button, when retrying can help
+
+Used by the proposal page (`utils/propose-unavailable.ts` maps each reason it cannot open to its wording and ways on).
 
 ## Styling and Theming
 
@@ -179,7 +209,7 @@ In addition to Tailwind's utility classes, the application defines several custo
 
 1. **Component Composition**: Prefer composition over complex, monolithic components
 2. **Props Typing**: Always define proper TypeScript interfaces for component props
-3. **Error Handling**: Use ErrorDisplay component for consistent error presentation
+3. **Error Handling**: Use ErrorDisplay for an operation that failed inside a page, and ErrorState for a page that cannot show what it was opened for
 4. **Loading States**: Use LoadingSpinner for all asynchronous operations
 5. **Accessibility**: Ensure all components meet WCAG AA standards
 

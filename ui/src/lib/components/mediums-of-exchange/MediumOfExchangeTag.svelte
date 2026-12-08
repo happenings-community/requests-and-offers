@@ -3,6 +3,8 @@
   import { encodeHashToBase64, decodeHashFromBase64 } from '@holochain/client';
   import mediumsOfExchangeStore from '$lib/stores/mediums_of_exchange.store.svelte';
   import { waitForHolochainConnection } from '$lib/utils/holochain-client.utils';
+  import ChipTip from '$lib/components/shared/ChipTip.svelte';
+  import { isCut, measureOnHover } from '$lib/utils/truncation';
   import { Effect as E } from 'effect';
 
   type Props = {
@@ -117,26 +119,28 @@
     loadMedium();
   });
 
-  // Helper function to get exchange type display
-  function getExchangeTypeIcon(type: 'base' | 'currency' | null): string {
-    if (type === 'base') return '📂';
-    if (type === 'currency') return '💰';
-    return '';
-  }
-
   // Simplified display text calculation
   let displayText = $state('Loading...');
 
+  // Whether the text is cut short in its cell, measured on hover: only then is it drawn in
+  // full above the chip (ChipTip), since Electron on macOS shows no `title`. An error chip
+  // gets the same, with the whole error.
+  let nameEl = $state<HTMLSpanElement>();
+  let cut = $state(false);
+  const measure = () => (cut = isCut(nameEl));
+
   // Update display text when state changes
   $effect(() => {
+    // A new text is measured afresh on the next hover.
+    cut = false;
     if (isLoadingMedium) {
       displayText = 'Loading...';
     } else if (mediumError) {
       displayText = mediumError;
-    } else if (mediumCode && mediumName && exchangeType) {
-      const icon = getExchangeTypeIcon(exchangeType);
-      displayText = `${icon} ${mediumName}`;
     } else if (mediumCode && mediumName) {
+      // No 📂 or 💰 in front: in the desktop app it showed as a blank gap that pushed
+      // the name off centre (Sam, 21 November). The chip's tone and its title already
+      // say base category or currency.
       displayText = `${mediumName}`;
     } else if (mediumName) {
       displayText = mediumName;
@@ -146,21 +150,36 @@
   });
 </script>
 
+<!-- One line, cut with an ellipsis in a narrow cell; the whole name stays in the markup
+     and in the title (see ServiceTypeTag). -->
 {#if isLoadingMedium}
-  <span class="variant-soft-surface chip animate-pulse"> Loading medium... </span>
+  <span class="variant-soft-surface chip max-w-full animate-pulse whitespace-nowrap">
+    <span class="truncate">Loading medium...</span>
+  </span>
 {:else if mediumError}
-  <span class="variant-soft-error chip" title="Error loading medium of exchange">
-    {mediumError}
+  <span
+    class="group variant-soft-error chip relative max-w-full whitespace-nowrap"
+    title={`Error loading medium of exchange: ${mediumError}`}
+    use:measureOnHover={measure}
+  >
+    <span class="truncate" bind:this={nameEl}>{mediumError}</span>
+    {#if cut}<ChipTip text={`Error loading medium of exchange: ${mediumError}`} />{/if}
   </span>
 {:else if !mediumOfExchangeActionHash}
-  <span class="variant-soft-surface chip"> No medium specified </span>
+  <span class="variant-soft-surface chip max-w-full whitespace-nowrap">
+    <span class="truncate">No medium specified</span>
+  </span>
 {:else}
   <span
-    class="chip {exchangeType === 'base' ? 'variant-soft-primary' : 'variant-soft-secondary'}"
+    class="group chip relative max-w-full whitespace-nowrap {exchangeType === 'base'
+      ? 'variant-soft-primary'
+      : 'variant-soft-secondary'}"
     title={mediumName
       ? `${exchangeType === 'base' ? 'Base Category' : 'Currency'}: ${mediumName}`
       : 'Medium of Exchange'}
+    use:measureOnHover={measure}
   >
-    {displayText}
+    <span class="truncate" bind:this={nameEl}>{displayText}</span>
+    {#if cut}<ChipTip text={displayText} />{/if}
   </span>
 {/if}

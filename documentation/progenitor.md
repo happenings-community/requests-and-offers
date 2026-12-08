@@ -187,8 +187,8 @@ After `install`, compare the DNA hashes it prints with `desktop.installedDnaHash
 
 A network seed override keeps the keyed properties.
 `installApp`'s global `network_seed` ("will override the network seed value for all DNAs in the bundle") sets only the seed of each role; the role's `properties` are not part of that override.
-In Holochain 0.7.0, the version of this repository's Nix shell, `AppManifestV0::set_network_seed` assigns `role.dna.modifiers.network_seed` and nothing else (`holochain_types` 0.7.0, `app/app_manifest/app_manifest_v0.rs`).
-0.7.1 does the same through `DnaModifiersOpt::update`, which keeps every field the override leaves `None`.
+In Holochain 0.7.0, `AppManifestV0::set_network_seed` assigns `role.dna.modifiers.network_seed` and nothing else (`holochain_types` 0.7.0, `app/app_manifest/app_manifest_v0.rs`).
+0.7.2, the version of this repository's Nix shell, does the same through `DnaModifiersOpt::update`, which keeps every field the override leaves `None`.
 The steward's `install` also reads the bundle itself and refuses one whose `progenitor_pubkey` is not the key it installs under, so a mismatch stops before the conductor sees it.
 
 ### The order

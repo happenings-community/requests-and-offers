@@ -31,7 +31,7 @@ The headlines:
 ### Core Infrastructure
 
 **Holochain Backend (Rust):**
-- Holochain 0.7 (HDK 0.7.0, HDI 0.8.0)
+- Holochain 0.7.2 (HDK 0.7.2, HDI 0.8.2)
 - 9 coordinator zomes and 8 integrity zomes: `misc` is coordinator-only
 - Progenitor pattern — secure designated network creator for trusted bootstrapping
 - Action hash type safety — compile-time distinct types preventing hash kind confusion

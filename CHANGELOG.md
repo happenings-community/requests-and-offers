@@ -28,6 +28,9 @@ The enforcement limits are listed under Known gaps in 0.6.0-alpha.2 below.
 ### Changed
 
 - **Navigation**: My Listings now comes before My Exchanges, on the bar, in the menu drawer and among the home page's cards.
+- **Platform**: the hApp moves from Holochain 0.7.0 to 0.7.2: `hdk` 0.7.2, `hdi` 0.8.2, the Nix shell's conductor, `hc` 0.7.2 and `lair-keystore` 0.9.0, `@holochain/client` 0.21.2 and `@holochain/hc-spin` 0.700.2 ([#571](https://github.com/happenings-community/requests-and-offers/issues/571)).
+  The messaging zome's `recv_remote_signal` grant is written in the 0.7.2 capability shape (`CapGrant::new_zome_call_grant` with `GrantConstraint::Unrestricted`).
+  The integrity zomes are rebuilt against `hdi` 0.8.2, so the DNA hash changes and this starts a new network.
 
 ## [0.6.0-alpha.2] - 2026-11-23
 

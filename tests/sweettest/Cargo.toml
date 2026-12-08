@@ -24,7 +24,7 @@ rmp-serde  = "1"
 holochain_serialized_bytes = { workspace = true }
 # For record_op_premise: it writes one op's verdict straight into a conductor's
 # DHT database, which the store's own API refuses for a locally validated op.
-holochain_state = "=0.7.0"
+holochain_state = "=0.7.2"
 sodoken = "0.1"
 sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "sqlite"] }
 

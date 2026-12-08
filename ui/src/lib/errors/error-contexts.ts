@@ -123,6 +123,8 @@ export const USER_CONTEXTS = {
   GET_USER_STATUS: `Failed to ${BASE_CONTEXTS.READ} user status`,
   GET_ACCEPTED_USERS: `Failed to ${BASE_CONTEXTS.READ} accepted users`,
   GET_AGENT_USER: `Failed to ${BASE_CONTEXTS.READ} agent user`,
+  CHECK_FIRST_ADMINISTRATOR: 'Failed to check whether this network can take a first administrator',
+  CLAIM_FIRST_ADMINISTRATOR: 'Failed to become the first administrator',
   GET_NETWORK_PEERS: 'Failed to get network peers',
   EMIT_USER_CREATED: `Failed to ${BASE_CONTEXTS.EMIT} user created event`,
   EMIT_USER_UPDATED: `Failed to ${BASE_CONTEXTS.EMIT} user updated event`,
@@ -189,6 +191,7 @@ export const MEDIUM_OF_EXCHANGE_CONTEXTS = {
   APPROVE_MEDIUM: 'Failed to approve medium of exchange',
   REJECT_MEDIUM: 'Failed to reject medium of exchange',
   GET_MEDIUMS_FOR_ENTITY: 'Failed to get mediums of exchange for entity',
+  RESOLVE_MEDIUM_ROOT: 'Failed to resolve medium of exchange chain root',
   EMIT_MEDIUM_CREATED: `Failed to ${BASE_CONTEXTS.EMIT} medium of exchange created event`,
   EMIT_MEDIUM_UPDATED: `Failed to ${BASE_CONTEXTS.EMIT} medium of exchange updated event`
 } as const;

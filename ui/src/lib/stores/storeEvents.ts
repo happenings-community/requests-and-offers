@@ -30,17 +30,24 @@ export type StoreEvents = {
   // Requests
   'request:created': { request: UIRequest };
   'request:updated': { request: UIRequest };
-  'request:deleted': { requestHash: ActionHash };
+  /**
+   * `chainHashes`: every hash of the deleted request's chain, read before the delete ran
+   * (listingChain), so the hREA store can still tell which proposals were its.
+   */
+  'request:deleted': { requestHash: ActionHash; chainHashes?: ActionHash[] };
 
   // Offers
   'offer:created': { offer: UIOffer };
   'offer:updated': { offer: UIOffer };
-  'offer:deleted': { offerHash: ActionHash };
+  /** `chainHashes`: as for `request:deleted`. */
+  'offer:deleted': { offerHash: ActionHash; chainHashes?: ActionHash[] };
 
   // Exchanges
   'exchange:accepted': { exchange: UIExchange };
   'exchange:completed': { exchange: UIExchange };
   'exchange:cancelled': { exchange: UIExchange };
+  /** A fresh read of the member's own exchanges, from a load or the nav bar's polling. */
+  'exchanges:loaded': { exchanges: UIExchange[] };
 
   // Service Types
   'serviceType:created': { serviceType: UIServiceType };

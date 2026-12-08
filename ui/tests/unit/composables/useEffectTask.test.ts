@@ -4,6 +4,7 @@ import { render, cleanup } from '@testing-library/svelte';
 import { Deferred, Effect as E, Exit, Fiber, Option } from 'effect';
 import { withLoadingState } from '$lib/utils/store-helpers/core';
 import EffectTaskHost from '../../mocks/EffectTaskHost.svelte';
+import { counter } from '../../mocks/counter.svelte';
 import { taskValue, type useEffectTask } from '$lib/composables/ui/useEffectTask.svelte';
 
 /**
@@ -170,6 +171,47 @@ describe('run from a component $effect', () => {
 
     expect(task.running).toBe(false);
     expect(effectRuns).toBe(1);
+  });
+
+  it('does not make the $effect depend on a rune the effect reads when it starts', async () => {
+    let effectRuns = 0;
+    render(EffectTaskHost, {
+      props: {
+        onTask: () => undefined,
+        runInEffect: E.sync(() => String(counter.count)),
+        onEffectRun: () => effectRuns++
+      }
+    });
+    flushSync();
+    expect(effectRuns).toBe(1);
+
+    counter.count++;
+    flushSync();
+    await Promise.resolve();
+    flushSync();
+
+    expect(effectRuns).toBe(1);
+  });
+});
+
+describe('a chain of replacements', () => {
+  it('starts the last run only after the first has finished interrupting', async () => {
+    const { task } = mountTask();
+    const order: string[] = [];
+    const slowFinalizer = E.never.pipe(
+      E.onInterrupt(() =>
+        E.sleep('20 millis').pipe(E.zipRight(E.sync(() => order.push('A finalised'))))
+      )
+    ) as E.Effect<string, string>;
+
+    task.run(slowFinalizer);
+    await Promise.resolve();
+    task.run(E.never as E.Effect<string, string>);
+    await Promise.resolve();
+    const last = task.run(E.sync(() => (order.push('C started'), 'C')));
+
+    await E.runPromise(Fiber.await(last));
+    expect(order).toEqual(['A finalised', 'C started']);
   });
 });
 

@@ -1,3 +1,4 @@
+import { untrack } from 'svelte';
 import { Effect as E, Exit, Fiber, Option } from 'effect';
 
 /**
@@ -46,19 +47,27 @@ export function useEffectTask<A, Err>() {
     running = true;
     // The replacement starts only once the run it replaces has finished interrupting, so the
     // old run's finalizers (a store lowering its `loading` flag) cannot land after the new run
-    // has begun and undo what it set.
-    const body = previous ? Fiber.interrupt(previous).pipe(E.zipRight(effect)) : effect;
+    // has begun and undo what it set. The wait is uninterruptible, so a chain of replacements
+    // (C replacing B while B still waits for A) also waits for A.
+    const body = previous
+      ? E.uninterruptible(Fiber.interrupt(previous)).pipe(E.zipRight(effect))
+      : effect;
     let finished = false;
-    const started = E.runFork(
-      body.pipe(
-        E.onExit((result) =>
-          E.sync(() => {
-            finished = true;
-            if (mine !== generation) return;
-            exit = Option.some(result);
-            running = false;
-            fiber = null;
-          })
+    // `runFork` starts the fiber synchronously, so whatever the effect reads before its first
+    // async step would otherwise become a dependency of the caller's `$effect`, and a change
+    // to it (a connection flag, say) would start the run again.
+    const started = untrack(() =>
+      E.runFork(
+        body.pipe(
+          E.onExit((result) =>
+            E.sync(() => {
+              finished = true;
+              if (mine !== generation) return;
+              exit = Option.some(result);
+              running = false;
+              fiber = null;
+            })
+          )
         )
       )
     );

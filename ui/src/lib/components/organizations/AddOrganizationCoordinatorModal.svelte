@@ -17,12 +17,19 @@
   import { queueAndReverseModal } from '$lib/utils';
 
   const modalStore = getModalStore();
-  const { organization } = $modalStore[0].meta as { organization: UIOrganization };
+  const { organization, onChanged } = $modalStore[0].meta as {
+    organization: UIOrganization;
+    /** The page fetches the organisation again, so its lists show the change. Must not
+     *  throw: it reports its own failure, after an addition that did succeed. */
+    onChanged?: () => Promise<boolean>;
+  };
 
   const toastStore = getToastStore();
 
   const users = $derived(usersStore.acceptedUsers);
-  const coordinators = $derived(organizationsStore.currentCoordinators);
+  // From the organisation the page hands over when it opens this dialog, as Add Member does,
+  // so the page is the one owner of the organisation as it now is.
+  const coordinators = $derived(organization.coordinators);
 
   let filteredUsers: UIUser[] = $state([]);
   let searchInput = $state('');
@@ -102,13 +109,13 @@
     );
 
     if (success) {
-      // Refresh the organization
-      await runEffect(organizationsStore.getLatestOrganization(organization.original_action_hash));
-
       toastStore.trigger({
         message: 'Coordinator added successfully',
         background: 'variant-filled-success'
       });
+      // After the success message, as the tables do after a removal, so a failed refresh's
+      // warning always comes second.
+      await onChanged?.();
       modalStore.clear();
     } else {
       toastStore.trigger({

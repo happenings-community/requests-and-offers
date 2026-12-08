@@ -117,6 +117,18 @@ pub enum AdministrationError {
   #[error("Cannot remove last admin")]
   LastAdmin,
 
+  #[error("On a founded network an administrator is removed by an admin list, not by a revocation")]
+  AdminRemovedByList,
+
+  #[error("On a founded network an administrator is seated by an admin list, not by a grant")]
+  AdminSeatedByList,
+
+  #[error("The latest admin list does not name you")]
+  NotOnLatestList,
+
+  #[error("An organisation with founding keys seats and removes its coordinators by its lists")]
+  CoordinatorSeatedByList,
+
   #[error("Entity not accepted: {0}")]
   EntityNotAccepted(String),
 
@@ -412,6 +424,18 @@ pub enum OrganizationValidationError {
 
   #[error("changing an organisation's {what} is a role act: {reason}")]
   MembershipIsRoleAct { what: String, reason: String },
+
+  #[error("on a founded network an organisation's claim carries its founding keys and quorum")]
+  ClaimNeedsFoundingKeys,
+
+  #[error("an organisation's founding keys: {0}")]
+  ClaimFounding(String),
+
+  #[error("an organisation's founding keys are not its creator's own key")]
+  FoundingKeyIsCreator,
+
+  #[error("an organisation's founding keys and quorum are fixed by its claim")]
+  FoundingKeysFixed,
 }
 
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
@@ -439,6 +463,9 @@ pub enum StatusValidationError {
 
   #[error("a status change is a role act: {0}")]
   ChangeIsRoleAct(String),
+
+  #[error("an acceptance's approved record is a record of the entity it accepts")]
+  ApprovedNotTheEntity,
 
   #[error("An EntityStatus link points at a status record")]
   EntityStatusLinkTarget,
@@ -754,6 +781,98 @@ pub enum GrantValidationError {
 
   #[error("a grant index is a record and is never tombstoned")]
   IndexTombstoneRefused,
+
+  #[error("this network has no founding keys")]
+  NoFoundingKeys,
+
+  #[error("this network is founded by a quorum of keys, not by one")]
+  FoundedByQuorum,
+
+  #[error("an admin list is below its quorum: {got} valid, {needed} needed")]
+  BelowQuorum { got: usize, needed: u8 },
+
+  #[error("an admin list carries {got} signatures, more than the {keys} keys that may sign it")]
+  TooManySignatures { got: usize, keys: usize },
+
+  #[error("a seat on an admin list is written by the agent it seats")]
+  SeatNotByHolder,
+
+  #[error("a seat rests on an admin list that names its holder")]
+  SeatNotOnList,
+
+  #[error("a seat's scope is the scope of the admin list it rests on")]
+  SeatScopeMismatch,
+
+  #[error("an admin list seats only the role its scope is for")]
+  ListSeatsItsRoleOnly,
+
+  #[error("on a founded network an administrator is seated by an admin list, not by a grant")]
+  AdminSeatedByList,
+
+  #[error("a list's or a coordinator seat's scope is an organisation's claim")]
+  ScopeNotAnOrganization,
+
+  #[error("an organisation's founding keys: {0}")]
+  OrganizationFounding(String),
+
+  #[error("this organisation has no founding keys")]
+  NoOrganizationFoundingKeys,
+
+  #[error("an organisation with founding keys seats and removes its coordinators by its lists")]
+  CoordinatorSeatedByList,
+
+  #[error("an organisation with founding keys is coordinated from its own lists; an administrator moderates it only")]
+  AdminModeratesListedOrganization,
+
+  #[error("an admin list keeps the scope of the list it follows")]
+  ListScopeChanged,
+
+  #[error("a founding key is never granted a role")]
+  FoundingKeySeated,
+
+  #[error("an admin list names at least one administrator")]
+  ListEmpty,
+
+  #[error("an admin list names at most 255 administrators")]
+  ListTooLong,
+
+  #[error("an admin list carries its signatures in key order, each key once")]
+  ListSignaturesOutOfOrder,
+
+  #[error("every signature on an admin list is valid and from a key that may sign it")]
+  ListSignatureNotValid,
+
+  #[error("on a founded network an administrator is removed by an admin list, not by a revocation")]
+  AdminRemovedByList,
+
+  #[error("an admin list names each administrator once")]
+  ListMemberTwice,
+
+  #[error("the first admin list follows no other")]
+  FirstListHasPrevious,
+
+  #[error("an admin list after the first names the list it follows")]
+  ListNeedsPrevious,
+
+  #[error("the list followed is not an admin list")]
+  NotAnAdminList,
+
+  #[error("an admin list's number is one more than the list it follows")]
+  ListNotNext,
+
+  #[error("an admin list records a cut-off for each administrator it drops")]
+  RemovalNeedsCutOff,
+
+  #[error("a cut-off names an administrator the list drops, once")]
+  CutOffNotRemoved,
+
+  #[error("a cut-off names a record its administrator wrote, at the position given")]
+  CutOffNotTheirs,
+
+  #[error(
+    "an admin list index link runs from the admin lists anchor to an admin list its author wrote"
+  )]
+  AdminListLink,
 }
 
 /// The reasons the messaging integrity zome gives.
@@ -946,6 +1065,10 @@ mod validation_reason_tests {
     reads(
       StatusValidationError::UpdatesLinkDeleteRefused,
       "StatusUpdates links cannot be deleted",
+    );
+    reads(
+      StatusValidationError::ApprovedNotTheEntity,
+      "an acceptance's approved record is a record of the entity it accepts",
     );
   }
 
@@ -1297,6 +1420,116 @@ mod validation_reason_tests {
     reads(
       G::IndexTombstoneRefused,
       "a grant index is a record and is never tombstoned",
+    );
+    reads(G::NoFoundingKeys, "this network has no founding keys");
+    reads(
+      G::FoundedByQuorum,
+      "this network is founded by a quorum of keys, not by one",
+    );
+    reads(
+      G::BelowQuorum { got: 1, needed: 2 },
+      "an admin list is below its quorum: 1 valid, 2 needed",
+    );
+    reads(
+      G::TooManySignatures { got: 4, keys: 3 },
+      "an admin list carries 4 signatures, more than the 3 keys that may sign it",
+    );
+    reads(
+      G::SeatNotByHolder,
+      "a seat on an admin list is written by the agent it seats",
+    );
+    reads(
+      G::SeatNotOnList,
+      "a seat rests on an admin list that names its holder",
+    );
+    reads(
+      G::SeatScopeMismatch,
+      "a seat's scope is the scope of the admin list it rests on",
+    );
+    reads(
+      G::ListSeatsItsRoleOnly,
+      "an admin list seats only the role its scope is for",
+    );
+    reads(
+      G::AdminSeatedByList,
+      "on a founded network an administrator is seated by an admin list, not by a grant",
+    );
+    reads(
+      G::ScopeNotAnOrganization,
+      "a list's or a coordinator seat's scope is an organisation's claim",
+    );
+    reads(
+      G::NoOrganizationFoundingKeys,
+      "this organisation has no founding keys",
+    );
+    reads(
+      G::CoordinatorSeatedByList,
+      "an organisation with founding keys seats and removes its coordinators by its lists",
+    );
+    reads(
+      G::AdminModeratesListedOrganization,
+      "an organisation with founding keys is coordinated from its own lists; an administrator moderates it only",
+    );
+    reads(
+      G::ListScopeChanged,
+      "an admin list keeps the scope of the list it follows",
+    );
+    reads(
+      G::FoundingKeySeated,
+      "a founding key is never granted a role",
+    );
+    reads(
+      G::ListTooLong,
+      "an admin list names at most 255 administrators",
+    );
+    reads(
+      G::ListSignaturesOutOfOrder,
+      "an admin list carries its signatures in key order, each key once",
+    );
+    reads(
+      G::ListSignatureNotValid,
+      "every signature on an admin list is valid and from a key that may sign it",
+    );
+    reads(
+      G::AdminRemovedByList,
+      "on a founded network an administrator is removed by an admin list, not by a revocation",
+    );
+    reads(
+      G::ListEmpty,
+      "an admin list names at least one administrator",
+    );
+    reads(
+      G::ListMemberTwice,
+      "an admin list names each administrator once",
+    );
+    reads(
+      G::FirstListHasPrevious,
+      "the first admin list follows no other",
+    );
+    reads(
+      G::ListNeedsPrevious,
+      "an admin list after the first names the list it follows",
+    );
+    reads(G::NotAnAdminList, "the list followed is not an admin list");
+    reads(
+      G::ListNotNext,
+      "an admin list's number is one more than the list it follows",
+    );
+    reads(
+      G::RemovalNeedsCutOff,
+      "an admin list records a cut-off for each administrator it drops",
+    );
+    reads(
+      G::CutOffNotRemoved,
+      "a cut-off names an administrator the list drops, once",
+    );
+    reads(
+      G::CutOffNotTheirs,
+      "a cut-off names a record its administrator wrote, at the position given",
+    );
+    reads(
+      G::AdminListLink,
+      "an admin list index link runs from the admin lists anchor to an admin list its author wrote",
     );
   }
 

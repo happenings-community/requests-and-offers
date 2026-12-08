@@ -4,7 +4,8 @@ use utils::{
   errors::{AdministrationError, CommonError, OrganizationsError, UsersError},
   external_local_call, find_original_action_hash,
   grants::{
-    can_i, grant_tag, require_grant, Ability, CanInput, GrantRoleInput, RevokeRolesOfInput, Role,
+    can_i, grant_tag, require_grant, Ability, CanInput, GrantRoleInput, OrganizationAcceptance,
+    OrganizationEditInput, RevokeRolesOfInput, Role,
   },
   resolve_chain_root, EntityActionHash, OriginalActionHash, OrganizationContactInput,
   OrganizationUserInput, PreviousActionHash,
@@ -20,9 +21,20 @@ use crate::{
 };
 
 /// The caller's grant to act on an organisation: a coordinator grant for it, or an admin
-/// grant. `NotCoordinator` otherwise, as before.
+/// grant where the organisation has no lists. `NotCoordinator` otherwise, as before.
+///
+/// On an organisation with lists an administrator moderates and does not coordinate
+/// (ruling 20), so the caller needs a seat on its lists. `Dissolve` asks exactly that: a
+/// coordinator grant for this organisation covers it and no network role does.
+/// Validation refuses an administrator's write anyway (`check_coordinate`); asking here
+/// says so before anything is written.
 fn require_coordinate(organization: &ActionHash) -> ExternResult<ActionHash> {
-  can_i(Ability::Coordinate, Some(organization.clone()))?
+  let ability = if has_lists(organization)? {
+    Ability::Dissolve
+  } else {
+    Ability::Coordinate
+  };
+  can_i(ability, Some(organization.clone()))?
     .ok_or_else(|| OrganizationsError::NotCoordinator.into())
 }
 
@@ -137,10 +149,13 @@ pub fn get_latest_organization_record(
   let link_type_filter = LinkTypes::OrganizationUpdates
     .try_into_filter()
     .map_err(|e| CommonError::LinkError(e.to_string()))?;
-  let links = get_links(
+  let mut links = get_links(
     LinkQuery::new(original_action_hash.clone(), link_type_filter),
     GetStrategy::Network,
   )?;
+  if has_lists(&original_action_hash)? {
+    links = standing_edits(&original_action_hash, links)?;
+  }
   let latest_link = links
     .into_iter()
     .max_by(|link_a, link_b| link_a.timestamp.cmp(&link_b.timestamp));
@@ -153,6 +168,57 @@ pub fn get_latest_organization_record(
     None => original_action_hash.clone(),
   };
   get(latest_organization_hash, GetOptions::default())
+}
+
+/// The edits of an organisation with lists that its readers show (spike for #616, Sam,
+/// 3 December). Validation lets an organisation's creator edit without a grant at any
+/// time, and lets any coordinator grant for it carry an edit, because it can see neither
+/// acceptance nor the lists. So readers decide:
+/// - an edit without a grant (only its creator can write one) counts while the
+///   organisation is not accepted; once it is, only the record a standing acceptance
+///   approved counts (`accepted_tag`), so a creator, removed or not, edits from then on
+///   through a seat on its lists like anyone else;
+/// - an edit carrying a grant counts only if it stands on that grant
+///   (`organization_edit_stands`): a coordinator a list has dropped edits nothing after
+///   their cut-off, whatever their client writes.
+///
+/// An edit that does not count is still on the network and still valid; readers pass
+/// over it, and the latest record is chosen from the rest.
+fn standing_edits(organization: &ActionHash, links: Vec<Link>) -> ExternResult<Vec<Link>> {
+  if links.is_empty() {
+    return Ok(links);
+  }
+  let acceptance: OrganizationAcceptance =
+    external_local_call("organization_acceptance", "administration", organization.clone())?;
+  let mut standing = Vec::new();
+  for link in links {
+    let Some(edit) = link.target.clone().into_action_hash() else {
+      continue;
+    };
+    let Some(record) = get(edit.clone(), GetOptions::default())? else {
+      continue;
+    };
+    let Ok(Some(entry)) = record.entry().to_app_option::<Organization>() else {
+      continue;
+    };
+    let counts = match entry.grant {
+      None => !acceptance.accepted || acceptance.approved.contains(&edit),
+      Some(grant) => external_local_call(
+        "organization_edit_stands",
+        "administration",
+        OrganizationEditInput {
+          organization: organization.clone(),
+          edit: edit.clone(),
+          author: record.action().author().clone(),
+          grant,
+        },
+      )?,
+    };
+    if counts {
+      standing.push(link);
+    }
+  }
+  Ok(standing)
 }
 
 #[hdk_extern]
@@ -712,6 +778,10 @@ pub fn remove_organization_member(input: OrganizationUserInput) -> ExternResult<
 
 #[hdk_extern]
 pub fn remove_organization_coordinator(input: OrganizationUserInput) -> ExternResult<bool> {
+  // An organisation with lists (spike for #616) removes a coordinator by its next list.
+  if has_lists(&input.organization_original_action_hash.0)? {
+    return Err(AdministrationError::CoordinatorSeatedByList.into());
+  }
   require_coordinate(&input.organization_original_action_hash.0)?;
 
   if !is_organization_accepted(&input.organization_original_action_hash.0)? {
@@ -776,16 +846,25 @@ pub fn update_organization(input: UpdateOrganizationInput) -> ExternResult<Recor
   // Its creator edits a proposal with no grant, while it has no coordinator: approval
   // gives it its first and the last cannot be removed, so that is until it is first
   // approved. From then on every edit, the creator's included, carries a coordinator
-  // grant for it or an admin grant, so a creator who has stood down or been removed
-  // no longer edits it. The grant field is set here, never taken from the client.
-  let creator = get(original.0.clone(), GetOptions::default())?
-    .ok_or(CommonError::EntryNotFound("organization".to_string()))?
-    .action()
-    .author()
-    .clone();
+  // grant for it or, where it has no lists, an admin grant, so a creator who has stood
+  // down or been removed no longer edits it. The grant field is set here, never taken
+  // from the client.
+  let created = get(original.0.clone(), GetOptions::default())?
+    .ok_or(CommonError::EntryNotFound("organization".to_string()))?;
+  let creator = created.action().author().clone();
   let mut updated_organization = input.updated_organization;
+  // The claim is fixed (spike for #616): carried over from the create, whatever the
+  // client sent, as the grant field is set here and never taken from the client.
+  let claimed: Organization = created
+    .entry()
+    .to_app_option()
+    .ok()
+    .flatten()
+    .ok_or(CommonError::EntryNotFound("organization".to_string()))?;
+  updated_organization.founding_keys = claimed.founding_keys;
+  updated_organization.founding_quorum = claimed.founding_quorum;
   updated_organization.grant = if creator == agent_info()?.agent_initial_pubkey
-    && get_organization_coordinators_links(original.0.clone())?.is_empty()
+    && still_the_creators_proposal(&original.0)?
   {
     None
   } else {
@@ -829,12 +908,22 @@ fn require_dissolve(organization: &ActionHash) -> ExternResult<()> {
     .action()
     .author()
     .clone();
-  if creator == agent_info()?.agent_initial_pubkey
-    && get_organization_coordinators_links(organization.clone())?.is_empty()
-  {
+  if creator == agent_info()?.agent_initial_pubkey && still_the_creators_proposal(organization)? {
     return Ok(());
   }
   Err(OrganizationsError::NotCoordinator.into())
+}
+
+/// Whether an organisation is still its creator's proposal, which they edit or withdraw
+/// with no grant. Without lists, until it has a coordinator: approval gives it its first.
+/// With lists (spike for #616), approval writes no coordinator link, so until it is
+/// accepted; from then on its creator acts through a seat on its lists, like anyone else,
+/// and a creator no list names, or one a list has dropped, no longer edits or dissolves it.
+fn still_the_creators_proposal(organization: &ActionHash) -> ExternResult<bool> {
+  if has_lists(organization)? {
+    return Ok(!is_organization_accepted(organization)?);
+  }
+  Ok(get_organization_coordinators_links(organization.clone())?.is_empty())
 }
 
 #[hdk_extern]
@@ -961,4 +1050,13 @@ pub fn delete_organization(
 
   // Finally delete the organization entry
   delete_entry(organization_original_action_hash)
+}
+
+/// Whether an organisation seats its coordinators by its own lists (spike for #616): its
+/// claim carries founding keys, on a founded network.
+fn has_lists(organization: &ActionHash) -> ExternResult<bool> {
+  Ok(matches!(
+    utils::grants::founding_for(&Some(organization.clone()))?,
+    Ok(Some(_))
+  ))
 }

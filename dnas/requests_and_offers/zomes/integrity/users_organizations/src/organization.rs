@@ -1,9 +1,10 @@
 use email_address::EmailAddress;
 use hdi::prelude::*;
 use utils::{
+  dna_properties::FoundingQuorum,
   errors::{invalid, OrganizationValidationError},
-  grants::{chain_root, check_act, grant_from_tag, Ability},
-  is_image,
+  grants::{chain_root, check_act, check_coordinate, founding_for, grant_from_tag, Ability},
+  is_image, DnaProperties,
 };
 
 #[hdk_entry_helper]
@@ -17,15 +18,26 @@ pub struct Organization {
   pub urls: Vec<String>,
   pub location: String,
   /// The grant an update rests on: a coordinator grant for this
-  /// organisation, or an admin grant, held by the author. Absent on creation, and on an
+  /// organisation, or an admin grant where the organisation has no lists (ruling 20),
+  /// held by the author. Absent on creation, and on an
   /// update by the organisation's creator while it has no coordinator: they may edit
   /// their proposal before it is approved and need no grant for it.
   #[serde(default)]
   pub grant: Option<ActionHash>,
+  /// Spike for #616: the organisation's claim. The keys whose quorum signs its first list
+  /// of coordinators and settles a fork in its lists; one of one for an organisation run
+  /// by one person, which it declares. Set when the organisation is created, never
+  /// changed, and required on a network founded by a quorum of keys. The keys are made
+  /// for this organisation and are not its creator's own key, so they can be handed on.
+  #[serde(default)]
+  pub founding_keys: Option<Vec<AgentPubKey>>,
+  #[serde(default)]
+  pub founding_quorum: Option<u8>,
 }
 
 /// The field rules, and, on an update, the role rule: the organisation's creator, or a
-/// coordinator grant for this organisation, or an admin grant. The scope is the root of
+/// coordinator grant for this organisation, or an admin grant where the organisation has
+/// no lists (`check_coordinate`). The scope is the root of
 /// the organisation's chain, which is the hash its coordinator grants name.
 ///
 /// The creator passes at any time. The app lets them edit without a grant only while
@@ -38,23 +50,61 @@ pub fn validate_organization_write(
   update_of: Option<&ActionHash>,
 ) -> ExternResult<ValidateCallbackResult> {
   let grant = organization.grant.clone();
+  let claim = (organization.founding_keys.clone(), organization.founding_quorum);
   let fields = validate_organization(organization)?;
   if fields != ValidateCallbackResult::Valid {
     return Ok(fields);
   }
   let Some(previous) = update_of else {
-    return Ok(ValidateCallbackResult::Valid);
+    return validate_claim(&claim, author);
   };
   let (root, creator) = match chain_root(previous)? {
     Ok(found) => found,
     Err(reason) => return invalid(reason),
   };
+  // The claim is fixed: an update carries the founding keys and quorum the create did.
+  let original: Organization = match must_get_valid_record(root.clone())?.entry().to_app_option() {
+    Ok(Some(original)) => original,
+    _ => return invalid(OrganizationValidationError::FoundingKeysFixed),
+  };
+  if (original.founding_keys, original.founding_quorum) != claim {
+    return invalid(OrganizationValidationError::FoundingKeysFixed);
+  }
   if &creator == author {
     return Ok(ValidateCallbackResult::Valid);
   }
-  match check_act(&grant, author, &Ability::Coordinate, &Some(root))? {
+  match check_coordinate(&grant, author, &root)? {
     Ok(_) => Ok(ValidateCallbackResult::Valid),
     Err(reason) => invalid(OrganizationValidationError::EditIsRoleAct(reason.to_string())),
+  }
+}
+
+/// An organisation's claim, as created (spike for #616): on a founded network it carries
+/// founding keys and a quorum; where it does, they are distinct, the quorum is more than
+/// half of them (one of one for a single operator), and none is the creator's own key.
+fn validate_claim(
+  claim: &(Option<Vec<AgentPubKey>>, Option<u8>),
+  author: &AgentPubKey,
+) -> ExternResult<ValidateCallbackResult> {
+  match claim {
+    (None, None) => {
+      if DnaProperties::get_founding_quorum()?.is_some() {
+        return invalid(OrganizationValidationError::ClaimNeedsFoundingKeys);
+      }
+      Ok(ValidateCallbackResult::Valid)
+    }
+    (Some(keys), Some(quorum)) => {
+      if let Err(reason) = FoundingQuorum::checked(keys.clone(), *quorum) {
+        return invalid(OrganizationValidationError::ClaimFounding(reason));
+      }
+      if keys.contains(author) {
+        return invalid(OrganizationValidationError::FoundingKeyIsCreator);
+      }
+      Ok(ValidateCallbackResult::Valid)
+    }
+    _ => invalid(OrganizationValidationError::ClaimFounding(
+      "founding_keys and founding_quorum are set together or not at all".to_string(),
+    )),
   }
 }
 
@@ -62,6 +112,8 @@ pub fn validate_organization_write(
 /// organisation to a user and carries, in its tag, the grant it rests on, held by the
 /// link's author: a coordinator grant for this organisation, or a network grant that may
 /// change a status (an administrator's, or a steward's where the stewarding module is on).
+/// On an organisation with lists, only the first (ruling 20): administrators moderate it
+/// and do not change its people, and its approval writes no membership links.
 ///
 /// The second is there for approval, which is when an approver writes the creator's
 /// first two links. The rule cannot tell an approval from any other moment, so what it
@@ -85,9 +137,21 @@ pub fn validate_create_link_organization_membership(
     return invalid(OrganizationValidationError::MembershipLinkTarget(what.to_string()));
   }
   let grant = grant_from_tag(tag).ok();
-  let as_coordinator = check_act(&grant, link_author, &Ability::Coordinate, &Some(organization))?;
+  let as_coordinator = check_coordinate(&grant, link_author, &organization)?;
   if as_coordinator.is_ok() {
     return Ok(ValidateCallbackResult::Valid);
+  }
+  // An organisation with lists: its own coordinators only (ruling 20). Approval writes no
+  // membership links for it, so the status route below is not needed.
+  match founding_for(&Some(organization.clone()))? {
+    Ok(None) => {}
+    Ok(Some(_)) => {
+      return invalid(OrganizationValidationError::MembershipIsRoleAct {
+        what: what.to_string(),
+        reason: as_coordinator.err().map(|r| r.to_string()).unwrap_or_default(),
+      })
+    }
+    Err(reason) => return invalid(reason),
   }
   match check_act(&grant, link_author, &Ability::ChangeStatus, &None)? {
     Ok(_) => Ok(ValidateCallbackResult::Valid),

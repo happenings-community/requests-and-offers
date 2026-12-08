@@ -456,6 +456,84 @@ pub async fn setup_agents_and_a_forger(
     (conductors, cells, mallory)
 }
 
+/// DNA properties for a network founded by a quorum of keys (spike for #616).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct FoundedDnaProperties {
+    pub progenitor_pubkey: Option<String>,
+    pub founding_keys: Vec<String>,
+    pub founding_quorum: u8,
+}
+holochain_serialized_bytes::holochain_serial!(FoundedDnaProperties);
+
+/// Spike for #616. `real` conductors with the real app and one more, Mallory,
+/// with the `forge` zome, on a network founded by `quorum` of `keys` founding
+/// keys and no progenitor key. The founding keys live in the first conductor's
+/// keystore and belong to no installed agent: they stand for keys the founders
+/// hold offline. Mallory's conductor is a fresh install, a history of its own,
+/// which is what an attacker with a leaked key would use.
+///
+/// Returns `(conductors, real_cells, mallory_cell, founding_keys)`.
+pub async fn setup_a_founded_network(
+    real: usize,
+    keys: usize,
+    quorum: u8,
+) -> (SweetConductorBatch, Vec<SweetCell>, SweetCell, Vec<AgentPubKey>) {
+    let (conductors, cells, mallory, founding, _dna) =
+        setup_a_founded_network_with_dna(real, keys, quorum).await;
+    (conductors, cells, mallory, founding)
+}
+
+/// As [`setup_a_founded_network`], with the DNA file, for a test that installs
+/// the app again on another conductor.
+pub async fn setup_a_founded_network_with_dna(
+    real: usize,
+    keys: usize,
+    quorum: u8,
+) -> (SweetConductorBatch, Vec<SweetCell>, SweetCell, Vec<AgentPubKey>, DnaFile) {
+    let mut conductors = SweetConductorBatch::from_config_rendezvous(
+        real + 1,
+        SweetConductorConfig::standard(),
+    )
+    .await;
+
+    let mut founding = Vec::new();
+    for _ in 0..keys {
+        founding.push(SweetAgents::one(conductors[0].keystore()).await);
+    }
+    let props = FoundedDnaProperties {
+        progenitor_pubkey: None,
+        founding_keys: founding.iter().map(|k| k.to_string()).collect(),
+        founding_quorum: quorum,
+    };
+    let dna = SweetDnaFile::from_bundle_with_overrides(
+        std::path::Path::new(DNA_PATH),
+        DnaModifiersOpt::default()
+            .with_properties(SerializedBytes::try_from(props).expect("properties serialise"))
+            .with_network_seed(unique_network_seed()),
+    )
+    .await
+    .expect("the DNA bundle loads; run `bun run build:happ`");
+    let forged = with_forge(&dna).await;
+
+    let mut cells = Vec::with_capacity(real);
+    for i in 0..real {
+        let (cell,) = conductors[i]
+            .setup_app("requests_and_offers", &[dna.clone()])
+            .await
+            .expect("Failed to install app")
+            .into_tuple();
+        cells.push(cell);
+    }
+    let (mallory,) = conductors[real]
+        .setup_app("requests_and_offers", &[forged])
+        .await
+        .expect("Failed to install the forged app")
+        .into_tuple();
+
+    conductors.exchange_peer_info().await;
+    (conductors, cells, mallory, founding, dna)
+}
+
 /// An approved service type, written by `admin` (an administrator, such as the
 /// progenitor): a listing must name one (#256), and an administrator's own
 /// service types land approved.

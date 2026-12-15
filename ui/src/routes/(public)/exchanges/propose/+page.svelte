@@ -374,7 +374,7 @@
 </script>
 
 <svelte:head>
-  <title>{pageTitle('Make a proposal')}</title>
+  <title>{pageTitle('Create a proposal')}</title>
 </svelte:head>
 
 <section class="container mx-auto max-w-reading space-y-6 p-4">

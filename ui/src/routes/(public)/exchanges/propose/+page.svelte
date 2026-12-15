@@ -403,10 +403,12 @@
     <p class="text-surface-500">Loading the listing...</p>
   {:else}
     <header class="space-y-1">
-      <h1 class="h2">Create a proposal</h1>
-      <p class="text-lg">
-        For <span class="font-semibold">{listing.title}</span>, with {otherName}.
-      </p>
+      <h1 class="h2 leading-snug">
+        Create a proposal
+        <span class="text-xl font-normal" data-testid="proposal-for"
+          >for <span class="font-semibold">{listing.title}</span>, with {otherName}</span
+        >
+      </h1>
       <p class="text-sm text-surface-500">
         {otherName.split(' ')[0]} can accept, counter or decline what you send; nothing is binding until
         they accept.

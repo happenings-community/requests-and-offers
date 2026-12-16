@@ -1,6 +1,9 @@
 import type { ActionHash, AgentPubKey, Link } from '@holochain/client';
 import { UsersServiceTag, UsersServiceLive } from '$lib/services/zomes/users.service';
-import { AdministrationServiceLive } from '$lib/services/zomes/administration.service';
+import {
+  AdministrationServiceTag,
+  AdministrationServiceLive
+} from '$lib/services/zomes/administration.service';
 import {
   CacheServiceTag,
   CacheServiceLive,
@@ -16,7 +19,7 @@ import { Effect as E, pipe } from 'effect';
 import type { UIUser, UIStatus } from '$lib/types/ui';
 import type { UserInDHT } from '$lib/schemas/users.schemas';
 import { AdministrationEntity } from '$lib/types/holochain';
-import administrationStore from '$lib/stores/administration.store.svelte';
+import { readLatestStatusForEntity } from '$lib/utils/latest-status';
 import { CACHE_EXPIRY } from '$lib/utils/constants';
 
 // Import standardized store helpers
@@ -151,10 +154,15 @@ const createUIUser = createUIEntityFromRecord<UserInDHT, UIUser>(
 export const createUsersStore = (): E.Effect<
   UsersStore,
   never,
-  UsersServiceTag | CacheServiceTag | HolochainClientServiceTag
+  UsersServiceTag | CacheServiceTag | HolochainClientServiceTag | AdministrationServiceTag
 > =>
   E.gen(function* () {
     const usersService = yield* UsersServiceTag;
+    // A member's status is read through the administration service, not the administration
+    // store: administration depends on users, never the reverse (Phase 1, PR 1.6).
+    const administrationService = yield* AdministrationServiceTag;
+    const getLatestStatusForEntity = (hash: ActionHash, entityType: AdministrationEntity) =>
+      readLatestStatusForEntity(administrationService, hash, entityType);
     const holochainClient = yield* HolochainClientServiceTag;
     const cacheService = yield* CacheServiceTag;
 
@@ -268,10 +276,7 @@ export const createUsersStore = (): E.Effect<
             if (!record) return E.succeed(null);
 
             return pipe(
-              administrationStore.getLatestStatusForEntity(
-                originalActionHash,
-                AdministrationEntity.Users
-              ),
+              getLatestStatusForEntity(originalActionHash, AdministrationEntity.Users),
               E.map((status) => {
                 const user = createUIUser(record, { status: status || undefined });
                 if (user) {
@@ -401,10 +406,7 @@ export const createUsersStore = (): E.Effect<
                         console.log('🔍 [refreshCurrentUser] Found user record, fetching status');
 
                         return pipe(
-                          administrationStore.getLatestStatusForEntity(
-                            links[0].target,
-                            AdministrationEntity.Users
-                          ),
+                          getLatestStatusForEntity(links[0].target, AdministrationEntity.Users),
                           E.provide(AdministrationServiceLive),
                           E.provide(CacheServiceLive),
                           E.provide(HolochainClientServiceLive),
@@ -545,10 +547,7 @@ export const createUsersStore = (): E.Effect<
                     E.flatMap((user) => {
                       if (!user) return E.succeed(null);
                       return pipe(
-                        administrationStore.getLatestStatusForEntity(
-                          link.target,
-                          AdministrationEntity.Users
-                        ),
+                        getLatestStatusForEntity(link.target, AdministrationEntity.Users),
                         E.map((status) => ({ ...user, status: status || undefined }) as UIUser)
                       );
                     })
@@ -690,6 +689,7 @@ export const createUsersStore = (): E.Effect<
 const usersStore: UsersStore = pipe(
   createUsersStore(),
   E.provide(UsersServiceLive),
+  E.provide(AdministrationServiceLive),
   E.provide(CacheServiceLive),
   E.provide(HolochainClientServiceLive),
   E.runSync

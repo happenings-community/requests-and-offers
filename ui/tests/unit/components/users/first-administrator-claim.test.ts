@@ -14,10 +14,10 @@ import {
   type UsersService
 } from '$lib/services/zomes/users.service';
 
-// The users store reads statuses through the administration store, imported at module level.
-vi.mock('$lib/stores/administration.store.svelte', () => ({
-  default: { getLatestStatusForEntity: vi.fn() }
-}));
+import {
+  AdministrationServiceTag,
+  type AdministrationService
+} from '$lib/services/zomes/administration.service';
 
 import { createUsersStore } from '$lib/stores/users.store.svelte';
 
@@ -125,6 +125,8 @@ describe('the users store claims the seat after the profile, only when asked', (
     E.runPromise(
       createUsersStore().pipe(
         E.provideService(UsersServiceTag, usersService),
+        // The users store reads statuses through the administration service; this path reads none.
+        E.provideService(AdministrationServiceTag, {} as AdministrationService),
         E.provide(CacheServiceLive),
         E.provideService(HolochainClientServiceTag, {
           callZome: vi.fn(),

@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, afterEach } from 'vitest';
+import { readFileSync, readdirSync } from 'node:fs';
 import {
   ROUTES,
   initializeCoordination,
@@ -11,7 +12,7 @@ import { storeEventBus } from '$lib/stores/storeEvents';
 /**
  * **Coordination initialises once, and a second call is a no-op** (Phase 1, PR 1.1).
  *
- * The root layout calls `initializeCoordination()` in an `$effect`. If a remount or a second
+ * The root layout calls `initializeCoordination()` at the top level of its script. If a remount or a second
  * caller subscribed the routes again, every cross-domain reaction would run twice per event,
  * which for the hREA reactions means two agents or two proposals for one emit.
  */
@@ -110,5 +111,45 @@ describe('store coordination', () => {
     init();
     expect(on).not.toHaveBeenCalled();
     on.mockRestore();
+  });
+});
+
+/**
+ * **The root layout initialises coordination before any child does.** A `$effect` or `onMount`
+ * in the layout runs after every child's own, so a child that emits synchronously in its
+ * effect would be missed. Mounting the real root layout needs the Holochain client and about
+ * fifty store and service modules, so this reads the source, as `seam/reach-person.test.ts`
+ * does for the layout's other wiring.
+ *
+ * **To make this go red:** wrap the call in `$effect(...)` or move it into `onMount`.
+ */
+describe('the root layout owns coordination', () => {
+  const layout = readFileSync('src/routes/+layout.svelte', 'utf8');
+  const call = layout.indexOf('onDestroy(initializeCoordination());');
+
+  it('calls it at the top level of its script and disposes it in onDestroy', () => {
+    expect(call).toBeGreaterThan(-1);
+    expect(layout).toMatch(/^ {2}onDestroy\(initializeCoordination\(\)\);$/m);
+  });
+
+  it('calls it before the layout registers any $effect or onMount', () => {
+    expect(call).toBeLessThan(layout.indexOf('$effect('));
+    expect(call).toBeLessThan(layout.indexOf('onMount('));
+  });
+
+  it('is the only caller in application code', () => {
+    const callers = (dir: string): string[] =>
+      readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
+        const path = `${dir}/${e.name}`;
+        if (e.isDirectory()) return callers(path);
+        return /\.(ts|svelte)$/.test(e.name) &&
+          /initializeCoordination\(/.test(readFileSync(path, 'utf8'))
+          ? [path]
+          : [];
+      });
+    expect(callers('src').sort()).toEqual([
+      'src/lib/stores/store-coordination.ts',
+      'src/routes/+layout.svelte'
+    ]);
   });
 });

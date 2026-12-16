@@ -32,6 +32,11 @@ let dispose: Unsubscribe | null = null;
 /**
  * Subscribes every route, once. Called from the root layout.
  *
+ * This module has a single owner: the root layout (`src/routes/+layout.svelte`), which calls it
+ * at the top level of its script so routes are subscribed before any child initialises. Any
+ * later caller gets the running disposer back, and its `bus` and `routes` arguments are
+ * ignored; the arguments exist for tests, which dispose first.
+ *
  * Idempotent: a second call while coordination is running subscribes nothing and returns the
  * same disposer, so a remounted layout or a second caller cannot double a reaction. The
  * disposer unsubscribes every route and lets a later call initialise again, for tests and HMR.

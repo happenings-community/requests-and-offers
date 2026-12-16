@@ -5,6 +5,11 @@ import {
   type OrganizationsService
 } from '$lib/services/zomes/organizations.service';
 import {
+  AdministrationServiceTag,
+  AdministrationServiceLive,
+  type AdministrationService
+} from '$lib/services/zomes/administration.service';
+import {
   CacheServiceTag,
   CacheServiceLive,
   type EntityCacheService
@@ -19,7 +24,7 @@ import {
   HolochainClientServiceTag,
   HolochainClientServiceLive
 } from '$lib/services/HolochainClientService.svelte';
-import administrationStore from '$lib/stores/administration.store.svelte';
+import { readLatestStatusForEntity } from '$lib/utils/latest-status';
 import { CACHE_EXPIRY } from '$lib/utils/constants';
 
 // Import standardized store helpers
@@ -170,6 +175,7 @@ const createUIOrganization = createUIEntityFromRecord<OrganizationInDHT, UIOrgan
 const createEnhancedUIOrganization = (
   record: Record,
   organizationsService: OrganizationsService,
+  administrationService: AdministrationService,
   originalActionHash: ActionHash
 ): E.Effect<UIOrganization | null, OrganizationError> => {
   return pipe(
@@ -180,7 +186,8 @@ const createEnhancedUIOrganization = (
     }),
     E.flatMap(({ members, coordinators, contacts }) => {
       return pipe(
-        administrationStore.getLatestStatusForEntity(
+        readLatestStatusForEntity(
+          administrationService,
           originalActionHash,
           AdministrationEntity.Organizations
         ),
@@ -257,10 +264,14 @@ const createEnhancedUIOrganization = (
 export const createOrganizationsStore = (): E.Effect<
   OrganizationsStore,
   never,
-  OrganizationsServiceTag | CacheServiceTag | HolochainClientServiceTag
+  OrganizationsServiceTag | CacheServiceTag | HolochainClientServiceTag | AdministrationServiceTag
 > =>
   E.gen(function* () {
     const organizationsService = yield* OrganizationsServiceTag;
+    // An organization's status is read through the administration service, not the
+    // administration store: administration depends on organizations, never the reverse
+    // (Phase 1, PR 1.7).
+    const administrationService = yield* AdministrationServiceTag;
     const cacheService = yield* CacheServiceTag;
 
     // ========================================================================
@@ -362,7 +373,12 @@ export const createOrganizationsStore = (): E.Effect<
                 : record.signed_action.hashed.hash;
 
             return pipe(
-              createEnhancedUIOrganization(record, organizationsService, trueOriginalHash),
+              createEnhancedUIOrganization(
+                record,
+                organizationsService,
+                administrationService,
+                trueOriginalHash
+              ),
               E.map((organization) => {
                 if (!organization) return null;
                 // Override with correct hashes (mirrors the user store fix from Issue #57)
@@ -450,7 +466,8 @@ export const createOrganizationsStore = (): E.Effect<
                     E.flatMap((organization) => {
                       if (!organization) return E.succeed(null);
                       return pipe(
-                        administrationStore.getLatestStatusForEntity(
+                        readLatestStatusForEntity(
+                          administrationService,
                           link.target,
                           AdministrationEntity.Organizations
                         ),
@@ -781,6 +798,7 @@ export const createOrganizationsStore = (): E.Effect<
 const organizationsStore: OrganizationsStore = pipe(
   createOrganizationsStore(),
   E.provide(OrganizationsServiceLive),
+  E.provide(AdministrationServiceLive),
   E.provide(CacheServiceLive),
   E.provide(HolochainClientServiceLive),
   E.runSync

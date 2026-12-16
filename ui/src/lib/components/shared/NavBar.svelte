@@ -357,7 +357,7 @@
         {#if showSetupHint}
           <!-- Red stays on the dot: elsewhere in the app red means danger. -->
           <span
-            class="pointer-events-none absolute inset-0 rounded-token ring-2 ring-white motion-safe:animate-pulse"
+            class="pointer-events-none absolute inset-0 ring-2 ring-white rounded-token motion-safe:animate-pulse"
             aria-hidden="true"
           ></span>
           <span
@@ -379,10 +379,11 @@
         />
       </div>
     {:else}
+      {@const [profileLink] = myProfileItems(usersStore.profileRead !== 'absent')}
       <a
-        href={paths.myProfileCreate()}
+        href={profileLink.href}
         class="variant-ringed-secondary btn border-2 px-4 py-2 text-sm text-white transition-colors hover:variant-filled-secondary"
-        >Create Profile</a
+        >{profileLink.label}</a
       >
     {/if}
   </div>

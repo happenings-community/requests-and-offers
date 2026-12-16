@@ -66,8 +66,21 @@ const userCacheLookup = (key: string): E.Effect<UIUser, CacheNotFoundError, neve
 // TYPE DEFINITIONS
 // ============================================================================
 
+/**
+ * What is known of the member's own profile. `currentUser` is null in three different cases,
+ * and only one of them means there is no profile:
+ *
+ * - `unread`: not read yet
+ * - `found`: `currentUser` holds it
+ * - `absent`: the read was answered, and this agent has no profile
+ * - `failed`: the read was not answered, so whether there is a profile is not known
+ */
+export type ProfileRead = 'unread' | 'found' | 'absent' | 'failed';
+
 export type UsersStore = {
   readonly currentUser: UIUser | null;
+  /** Only `absent` may offer to create a profile. */
+  readonly profileRead: ProfileRead;
   readonly acceptedUsers: UIUser[];
   readonly loading: boolean;
   readonly error: string | null;
@@ -162,6 +175,8 @@ export const createUsersStore = (): E.Effect<
     // STATE INITIALIZATION
     // ========================================================================
     let currentUser = $state<UIUser | null>(null);
+    // How the last read ended when it found no profile to hold; see `ProfileRead`.
+    let emptyRead = $state<Exclude<ProfileRead, 'found'>>('unread');
     const acceptedUsers: UIUser[] = $state([]);
     let loading: boolean = $state(false);
     let error: string | null = $state(null);
@@ -208,6 +223,7 @@ export const createUsersStore = (): E.Effect<
       E.runSync(cache.clear());
       acceptedUsers.length = 0;
       currentUser = null;
+      emptyRead = 'unread';
       setters.setError(null);
     };
 
@@ -320,6 +336,12 @@ export const createUsersStore = (): E.Effect<
         )
       )(setters);
 
+    // An answered "no profile" stands: a later read that fails says nothing against it, and
+    // must not take the form away from someone filling it in.
+    const markReadFailed = (): void => {
+      if (emptyRead !== 'absent') emptyRead = 'failed';
+    };
+
     const setCurrentUser = (user: UIUser): E.Effect<void, UserError> =>
       pipe(
         E.sync(() => {
@@ -371,6 +393,7 @@ export const createUsersStore = (): E.Effect<
               E.flatMap((appInfo) => {
                 if (!appInfo?.agent_pub_key) {
                   console.log('ℹ️ [refreshCurrentUser] No agent pub key found');
+                  markReadFailed();
                   return E.succeed(null);
                 }
 
@@ -382,6 +405,7 @@ export const createUsersStore = (): E.Effect<
                   E.flatMap((links) => {
                     if (links.length === 0) {
                       console.log('ℹ️ [refreshCurrentUser] No user links found');
+                      emptyRead = 'absent';
                       return E.succeed(null);
                     }
 
@@ -394,7 +418,9 @@ export const createUsersStore = (): E.Effect<
                       getLatestUser(links[0].target),
                       E.flatMap((user) => {
                         if (!user) {
+                          // The link says there is a profile; its record did not arrive.
                           console.log('ℹ️ [refreshCurrentUser] No user record found');
+                          emptyRead = 'failed';
                           return E.succeed(null);
                         }
 
@@ -439,6 +465,7 @@ export const createUsersStore = (): E.Effect<
               }),
               E.catchAll((error) => {
                 console.error('❌ [refreshCurrentUser] Error in refresh process:', error);
+                markReadFailed();
                 return E.fail(UserError.fromError(error, USER_CONTEXTS.GET_CURRENT_USER));
               })
             )
@@ -648,6 +675,9 @@ export const createUsersStore = (): E.Effect<
     return {
       get currentUser() {
         return currentUser;
+      },
+      get profileRead() {
+        return currentUser ? 'found' : emptyRead;
       },
       get acceptedUsers() {
         return acceptedUsers;

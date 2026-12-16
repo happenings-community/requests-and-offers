@@ -2,6 +2,7 @@
   import { pageTitle } from '$lib/utils/page-title';
   import usersStore from '$lib/stores/users.store.svelte';
   import NavButton from '$lib/components/shared/NavButton.svelte';
+  import ProfileUnreadNotice from '$lib/components/users/ProfileUnreadNotice.svelte';
   import UserProfile from '$lib/components/users/UserProfile.svelte';
   import { runEffect } from '$lib/utils/effect';
   import { paths } from '$lib/paths';
@@ -13,14 +14,10 @@
   async function fetchUserData() {
     try {
       await runEffect(usersStore.refreshCurrentUser());
-
-      if (!currentUser) {
-        error = 'No user profile found';
-        return;
-      }
     } catch (err) {
       console.error('Failed to fetch user data:', err);
-      error = 'Failed to load user data. Please try again later.';
+      // With no profile to show, the notice below says so and the app keeps trying.
+      if (currentUser) error = 'Failed to load user data. Please try again later.';
     }
   }
 
@@ -38,6 +35,8 @@
     <div class="alert variant-filled-error">
       <p>{error}</p>
     </div>
+  {:else if !currentUser && usersStore.profileRead !== 'absent'}
+    <ProfileUnreadNotice />
   {:else if !currentUser}
     <div class="flex flex-col items-center">
       <p class="mb-4 text-center text-xl">It looks like you don't have a user profile yet!</p>

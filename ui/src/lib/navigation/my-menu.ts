@@ -22,7 +22,11 @@ export const MY_MESSAGES: MyMenuItem = {
   description: 'Your conversations with other members'
 };
 
-/** Under your picture: your profile, or Create Profile until there is one. */
+/**
+ * Under your picture: your profile, or Create Profile until there is one. Pass false only
+ * when the profile is known to be absent (`usersStore.profileRead`): while it could not be
+ * read, the link is My Profile, whose page says so.
+ */
 export function myProfileItems(hasProfile: boolean): MyMenuItem[] {
   return [
     hasProfile

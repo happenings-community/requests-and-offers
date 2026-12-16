@@ -6,6 +6,7 @@
   import usersStore from '$lib/stores/users.store.svelte';
   import AlertModal from '$lib/components/shared/dialogs/AlertModal.svelte';
   import type { ModalComponent, ModalSettings } from '@skeletonlabs/skeleton';
+  import ProfileUnreadNotice from '$lib/components/users/ProfileUnreadNotice.svelte';
   import UserForm from '$lib/components/users/UserForm.svelte';
   import { runEffect } from '$lib/utils/effect';
   import type { UserInDHT } from '@/lib/schemas/users.schemas';
@@ -45,7 +46,9 @@
 </svelte:head>
 
 <section class="flex w-1/2 flex-col gap-10">
-  {#if !currentUser}
+  {#if !currentUser && usersStore.profileRead !== 'absent'}
+    <ProfileUnreadNotice />
+  {:else if !currentUser}
     <p class="mb-4 text-center text-xl">It looks like you don't have a profile yet !</p>
     <NavButton href={paths.myProfileCreate()}>Create Profile</NavButton>
   {:else}

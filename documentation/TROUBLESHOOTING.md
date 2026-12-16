@@ -243,6 +243,12 @@ export const store = createEntitiesStore(); // Module level
 
 ### Data Issues
 
+#### **Issue**: "Your profile hasn't loaded yet" after opening the app
+
+The app asked the network for your profile and got no answer, which is most likely just after a restart. It does not mean you have no profile.
+
+Leave the app open: it asks again every 15 seconds, when you come back to the window, and when your connection returns, and the profile appears without a reload. **Try now** asks at once. The app offers **Create Profile** only when the network answers that you have none (`usersStore.profileRead`).
+
 #### **Issue**: Holochain entries not appearing
 
 ```bash

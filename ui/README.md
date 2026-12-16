@@ -288,7 +288,7 @@ export function useErrorBoundary(config: ErrorBoundaryConfig) {
 ### Current Status
 
 - **✅ All 268 unit tests passing** with no unhandled Effect errors
-- **Unit Tests**: Vitest + @effect/vitest for Effect-TS testing
+- **Unit Tests**: Vitest, with Effect programs run through `Effect.runPromise`
 - **Integration Tests**: Component and store integration
 - **E2E Tests**: Playwright with Holochain integration
 

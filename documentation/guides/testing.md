@@ -7,7 +7,7 @@ Comprehensive testing strategy for the Requests & Offers application covering al
 ### Testing Stack
 
 - **Backend**: Rust unit tests + Sweettest multi-agent tests
-- **Frontend**: Vitest + @effect/vitest for Effect-TS testing
+- **Frontend**: Vitest, with Effect programs run through `Effect.runPromise`
 - **E2E**: Playwright with Holochain integration
 - **Coverage**: All 343 unit tests passing across 20 test files with no unhandled Effect errors
 

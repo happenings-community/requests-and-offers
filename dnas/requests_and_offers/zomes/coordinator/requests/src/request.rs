@@ -736,13 +736,24 @@ pub fn get_my_listings(user_hash: ActionHash) -> ExternResult<Vec<Record>> {
 #[hdk_extern]
 pub fn get_listed_requests(targets: Vec<ActionHash>) -> ExternResult<Vec<Record>> {
   let mut seen = std::collections::HashSet::new();
+  let mut latest_by_root: std::collections::HashMap<ActionHash, Option<ActionHash>> =
+    std::collections::HashMap::new();
   let get_input: Vec<GetInput> = targets
     .into_iter()
     .filter(|target| seen.insert(target.clone()))
     .filter(|target| {
-      latest_request_action_hash(resolve_chain_root(target.clone()))
-        .inspect_err(|err| warn!("Skipping request {target} under a service type: {err:?}"))
-        .is_ok_and(|latest| &latest == target)
+      // One chain read and one update-links read per listing, however many of its
+      // revisions the type links to; `None` records a chain that could not be read.
+      let root = resolve_chain_root(target.clone());
+      latest_by_root
+        .entry(root.clone())
+        .or_insert_with(|| {
+          latest_request_action_hash(root)
+            .inspect_err(|err| warn!("Skipping request {target} under a service type: {err:?}"))
+            .ok()
+        })
+        .as_ref()
+        .is_some_and(|latest| latest == target)
     })
     .map(|target| GetInput::new(target.into(), GetOptions::default()))
     .collect();

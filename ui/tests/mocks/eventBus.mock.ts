@@ -74,8 +74,11 @@ export const createMockEventBusService = (): MockEventBusService<StoreEvents> =>
   // Create the service with testing utilities
   return {
     emit: emitMock,
-    on: onMock,
-    off: offMock,
+    // Vitest 4's `Mock<T>` exposes `(...args: Parameters<T>) => ReturnType<T>`, which drops
+    // the generic link between `K` and the handler's payload, so the generic service
+    // signature is restored here. The implementations above are already typed against it.
+    on: onMock as EventBusService<StoreEvents>['on'],
+    off: offMock as EventBusService<StoreEvents>['off'],
     __getEmittedEvents: () => emittedEvents,
     __getListeners: () => listeners,
     __clearEmittedEvents: () => {

@@ -24,6 +24,7 @@
   import ErrorDisplay from '$lib/components/shared/ErrorDisplay.svelte';
   import { paths } from '$lib/paths';
   import { cleanReason } from '$lib/utils/admin-contacts';
+  import { hashesEqual } from '$lib/utils/hash-label';
 
   type Props = {
     entity: UIUser | UIOrganization;
@@ -79,7 +80,7 @@
       console.log('Debug ActionBar - User status update event received:', event);
       if (
         entityType === AdministrationEntity.Users &&
-        event.user.original_action_hash === entity.original_action_hash
+        hashesEqual(event.user.original_action_hash, entity.original_action_hash)
       ) {
         console.log('Debug ActionBar - Refreshing status for current user');
         loadStatusRecord();
@@ -90,7 +91,7 @@
       console.log('Debug ActionBar - Organization status update event received:', event);
       if (
         entityType === AdministrationEntity.Organizations &&
-        event.organization.original_action_hash === entity.original_action_hash
+        hashesEqual(event.organization.original_action_hash, entity.original_action_hash)
       ) {
         console.log('Debug ActionBar - Refreshing status for current organization');
         loadStatusRecord();

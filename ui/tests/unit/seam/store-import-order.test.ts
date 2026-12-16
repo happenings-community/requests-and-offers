@@ -122,3 +122,31 @@ describe('store import order: administration and users', () => {
     FRESH_GRAPH_TIMEOUT
   );
 });
+
+describe('users does not import administration', () => {
+  /**
+   * **The order test above cannot see the cycle by itself:** it passes on the code that has
+   * the cycle too. This one asks the question directly. `administration.store` is replaced by
+   * a module that throws when anything evaluates it, and `users.store` must still import.
+   *
+   * **To make this go red:** import `administration.store.svelte` anywhere in `users.store`'s
+   * import graph (on `dev` before this change, it did: `getLatestStatusForEntity` was read
+   * from the administration store).
+   */
+  it(
+    'imports with the administration store unavailable',
+    async () => {
+      vi.resetModules();
+      vi.doMock('$lib/stores/administration.store.svelte', () => {
+        throw new Error('users.store imported administration.store');
+      });
+      try {
+        await expect(import('$lib/stores/users.store.svelte')).resolves.toBeDefined();
+      } finally {
+        vi.doUnmock('$lib/stores/administration.store.svelte');
+        vi.resetModules();
+      }
+    },
+    FRESH_GRAPH_TIMEOUT
+  );
+});

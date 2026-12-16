@@ -51,7 +51,6 @@ const ERROR_CONTEXTS = {
   CHECK_ADMINISTRATOR: 'Failed to check administrator status',
   GET_ADMINISTRATORS: 'Failed to get administrators',
   CREATE_STATUS: 'Failed to create status',
-  GET_STATUS: 'Failed to get status',
   UPDATE_STATUS: 'Failed to update status',
   GET_STATUS_REVISIONS: 'Failed to get status revisions',
   APPROVE_USER: 'Failed to approve user',

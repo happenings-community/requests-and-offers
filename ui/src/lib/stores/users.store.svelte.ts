@@ -407,7 +407,6 @@ export const createUsersStore = (): E.Effect<
 
                         return pipe(
                           getLatestStatusForEntity(links[0].target, AdministrationEntity.Users),
-                          E.provide(AdministrationServiceLive),
                           E.provide(CacheServiceLive),
                           E.provide(HolochainClientServiceLive),
                           E.map((status) => {

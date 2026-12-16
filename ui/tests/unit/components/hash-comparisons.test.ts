@@ -113,6 +113,23 @@ describe('ActionBar refreshes its status when the event names its entity by byte
   });
 });
 
+describe('ActionBar logs nothing on a status event', () => {
+  it('neither the event nor the status reaches the console', async () => {
+    const log = vi.spyOn(console, 'log');
+    const entity = { user_type: 'creator', original_action_hash: hash(7) };
+    render(ActionBar as never, { props: { entity } as never });
+    await settle();
+
+    storeEventBus.emit('user:status:updated', {
+      user: { original_action_hash: hash(7) }
+    } as never);
+    await settle();
+
+    expect(reads.statusCalls).toBe(2);
+    expect(log).not.toHaveBeenCalled();
+  });
+});
+
 describe('the profile page knows whose profile it shows', () => {
   it('is the current user when the hash holds the same bytes as the current user, not the same array', async () => {
     reads.currentUser = { original_action_hash: hash(5) };

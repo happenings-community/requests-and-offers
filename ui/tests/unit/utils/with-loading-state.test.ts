@@ -87,4 +87,30 @@ describe('withLoadingState', () => {
 
     expect(state.loading).toBe(false);
   });
+
+  it('lowers the flag when the operation dies with a defect', async () => {
+    const { state, setters } = flags();
+
+    const exit = await E.runPromiseExit(
+      withLoadingState(() => E.die(new Error('boom')) as E.Effect<string, never>)(setters)
+    );
+
+    expect(Exit.isFailure(exit)).toBe(true);
+    expect(state.loading).toBe(false);
+    // A defect is not a typed failure: nothing is reported as the store's error message.
+    expect(state.error).toBeNull();
+  });
+
+  it('lowers the flag once, after the operation, on every way it can end', async () => {
+    const outcomes: Array<[string, E.Effect<string, Error>]> = [
+      ['success', E.succeed('ok')],
+      ['failure', E.fail(new Error('refused'))],
+      ['defect', E.die(new Error('boom')) as E.Effect<string, Error>]
+    ];
+    for (const [, operation] of outcomes) {
+      const { state, setters } = flags();
+      await E.runPromiseExit(withLoadingState(() => operation)(setters));
+      expect(state.sets).toEqual([true, false]);
+    }
+  });
 });

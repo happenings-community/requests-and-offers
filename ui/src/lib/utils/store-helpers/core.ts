@@ -39,16 +39,13 @@ export const withLoadingState: OperationWrapper =
         setters.setError(null);
       }),
       E.flatMap(() => operation()),
-      E.tap(() => E.sync(() => setters.setLoading(false))),
       E.tapError((error) =>
-        E.sync(() => {
-          setters.setLoading(false);
-          setters.setError(error instanceof Error ? error.message : String(error));
-        })
+        E.sync(() => setters.setError(error instanceof Error ? error.message : String(error)))
       ),
-      // A fetch a component interrupts (its task goes away with it) ends here too, and the flag
-      // must come down with it: anything that waits for `loading` to be false would wait forever.
-      E.onInterrupt(() => E.sync(() => setters.setLoading(false)))
+      // The flag comes down in one place that covers every way the operation can end: success,
+      // failure, interruption (a component's task goes away with it) and a defect. Anything that
+      // waits for `loading` to be false would otherwise wait forever.
+      E.ensuring(E.sync(() => setters.setLoading(false)))
     );
 
 // ============================================================================

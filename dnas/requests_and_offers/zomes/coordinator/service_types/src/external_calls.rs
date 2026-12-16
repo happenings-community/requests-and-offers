@@ -29,3 +29,13 @@ pub fn check_if_entity_is_accepted(
 
   external_local_call("check_if_entity_is_accepted", "administration", input)
 }
+
+/// The listed requests among a service type's link targets (`requests::get_listed_requests`).
+pub fn get_listed_requests(targets: Vec<ActionHash>) -> ExternResult<Vec<Record>> {
+  external_local_call("get_listed_requests", "requests", targets)
+}
+
+/// The listed offers among a service type's link targets (`offers::get_listed_offers`).
+pub fn get_listed_offers(targets: Vec<ActionHash>) -> ExternResult<Vec<Record>> {
+  external_local_call("get_listed_offers", "offers", targets)
+}

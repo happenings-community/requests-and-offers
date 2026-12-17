@@ -5,13 +5,14 @@
   import { goto } from '$app/navigation';
   import OrganizationsTable from '$lib/components/organizations/OrganizationsTable.svelte';
   import OrganizationFilterControls from '$lib/components/organizations/OrganizationFilterControls.svelte';
-  import { useOrganizationsManagement } from '$lib/composables';
+  import { useOrganizationsManagement, useCoordinatorNames } from '$lib/composables';
   import usersStore from '$lib/stores/users.store.svelte';
   import { runEffect } from '$lib/utils/effect';
   import { ConicGradient, type ConicStop } from '@skeletonlabs/skeleton';
   import { paths } from '$lib/paths';
 
   const management = useOrganizationsManagement({ filter: 'accepted' });
+  const coordinators = useCoordinatorNames(() => management.organizations);
   const { currentUser } = $derived(usersStore);
 
   // State for search-filtered results
@@ -78,7 +79,10 @@
     />
 
     {#if searchFilteredOrganizations.length > 0}
-      <OrganizationsTable organizations={searchFilteredOrganizations} />
+      <OrganizationsTable
+        organizations={searchFilteredOrganizations}
+        coordinatorsOf={coordinators.of}
+      />
     {:else if management.organizations.length === 0}
       <p class="text-surface-500">No organizations found.</p>
     {:else}

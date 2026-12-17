@@ -41,7 +41,7 @@ The `add_administrator` function in the `administration` coordinator zome writes
 
 ```rust
 // administration::grants.rs — simplified
-if let Some(grant) = can_local(&me, &Ability::Grant(Role::Admin), &None)? {
+if let Some(grant) = can_local_strict(&me, &Ability::Grant(Role::Admin), &None)? {
     return Ok(Authority::Grant(grant));           // an existing administrator
 }
 let bootstrap = !progenitor_configured && live_administrators()?.is_empty();

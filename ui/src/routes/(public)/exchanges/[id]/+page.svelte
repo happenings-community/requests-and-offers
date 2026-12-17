@@ -347,6 +347,10 @@
                 >{fill(S.commentCount, { count: details.comment.length })}</span
               >
             </label>
+            <p class="text-sm text-surface-500" data-testid="review-visibility">
+              Your review shows on this exchange's page, beside theirs. Any member who opens the
+              exchange can read it.
+            </p>
             {#if details.rating > 0 && details.rating <= 2}
               <p class="text-sm text-warning-600">
                 A low rating is recorded against the exchange. Stewarding, where this opens a
@@ -364,7 +368,10 @@
             exchange.provider_done?.created_at ?? 0,
             exchange.receiver_done?.created_at ?? 0
           )}
-          <p>Completed {formatWhen(done)} and reviewed by both of you.</p>
+          {@const doneOn = formatWhen(done)}
+          <p data-testid="exchange-fulfilled">
+            The exchange with {other?.name ?? 'them'} has been fulfilled and reviewed ({doneOn}).
+          </p>
         {/if}
       </div>
     {/if}

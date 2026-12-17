@@ -348,8 +348,7 @@
               >
             </label>
             <p class="text-sm text-surface-500" data-testid="review-visibility">
-              Your review shows on this exchange's page, beside theirs. Any member who opens the
-              exchange can read it.
+              {S.reviewVisibility}
             </p>
             {#if details.rating > 0 && details.rating <= 2}
               <p class="text-sm text-warning-600">
@@ -370,7 +369,7 @@
           )}
           {@const doneOn = formatWhen(done)}
           <p data-testid="exchange-fulfilled">
-            The exchange with {other?.name ?? 'them'} has been fulfilled and reviewed ({doneOn}).
+            {fill(S.fulfilledReviewed, { name: other?.name ?? 'them', date: doneOn })}
           </p>
         {/if}
       </div>

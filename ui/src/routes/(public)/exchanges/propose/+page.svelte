@@ -374,7 +374,7 @@
 </script>
 
 <svelte:head>
-  <title>{pageTitle('Create a proposal')}</title>
+  <title>{pageTitle(S.listing.makeProposal)}</title>
 </svelte:head>
 
 <section class="container mx-auto max-w-reading space-y-6 p-4">
@@ -404,7 +404,7 @@
   {:else}
     <header class="space-y-1">
       <h1 class="h2 leading-snug">
-        Create a proposal
+        {S.listing.makeProposal}
         <span class="text-xl font-normal" data-testid="proposal-for"
           >for <span class="font-semibold">{listing.title}</span>, with {otherName}</span
         >

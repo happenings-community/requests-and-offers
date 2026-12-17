@@ -339,7 +339,11 @@
                 class="anchor font-semibold"
                 href={paths.userProfile(creator.original_action_hash!)}
                 >{formatUserName(creator.name)}</a
-              >{#if organization}, for <span class="font-semibold">{organization.name}</span>{/if}
+              >{#if organization}, for <a
+                  class="anchor font-semibold"
+                  href={paths.organizationDetail(organization.original_action_hash)}
+                  data-testid="listing-for-organization">{organization.name}</a
+                >{/if}
             </p>
           {/if}
           <MarkdownRenderer

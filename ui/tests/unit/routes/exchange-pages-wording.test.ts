@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { EXCHANGE_STRINGS } from '$lib/strings/exchanges.strings';
 
 /**
  * Wording and layout from Anita's design review of the exchange screens (December 2026).
@@ -22,7 +23,10 @@ describe('the exchange page', () => {
     const at = markup.indexOf('data-testid="exchange-fulfilled"');
     expect(at).toBeGreaterThan(-1);
     expect(words(markup, at, 200)).toContain(
-      "The exchange with {other?.name ?? 'them'} has been fulfilled and reviewed ({doneOn})."
+      "{fill(S.fulfilledReviewed, { name: other?.name ?? 'them', date: doneOn })}"
+    );
+    expect(EXCHANGE_STRINGS.detail.fulfilledReviewed).toBe(
+      'The exchange with {name} has been fulfilled and reviewed ({date}).'
     );
     expect(markup).not.toContain('reviewed by both of you');
   });
@@ -32,7 +36,8 @@ describe('the exchange page', () => {
     const submit = markup.indexOf('Submit review');
     expect(note).toBeGreaterThan(-1);
     expect(note).toBeLessThan(submit);
-    expect(words(markup, note, 300)).toContain(
+    expect(words(markup, note, 300)).toContain('{S.reviewVisibility}');
+    expect(EXCHANGE_STRINGS.detail.reviewVisibility).toBe(
       "Your review shows on this exchange's page, beside theirs. Any member who opens the exchange can read it."
     );
   });
@@ -47,7 +52,9 @@ describe('the propose page', () => {
     const heading = markup.indexOf('<h1 class="h2 leading-snug">');
     const forLine = markup.indexOf('data-testid="proposal-for"');
     const end = markup.indexOf('</h1>', heading);
-    expect(words(markup, heading, 80)).toContain('<h1 class="h2 leading-snug"> Create a proposal');
+    expect(words(markup, heading, 80)).toContain(
+      '<h1 class="h2 leading-snug"> {S.listing.makeProposal}'
+    );
     expect(forLine).toBeGreaterThan(heading);
     expect(forLine).toBeLessThan(end);
     expect(words(markup, forLine, 200)).toContain(

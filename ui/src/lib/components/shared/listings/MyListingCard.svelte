@@ -20,7 +20,7 @@
    * One of my listings, as the design system's managed listing card (#344):
    * type, status and how it is delivered; title and description; service
    * types; View, Edit, Archive and Delete. The "N interested" chip opens the
-   * card to show who is interested, with Send a proposal or where the exchange
+   * card to show who is interested, with Create a proposal or where the exchange
    * on their interest stands.
    */
   let { item, onChanged }: { item: MyListing; onChanged: () => void } = $props();

@@ -77,7 +77,7 @@
                 <div class="line-clamp-1 text-xs text-surface-400">
                   {stripMarkdown(organization.description)}
                 </div>
-                {@render coordinatedBy(organization, 'text-xs')}
+                {@render coordinatedBy(organization, 'text-xs text-surface-400')}
                 <!-- Show members and email inline on smaller screens where those columns are hidden -->
                 <div class="flex gap-2 text-xs text-surface-400 xl:hidden">
                   <span>{organization.members.length} members</span>
@@ -121,7 +121,7 @@
               <p class="line-clamp-1 text-xs opacity-80">
                 {stripMarkdown(organization.description)}
               </p>
-              {@render coordinatedBy(organization, 'text-xs')}
+              {@render coordinatedBy(organization, 'text-xs opacity-80')}
               <div class="mt-1 flex gap-3 text-xs">
                 <span>{organization.members.length} members</span>
                 {#if organization.email}

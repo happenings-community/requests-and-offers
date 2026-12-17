@@ -136,7 +136,15 @@ export const EXCHANGE_STRINGS = {
     /** The comment box under a review: the limit is said once, by the counter. */
     commentLabel: 'Comment',
     commentCount: '{count}/200 characters',
-    review: "{name}'s review"
+    review: "{name}'s review",
+    /**
+     * Said before Submit review, and true of the zome: `Review` is a public entry and
+     * `get_exchange` has no access check (#661).
+     */
+    reviewVisibility:
+      "Your review shows on this exchange's page, beside theirs. Any member who opens the exchange can read it.",
+    /** Anita's wording for a finished exchange (#661). */
+    fulfilledReviewed: 'The exchange with {name} has been fulfilled and reviewed ({date}).'
   },
 
   /**

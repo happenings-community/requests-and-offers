@@ -27,6 +27,7 @@
   import MarkdownRenderer from '$lib/components/shared/MarkdownRenderer.svelte';
   import { stripMarkdown } from '$lib/utils/markdown';
   import { paths } from '$lib/paths';
+  import { formatUserName } from '$lib/schemas/users.schemas';
 
   const toastStore = getToastStore();
   const modalStore = getModalStore();
@@ -338,6 +339,16 @@
               {request.status}
             </span>
           </h1>
+          {#if creator}
+            <p class="mb-4 text-lg" data-testid="listing-by">
+              Requested by
+              <a
+                class="anchor font-semibold"
+                href={paths.userProfile(creator.original_action_hash!)}
+                >{formatUserName(creator.name)}</a
+              >{#if organization}, for <span class="font-semibold">{organization.name}</span>{/if}
+            </p>
+          {/if}
           <MarkdownRenderer
             content={request.description || 'No description provided.'}
             class="text-lg text-surface-600 dark:text-surface-400"
@@ -362,7 +373,7 @@
 
         <!-- Medium of Exchange -->
         <section class="mb-6">
-          <h3 class="h4 mb-3 font-semibold">Medium of Exchange</h3>
+          <h3 class="h4 mb-3 font-semibold">Preferred mediums of exchange</h3>
           {#if request.medium_of_exchange_hashes && request.medium_of_exchange_hashes.length > 0}
             <div class="flex flex-wrap gap-2">
               {#each request.medium_of_exchange_hashes as mediumHash}

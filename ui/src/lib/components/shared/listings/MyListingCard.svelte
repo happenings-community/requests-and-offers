@@ -13,6 +13,7 @@
   import type { ConfirmModalMeta } from '$lib/types/ui';
   import type { MyListing } from '$lib/utils/my-listings';
   import { paths } from '$lib/paths';
+  import { EXCHANGE_STRINGS as S } from '$lib/strings/exchanges.strings';
   import { getFirstContact } from '$lib/extensions/first-contact';
 
   /**
@@ -175,13 +176,13 @@
               <FirstContact
                 kind="proposal"
                 href={interest.hrefFor(person)}
-                label="Send a proposal"
+                label={S.listing.makeProposal}
                 name={who?.name}
                 classes="variant-filled-primary btn btn-sm ml-auto"
               />
             {:else}
               <a class="variant-filled-primary btn btn-sm ml-auto" href={interest.hrefFor(person)}
-                >Send a proposal</a
+                >{S.listing.makeProposal}</a
               >
             {/if}
           {/if}

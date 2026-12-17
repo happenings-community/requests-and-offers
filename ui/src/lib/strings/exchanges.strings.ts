@@ -32,7 +32,7 @@ export const EXCHANGE_STRINGS = {
      */
     continueProposal: 'Continue your proposal',
     /** The way from a listing to a proposal, which is where an exchange begins. */
-    makeProposal: 'Make a proposal',
+    makeProposal: 'Create a proposal',
     /**
      * Says what showing interest did, because nothing else on the page moves when it
      * happens: the member stays on the listing, so the page has to tell them it worked and

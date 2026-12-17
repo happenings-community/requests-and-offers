@@ -6,15 +6,19 @@
   import { ConicGradient, type ConicStop } from '@skeletonlabs/skeleton';
   import { useEffectTask } from '$lib/composables/ui/useEffectTask.svelte';
   import type { AdministrationError } from '$lib/errors/administration.errors';
+  import { Option } from 'effect';
   import { onMount, onDestroy } from 'svelte';
   import { paths } from '$lib/paths';
 
   const { allOrganizationsStatusesHistory } = $derived(administrationStore);
-  let isLoading = $state(true);
 
   // The fetch is a fiber this page owns: leaving the page interrupts it, and a refetch
   // replaces one still in flight.
   const historyTask = useEffectTask<void, AdministrationError>();
+
+  // The spinner shows until the first fetch has an outcome, not just until it has started.
+  // A refetch after a status change keeps the table on screen rather than blanking it.
+  const isLoading = $derived(Option.isNone(historyTask.exit));
 
   let unsubscribeOrgStatus: (() => void) | null = null;
 
@@ -35,7 +39,6 @@
     });
 
     loadStatusHistory();
-    isLoading = false;
   });
 
   onDestroy(() => {

@@ -29,12 +29,16 @@ const pendingFetch = (name: string) => {
   );
 };
 
+/** When true, the next organizations fetch completes at once instead of hanging. */
+let organizationsFetchCompletes = false;
+
 vi.mock('$lib/stores/administration.store.svelte', () => ({
   default: {
     allUsersStatusesHistory: [],
     allOrganizationsStatusesHistory: [],
     fetchAllUsersStatusHistory: () => pendingFetch('users'),
-    fetchAllOrganizationsStatusHistory: () => pendingFetch('organizations')
+    fetchAllOrganizationsStatusHistory: () =>
+      organizationsFetchCompletes ? E.void : pendingFetch('organizations')
   }
 }));
 vi.mock('$lib/components/shared/status/StatusTable.svelte', async () => ({
@@ -57,6 +61,7 @@ const settle = async () => {
 beforeEach(() => {
   cleanup();
   started.length = 0;
+  organizationsFetchCompletes = false;
   storeEventBus.clearAll();
   vi.spyOn(console, 'log').mockImplementation(() => undefined);
 });
@@ -129,5 +134,35 @@ describe('the organizations status-history page', () => {
     expect(started.map((s) => s.name)).toEqual(['organizations', 'organizations']);
     expect(started[0].interrupted).toBe(true);
     expect(started[1].interrupted).toBe(false);
+  });
+});
+
+describe('the organizations page loading indicator follows the fetch', () => {
+  it('shows the spinner while the first fetch is still running', async () => {
+    const { queryByText } = render(OrganizationsHistoryPage);
+    await settle();
+    expect(queryByText('Loading status history...')).not.toBeNull();
+  });
+
+  it('hides the spinner once the first fetch has finished', async () => {
+    organizationsFetchCompletes = true;
+    const { queryByText } = render(OrganizationsHistoryPage);
+    await settle();
+    expect(queryByText('Loading status history...')).toBeNull();
+  });
+});
+
+describe('the users status-history page writes nothing to the console', () => {
+  it('logs nothing on mount, on a status change, or on leaving', async () => {
+    const log = vi.mocked(console.log);
+    log.mockClear();
+    const { unmount } = render(UsersHistoryPage);
+    await settle();
+    storeEventBus.emit('user:status:updated', { user: {} as never });
+    storeEventBus.emit('organization:status:updated', { organization: {} as never });
+    await settle();
+    unmount();
+    await settle();
+    expect(log).not.toHaveBeenCalled();
   });
 });

@@ -30,7 +30,14 @@ describe.each([
 
   it('names the organisation on the same line when the listing has one', () => {
     const by = markup.indexOf(byWords);
-    expect(markup.slice(by, by + 400)).toMatch(/\{#if organization\}, for .*organization\.name/s);
+    expect(markup.slice(by, by + 600)).toMatch(/\{#if organization\}, for .*organization\.name/s);
+  });
+
+  it("links the organisation's name to its page", () => {
+    const by = markup.indexOf(byWords);
+    expect(markup.slice(by, by + 600)).toMatch(
+      /, for <a[^>]*href=\{paths\.organizationDetail\(organization\.original_action_hash\)\}[^>]*>\{organization\.name\}<\/a/s
+    );
   });
 
   it('heads the mediums "Preferred mediums of exchange"', () => {
@@ -51,5 +58,20 @@ describe('every way into the proposal form says Create a proposal', () => {
   ])('%s has no hand-written proposal wording left', (path) => {
     const markup = markupOf(path);
     expect(markup).not.toMatch(/Send a proposal|Make a proposal/);
+  });
+  it('the proposal page reads its title and heading from the one string', () => {
+    const source = readFileSync(
+      resolve(process.cwd(), 'src/routes/(public)/exchanges/propose/+page.svelte'),
+      'utf8'
+    );
+    expect(source).toContain('pageTitle(S.listing.makeProposal)');
+    expect(source).not.toMatch(/Create a proposal|Make a proposal/);
+  });
+
+  it("the conversation's hint names the same button", async () => {
+    const { MESSAGING_STRINGS } = await import('$lib/strings/messaging.strings');
+    expect(MESSAGING_STRINGS.proposal.hint).toBe(
+      "When you've agreed new terms, use Create a proposal below."
+    );
   });
 });

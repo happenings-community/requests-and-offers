@@ -10,13 +10,14 @@ import { Effect as E } from 'effect';
  * coordinates each organization, and the create form says what happens after submitting.
  */
 
-const reads = vi.hoisted(() => ({ asked: [] as string[] }));
+const reads = vi.hoisted(() => ({ asked: [] as string[], failOnce: new Set<number>() }));
 const hash = (fill: number) => new Uint8Array(39).fill(fill);
 
 vi.mock('$lib/stores/users.store.svelte', () => ({
   default: {
     getUserByActionHash: (h: Uint8Array) => {
       reads.asked.push(String(h[0]));
+      if (reads.failOnce.delete(h[0])) return E.fail(new Error('no answer yet'));
       if (h[0] === 1) return E.succeed({ name: 'Amara Okonkwo' });
       if (h[0] === 2) return E.succeed({ name: 'Priya Raman' });
       if (h[0] === 3) return E.succeed({ name: 'Nadia .' });
@@ -55,6 +56,7 @@ const settle = async () => {
 beforeEach(() => {
   cleanup();
   reads.asked.length = 0;
+  reads.failOnce.clear();
 });
 
 describe('useCoordinatorNames', () => {
@@ -83,6 +85,25 @@ describe('useCoordinatorNames', () => {
     });
     await settle();
     expect(screen.getByTestId('names').textContent).toBe('Nadia');
+  });
+
+  it('asks again for a coordinator whose read failed, the next time the list changes', async () => {
+    reads.failOnce.add(2);
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+    const view = render(Host, {
+      props: { organizations: [org('Open Tech Coop', [hash(2)])], onNames: () => undefined }
+    });
+    await settle();
+    expect(screen.getByTestId('names').textContent).toBe('');
+
+    await view.rerender({
+      organizations: [org('Open Tech Coop', [hash(2)]), org('hAppenings CIC', [hash(1)])],
+      onNames: () => undefined
+    });
+    await settle();
+    expect(screen.getAllByTestId('names')[0].textContent).toBe('Priya Raman');
+    expect(reads.asked.filter((n) => n === '2')).toHaveLength(2);
+    errors.mockRestore();
   });
 });
 

@@ -10,8 +10,10 @@ import type { UIOrganization } from '$lib/types/ui';
  * coordinates each one (Anita's design review, December 2026).
  *
  * Each coordinator is read once, by `getUserByActionHash`, which the users store caches; a
- * coordinator already asked for is never asked for again, so a list read twice costs nothing
- * more. A coordinator whose profile cannot be read is left out rather than shown as unknown.
+ * coordinator already named is never asked for again, so a list read twice costs nothing
+ * more. A coordinator whose profile cannot be read is left out rather than shown as unknown,
+ * and is asked for again the next time the list changes: a read that fails, or finds
+ * nothing, is often a record that has not reached this conductor yet (#646).
  *
  * Call it during component initialisation, like any rune-based composable.
  */
@@ -29,8 +31,12 @@ export function useCoordinatorNames(organizations: () => UIOrganization[]) {
         runEffect(usersStore.getUserByActionHash(hash))
           .then((user) => {
             if (user?.name) names[key] = formatUserName(user.name);
+            else asked.delete(key);
           })
-          .catch((error) => console.error('Failed to read an organization coordinator:', error));
+          .catch((error) => {
+            asked.delete(key);
+            console.error('Failed to read an organization coordinator:', error);
+          });
       }
     });
   });

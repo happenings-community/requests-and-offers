@@ -6,7 +6,7 @@
   import { ConicGradient, type ConicStop } from '@skeletonlabs/skeleton';
   import { useEffectTask } from '$lib/composables/ui/useEffectTask.svelte';
   import type { AdministrationError } from '$lib/errors/administration.errors';
-  import { Option } from 'effect';
+  import { Exit, Option } from 'effect';
   import { onMount, onDestroy } from 'svelte';
   import { paths } from '$lib/paths';
 
@@ -19,6 +19,14 @@
   // The spinner shows until the first fetch has an outcome, not just until it has started.
   // A refetch after a status change keeps the table on screen rather than blanking it.
   const isLoading = $derived(Option.isNone(historyTask.exit));
+
+  // A fetch that failed says so, rather than showing an empty table that reads as "no
+  // history" (#654). Interrupted runs are not failures the reader needs to hear about.
+  const failed = $derived(
+    Option.isSome(historyTask.exit) &&
+      Exit.isFailure(historyTask.exit.value) &&
+      !Exit.isInterrupted(historyTask.exit.value)
+  );
 
   let unsubscribeOrgStatus: (() => void) | null = null;
 
@@ -63,6 +71,18 @@
     <div class="flex items-center justify-center gap-2">
       <ConicGradient stops={conicStops} spin />
       <p>Loading status history...</p>
+    </div>
+  {:else if failed}
+    <div class="alert variant-filled-error" data-testid="history-failed">
+      <span class="text-white"
+        >The status history could not be read. It may not have reached this device yet.</span
+      >
+      <button
+        class="variant-filled btn btn-sm"
+        onclick={loadStatusHistory}
+        disabled={historyTask.running}
+        >{historyTask.running ? 'Trying again...' : 'Try again'}</button
+      >
     </div>
   {:else}
     <StatusTable statusHistory={allOrganizationsStatusesHistory} />

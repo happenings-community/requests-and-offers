@@ -31,14 +31,24 @@ const pendingFetch = (name: string) => {
 
 /** When true, the next organizations fetch completes at once instead of hanging. */
 let organizationsFetchCompletes = false;
+/** How the next fetches end, taken in order; when empty, a fetch hangs (`pendingFetch`). */
+const nextUsers: Array<'done' | 'fail'> = [];
+const nextOrganizations: Array<'done' | 'fail'> = [];
+
+const scripted = (queue: Array<'done' | 'fail'>, name: string) => {
+  const next = queue.shift();
+  if (next === 'done') return E.void;
+  if (next === 'fail') return E.fail(new Error('no answer yet'));
+  return pendingFetch(name);
+};
 
 vi.mock('$lib/stores/administration.store.svelte', () => ({
   default: {
     allUsersStatusesHistory: [],
     allOrganizationsStatusesHistory: [],
-    fetchAllUsersStatusHistory: () => pendingFetch('users'),
+    fetchAllUsersStatusHistory: () => scripted(nextUsers, 'users'),
     fetchAllOrganizationsStatusHistory: () =>
-      organizationsFetchCompletes ? E.void : pendingFetch('organizations')
+      organizationsFetchCompletes ? E.void : scripted(nextOrganizations, 'organizations')
   }
 }));
 vi.mock('$lib/components/shared/status/StatusTable.svelte', async () => ({
@@ -62,6 +72,8 @@ beforeEach(() => {
   cleanup();
   started.length = 0;
   organizationsFetchCompletes = false;
+  nextUsers.length = 0;
+  nextOrganizations.length = 0;
   storeEventBus.clearAll();
   vi.spyOn(console, 'log').mockImplementation(() => undefined);
 });
@@ -165,4 +177,63 @@ describe('the users status-history page writes nothing to the console', () => {
     await settle();
     expect(log).not.toHaveBeenCalled();
   });
+});
+
+describe('a failed fetch says so, instead of an empty table that reads as no history', () => {
+  it.each([
+    ['organizations', () => nextOrganizations, () => OrganizationsHistoryPage],
+    ['users', () => nextUsers, () => UsersHistoryPage]
+  ] as const)('on the %s page, with a way to try again', async (_kind, queue, page) => {
+    queue().push('fail', 'done');
+    const { queryByTestId, getByRole, queryByText } = render(page());
+    await settle();
+    expect(queryByText('Loading status history...')).toBeNull();
+    expect(queryByTestId('history-failed')).not.toBeNull();
+
+    getByRole('button', { name: 'Try again' }).click();
+    await settle();
+    expect(queryByTestId('history-failed')).toBeNull();
+  });
+});
+
+describe('the users page loading indicator follows the fetch', () => {
+  it('shows the spinner while the first fetch is still running', async () => {
+    const { queryByText } = render(UsersHistoryPage);
+    await settle();
+    expect(queryByText('Loading status history...')).not.toBeNull();
+  });
+
+  it('hides the spinner once the first fetch has finished', async () => {
+    nextUsers.push('done');
+    const { queryByText } = render(UsersHistoryPage);
+    await settle();
+    expect(queryByText('Loading status history...')).toBeNull();
+  });
+});
+
+describe('a refetch keeps the table on screen', () => {
+  it.each([
+    [
+      'organizations',
+      () => nextOrganizations,
+      () => OrganizationsHistoryPage,
+      'organization:status:updated'
+    ],
+    ['users', () => nextUsers, () => UsersHistoryPage, 'user:status:updated']
+  ] as const)(
+    'on the %s page, while the next fetch is pending',
+    async (kind, queue, page, event) => {
+      queue().push('done');
+      const { queryByText, queryByTestId } = render(page());
+      await settle();
+      expect(queryByText('Loading status history...')).toBeNull();
+
+      // The next fetch hangs: the page must not blank the table while it runs.
+      storeEventBus.emit(event, {} as never);
+      await settle();
+      expect(started.some((s) => s.name === kind && !s.interrupted)).toBe(true);
+      expect(queryByText('Loading status history...')).toBeNull();
+      expect(queryByTestId('history-failed')).toBeNull();
+    }
+  );
 });

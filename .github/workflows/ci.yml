@@ -40,6 +40,30 @@ jobs:
       - name: Unit tests
         run: cd ui && bun run test:unit
 
+      # Unit tests and the type check never load the built stylesheet, so a
+      # build that purges every Tailwind class (an unscanned source path, a
+      # plugin change) goes green everywhere else. The main stylesheet is the
+      # largest CSS file in the build: it must hold a known component class and
+      # be over 100 KB (about 190 KB today).
+      - name: Build and stylesheet smoke check
+        run: |
+          cd ui && bun run build
+          css=$(find build/_app/immutable/assets -name '*.css' -printf '%s %p\n' | sort -rn | head -n1 | cut -d' ' -f2-)
+          if [ -z "$css" ]; then
+            echo "::error::No CSS file in ui/build/_app/immutable/assets, the build produced no stylesheet"
+            exit 1
+          fi
+          size=$(stat -c %s "$css")
+          echo "Main stylesheet: $css ($size bytes)"
+          if [ "$size" -le 102400 ]; then
+            echo "::error::$css is $size bytes, expected over 102400. Tailwind probably purged its classes."
+            exit 1
+          fi
+          if ! grep -q '\.btn' "$css"; then
+            echo "::error::$css has no .btn rule. Tailwind probably purged its classes."
+            exit 1
+          fi
+
       # The release scripts run only on a tag, so these tests are the one place
       # a change to them goes red before a release does.
       - name: Release script tests

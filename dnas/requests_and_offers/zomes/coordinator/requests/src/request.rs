@@ -723,38 +723,48 @@ pub fn get_my_listings(user_hash: ActionHash) -> ExternResult<Vec<Record>> {
   get_user_requests(user_hash)
 }
 
+/// The requests a service type lists, given the targets of its links: each listing once, as
+/// its latest revision, and only while it is active (#633).
+///
+/// Every create and every edit links the service type to the action it just wrote, and an
+/// edit leaves the links of the revisions before it in place, so one listing is reached
+/// through several targets, and through a type it no longer names if an edit changed it.
+/// A target counts only when it is its listing's latest revision: that keeps one entry per
+/// listing and drops the stale type. An archive writes a revision with no service type link,
+/// so an archived listing has no current target; the status check says so explicitly.
+/// A target whose chain cannot be read is skipped, as the active list does (#233).
 #[hdk_extern]
-pub fn get_requests_by_tag(tag: String) -> ExternResult<Vec<Record>> {
-  use utils::external_local_call;
-
-  // Call service_types zome to get service types with this tag
-  let service_type_records: Vec<Record> =
-    external_local_call("get_service_types_by_tag", "service_types", tag)?;
-
-  // For each service type, get all requests that use it
-  let mut all_requests = Vec::new();
-  let mut seen_hashes = std::collections::HashSet::new();
-
-  for service_type_record in service_type_records {
-    let service_type_hash = service_type_record.signed_action.hashed.hash;
-
-    // Call service_types zome to get requests for this service type
-    let requests: Vec<Record> = external_local_call(
-      "get_requests_for_service_type",
-      "service_types",
-      service_type_hash,
-    )
-    .unwrap_or_else(|_| Vec::new()); // Skip errors gracefully
-
-    // Add to our collection, avoiding duplicates
-    for request in requests {
-      let request_hash = request.signed_action.hashed.hash.clone();
-      if !seen_hashes.contains(&request_hash) {
-        seen_hashes.insert(request_hash);
-        all_requests.push(request);
-      }
-    }
-  }
-
-  Ok(all_requests)
+pub fn get_listed_requests(targets: Vec<ActionHash>) -> ExternResult<Vec<Record>> {
+  let mut seen = std::collections::HashSet::new();
+  let mut latest_by_root: std::collections::HashMap<ActionHash, Option<ActionHash>> =
+    std::collections::HashMap::new();
+  let get_input: Vec<GetInput> = targets
+    .into_iter()
+    .filter(|target| seen.insert(target.clone()))
+    .filter(|target| {
+      // One chain read and one update-links read per listing, however many of its
+      // revisions the type links to; `None` records a chain that could not be read.
+      let root = resolve_chain_root(target.clone());
+      latest_by_root
+        .entry(root.clone())
+        .or_insert_with(|| {
+          latest_request_action_hash(root)
+            .inspect_err(|err| warn!("Skipping request {target} under a service type: {err:?}"))
+            .ok()
+        })
+        .as_ref()
+        .is_some_and(|latest| latest == target)
+    })
+    .map(|target| GetInput::new(target.into(), GetOptions::default()))
+    .collect();
+  let records = HDK
+    .with(|hdk| hdk.borrow().get(get_input))?
+    .into_iter()
+    .flatten()
+    .filter(|record| {
+      let request: Result<Request, _> = record.clone().try_into();
+      matches!(request, Ok(request) if request.status == ListingStatus::Active)
+    })
+    .collect();
+  Ok(records)
 }

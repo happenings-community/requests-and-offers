@@ -514,8 +514,8 @@ Service Types follow a three-state validation workflow managed through path anch
 
 #### Discovery Functions
 
-- **`get_service_types_by_tag()`**: Retrieve approved service types for a specific tag
-- **`get_service_types_by_tags()`**: AND logic search across multiple tags
+- ~~`get_service_types_by_tag()`~~: removed with the tag system (see `documentation/technical-specs/zomes/service_types.md`)
+- ~~`get_service_types_by_tags()`~~: removed with the tag system
 - **`get_all_unique_tags()`**: List all tags currently associated with approved service types
 - **`search_tags_by_prefix()`**: Real-time tag suggestions with prefix matching for autocomplete
 

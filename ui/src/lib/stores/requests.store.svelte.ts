@@ -113,7 +113,6 @@ export type RequestsStore = {
   getLatestRequest: (
     originalActionHash: ActionHash
   ) => E.Effect<UIRequest | null, RequestError, never>;
-  getRequestsByTag: (tag: string) => E.Effect<UIRequest[], RequestError, never>;
   invalidateCache: () => void;
 };
 
@@ -819,36 +818,6 @@ export const createRequestsStore = (): E.Effect<
         )
       )(setters);
 
-    const getRequestsByTag = (tag: string): E.Effect<UIRequest[], RequestError, never> =>
-      requestEntityFetcher(
-        () =>
-          pipe(
-            requestsService.getRequestsByTag(tag),
-            E.flatMap((records) =>
-              E.all(records.map((record) => createEnhancedUIRequest(record, requestsService)))
-            ),
-            E.tap((uiRequests) =>
-              E.sync(() => {
-                uiRequests.forEach((uiRequest) => {
-                  const requestHash = uiRequest.original_action_hash;
-                  if (requestHash) {
-                    E.runSync(cache.set(requestHash.toString(), uiRequest));
-                    syncCacheToState(uiRequest, 'add');
-                  }
-                });
-              })
-            ),
-            E.catchAll((error) =>
-              E.fail(RequestError.fromError(error, REQUEST_CONTEXTS.GET_REQUESTS_BY_TAG))
-            )
-          ),
-        {
-          targetArray: searchResults,
-          errorContext: REQUEST_CONTEXTS.GET_REQUESTS_BY_TAG,
-          setters
-        }
-      );
-
     const hasActiveRequests = (): E.Effect<boolean, RequestError, never> =>
       pipe(
         getActiveRequests(),
@@ -901,7 +870,6 @@ export const createRequestsStore = (): E.Effect<
       getUserArchivedRequests,
       getOrganizationRequests,
       getLatestRequest,
-      getRequestsByTag,
       invalidateCache
     };
   });

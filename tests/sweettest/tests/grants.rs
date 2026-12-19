@@ -3694,3 +3694,134 @@ async fn exchange_steps_with_a_warranted_member() {
         .call(&bob.zome("exchanges"), "withdraw_interest", interest)
         .await;
 }
+
+/// A warranted member cannot be added to an organisation, as a member or a coordinator
+/// (#486); removing her stays open, and an honest member is still added.
+///
+/// Bob's organisation is accepted, which makes him its coordinator. Mallory joins it as a
+/// member before the warrant. Afterwards Bob cannot make her a coordinator; he can still
+/// remove her; and once removed he cannot add her back. Alice is added as the control.
+///
+/// **To make this go red**, in `users_organizations/src/organization.rs`, one at a time:
+/// take `refuse_if_warranted` out of `add_coordinator_to_organization` (she is made a
+/// coordinator), or out of `add_member_to_organization` (she is added back).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_warranted_member_cannot_be_added_to_an_organisation() {
+    let mallory_config =
+        SweetConductorConfig::standard().tune_conductor(|tc| tc.disable_self_validation = true);
+    let real = vec![SweetConductorConfig::standard(), SweetConductorConfig::standard()];
+    let (conductors, cells, mallory) = setup_agents_and_a_forger_with(real, true, mallory_config).await;
+    let (alice, bob) = (&cells[0], &cells[1]);
+    let users = everyone_accepted(&conductors, &[alice, bob, &mallory]).await;
+    let refused_for_the_warrant = |outcome: Result<bool, String>, what: &str| match outcome {
+        Ok(done) => panic!("{what} should be refused for the warrant, but returned {done}"),
+        Err(text) => assert!(
+            text.contains("The network's protections stop adding this member to an organisation"),
+            "{what} should be refused by the warrant check; got {text}"
+        ),
+    };
+
+    // Bob's organisation, accepted, with Mallory as a member.
+    let org: Record = conductors[1]
+        .call(&bob.zome("users_organizations"), "create_organization", sample_organization("Bob's"))
+        .await;
+    let org = org.action_address().clone();
+    await_consistency_s(15, [alice, bob, &mallory]).await.unwrap();
+    accept_entity(&conductors[0], alice, ENTITY_ORGANIZATIONS, org.clone()).await;
+    await_consistency_s(15, [alice, bob, &mallory]).await.unwrap();
+    assert!(is_coordinator(&conductors[1], bob, &org, &users[1]).await);
+    let joined: bool = conductors[1]
+        .call(&bob.zome("users_organizations"), "add_member_to_organization", pair(&org, &users[2]))
+        .await;
+    assert!(joined, "before the warrant Mallory can join");
+
+    // The warrant, as in a_warranted_member_cannot_be_written_to.
+    let sent: Vec<SentMessage> = conductors[1]
+        .call(
+            &bob.zome("messaging"),
+            "send_message",
+            SendMessageInput { to_user: users[2].clone(), content: "hello".to_string() },
+        )
+        .await;
+    await_consistency_s(30, [alice, bob, &mallory]).await.unwrap();
+    let record: Option<Record> = conductors[2]
+        .call(&mallory.zome("forge"), "forge_get", sent[0].hash.clone())
+        .await;
+    let message: EncryptedMessage = record
+        .expect("Mallory should see the message Bob sent her")
+        .entry()
+        .to_app_option()
+        .unwrap()
+        .expect("an EncryptedMessage entry");
+    let messaging = zome_index(&conductors[2], &mallory, "messaging_integrity").await;
+    forge_entry(
+        &conductors[2],
+        &mallory,
+        messaging,
+        ENCRYPTED_MESSAGE,
+        EncryptedMessage { encrypted: message.encrypted.clone(), grant: None },
+    )
+    .await
+    .unwrap_or_else(|e| panic!("with her own validation off, Mallory's write should be committed; got {e}"));
+    let dna = mallory.cell_id().dna_hash().clone();
+    let started = std::time::Instant::now();
+    loop {
+        let warrants = conductors[1]
+            .get_spaces()
+            .dht_store(&dna)
+            .unwrap()
+            .as_read()
+            .warrants_by_author(bob.agent_pubkey().clone())
+            .await
+            .unwrap();
+        if warrants.iter().any(|w| &w.warrantee == mallory.agent_pubkey()) {
+            break;
+        }
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(120),
+            "Bob should warrant Mallory within 120 s"
+        );
+        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+    }
+    println!("Bob warranted Mallory after {:?}", started.elapsed());
+
+    // After: she cannot be made a coordinator...
+    refused_for_the_warrant(
+        reason(
+            conductors[1]
+                .call_fallible::<_, bool>(
+                    &bob.zome("users_organizations"),
+                    "add_coordinator_to_organization",
+                    pair(&org, &users[2]),
+                )
+                .await,
+        ),
+        "making the warranted Mallory a coordinator",
+    );
+
+    // ...she can still be removed...
+    let _: ActionHash = conductors[1]
+        .call(&bob.zome("users_organizations"), "remove_organization_member", pair(&org, &users[2]))
+        .await;
+    await_consistency_s(30, [alice, bob]).await.unwrap();
+
+    // ...and cannot be added back.
+    refused_for_the_warrant(
+        reason(
+            conductors[1]
+                .call_fallible::<_, bool>(
+                    &bob.zome("users_organizations"),
+                    "add_member_to_organization",
+                    pair(&org, &users[2]),
+                )
+                .await,
+        ),
+        "adding the warranted Mallory back as a member",
+    );
+
+    // An honest member is still added.
+    let alice_joined: bool = conductors[1]
+        .call(&bob.zome("users_organizations"), "add_member_to_organization", pair(&org, &users[0]))
+        .await;
+    assert!(alice_joined, "a member with no warrant should still be added");
+}

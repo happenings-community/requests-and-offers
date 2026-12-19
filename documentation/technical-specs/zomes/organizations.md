@@ -141,6 +141,7 @@ pub fn add_member_to_organization(input: OrganizationUserInput) -> ExternResult<
 - Adds member to organization
 - Needs a coordinator grant for the organisation or an admin grant, and an accepted organisation
 - Creates member links; the `OrganizationMembers` link carries the caller's grant in its tag
+- Refuses a member Holochain holds a warrant against (#486), with "The network's protections stop adding this member to an organisation". The check is `contact_guard::member_warrant_status`, this device's store and then the network; `NoneFound` and `Unchecked` let the call through, as for messages. Joining starts a relationship, as proposing an exchange does, so removing a member and leaving stay open
 - Returns success boolean
 
 ##### `remove_organization_member`
@@ -209,6 +210,7 @@ pub fn add_coordinator_to_organization(input: OrganizationUserInput) -> ExternRe
 - Promotes member to coordinator (adding them as a member first if they are not one)
 - Where the user is already on a coordinator link but holds no live grant (an administrator revoked the grant on its own with `revoke_role`), writes the grant again and leaves the link: this is how a sole coordinator who lost their grant is restored, by an administrator. `AlreadyCoordinator` only when both the link and the grant are there
 - Needs a coordinator grant for the organisation or an admin grant, an accepted organisation and an accepted user
+- Refuses a member Holochain holds a warrant against (#486), as `add_member_to_organization` does, including one who is already a member
 - Writes an `org_coordinator` grant, scoped to the organisation, for each of the user's agents that does not hold a live one, resting on the caller's grant
 - Creates the coordinator link, carrying the caller's grant in its tag
 - Returns success boolean
@@ -282,7 +284,7 @@ A coordinator is whoever holds a live `org_coordinator` grant scoped to the orga
 - Revocation is read-side, as for every grant: a removed coordinator with a modified client can still write an edit that validates. An honest client asks `can` and does not show it as theirs to make.
 - An administrator can give themselves a coordinator grant for any organisation, and with it delete the organisation. Doing so leaves the grant as a record of who did it.
 
-**Tests.** `tests/sweettest/tests/grants.rs`: `approval_makes_the_creator_coordinator_and_only_of_that_organisation`, `approval_makes_the_creator_coordinator_once`, `an_organisation_is_deleted_by_a_coordinator_alone_and_by_nobody_outside_it`, `an_update_link_is_never_deleted_and_points_at_a_real_update_by_its_author`. Each names, in its doc comment, the change that turns it red. A proposal's creator reaching "Edit Organization" in the interface has no e2e case. Not covered by any test: a steward's approval, which is the only caller that reaches the status-grant branch of the membership rule (an administrator's grant already covers the coordinator branch). The update op the original's authorities receive is a unit test in `users_organizations_integrity` (`record_op_tests`).
+**Tests.** `tests/sweettest/tests/grants.rs`: `approval_makes_the_creator_coordinator_and_only_of_that_organisation`, `approval_makes_the_creator_coordinator_once`, `an_organisation_is_deleted_by_a_coordinator_alone_and_by_nobody_outside_it`, `an_update_link_is_never_deleted_and_points_at_a_real_update_by_its_author`, and `a_warranted_member_cannot_be_added_to_an_organisation` (a real warrant; she joins before it, then cannot be made a coordinator, can be removed, and cannot be added back, while an honest member still can). Each names, in its doc comment, the change that turns it red. A proposal's creator reaching "Edit Organization" in the interface has no e2e case. Not covered by any test: a steward's approval, which is the only caller that reaches the status-grant branch of the membership rule (an administrator's grant already covers the coordinator branch). The update op the original's authorities receive is a unit test in `users_organizations_integrity` (`record_op_tests`).
 
 ### 6. Contact Management
 

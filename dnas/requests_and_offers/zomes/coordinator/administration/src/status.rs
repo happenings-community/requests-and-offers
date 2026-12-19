@@ -357,6 +357,10 @@ pub fn update_entity_status(input: UpdateEntityActionHash) -> ExternResult<Recor
   let resolved_original_action_hash =
     find_original_action_hash(input.entity_original_action_hash.0.clone())?;
 
+  if new_status.status_type == "accepted" {
+    refuse_if_warranted(&input.entity, &resolved_original_action_hash.0)?;
+  }
+
   // Check if entity has a status link using the resolved original action hash
   let link_type_filter = LinkTypes::EntityStatus
     .try_into_filter()
@@ -631,6 +635,42 @@ pub fn delete_status(input: EntityActionHash) -> ExternResult<bool> {
   delete_link(link.create_link_hash, GetOptions::default())?;
 
   Ok(true)
+}
+
+/// Refuse to accept a member, or to approve an organisation, when Holochain holds a warrant
+/// against the member or the organisation's creator (#486). Acceptance issues grants: a
+/// member grant, or the creator's coordinator grant. Rejecting and suspending stay open, so
+/// an administrator can always act against a warranted member; reinstating one is accepting
+/// again, and is refused. `NoneFound` and `Unchecked` let it through, as for messages.
+fn refuse_if_warranted(entity: &str, hash: &ActionHash) -> ExternResult<()> {
+  let agents = match entity {
+    "users" => get_user_agents(hash.clone())?,
+    "organizations" => organization_creator_agents(hash)?,
+    _ => return Ok(()),
+  };
+  if contact_guard::member_warrant_status(&agents) == contact_guard::WarrantStatus::Warranted {
+    return Err(contact_guard::WarrantError::AcceptanceWarranted.into());
+  }
+  Ok(())
+}
+
+/// The agent that created an organisation, and every other agent of the same member.
+fn organization_creator_agents(organization: &ActionHash) -> ExternResult<Vec<AgentPubKey>> {
+  let record = get(organization.clone(), GetOptions::default())?
+    .ok_or_else(|| CommonError::RecordNotFound("organization".to_string()))?;
+  let creator = record.action().author().clone();
+  let mut agents = vec![creator.clone()];
+  if let Some(user) = get_agent_user(creator.clone())?
+    .first()
+    .and_then(|link| link.target.clone().into_action_hash())
+  {
+    for agent in get_user_agents(user)? {
+      if agent != creator {
+        agents.push(agent);
+      }
+    }
+  }
+  Ok(agents)
 }
 
 /// Accepting a member issues a member grant to each of their agents, resting on the

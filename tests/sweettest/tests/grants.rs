@@ -3825,3 +3825,141 @@ async fn a_warranted_member_cannot_be_added_to_an_organisation() {
         .await;
     assert!(alice_joined, "a member with no warrant should still be added");
 }
+
+/// A warranted member cannot be accepted again, and an organisation she proposed cannot be
+/// approved (#486); rejecting her stays open, and an honest member's organisation is still
+/// approved.
+///
+/// Mallory is accepted and proposes an organisation before the warrant. Afterwards Alice, an
+/// administrator, cannot approve the organisation; can reject Mallory; and cannot accept her
+/// again. Bob's organisation is approved as the control.
+///
+/// **To make this go red**, in `administration/src/status.rs`, `refuse_if_warranted`, one at
+/// a time: give the `"organizations"` arm no agents (the organisation is approved), or the
+/// `"users"` arm (Mallory is accepted again).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_warranted_member_cannot_be_accepted_or_have_her_organisation_approved() {
+    let mallory_config =
+        SweetConductorConfig::standard().tune_conductor(|tc| tc.disable_self_validation = true);
+    let real = vec![SweetConductorConfig::standard(), SweetConductorConfig::standard()];
+    let (conductors, cells, mallory) = setup_agents_and_a_forger_with(real, true, mallory_config).await;
+    let (alice, bob) = (&cells[0], &cells[1]);
+    let users = everyone_accepted(&conductors, &[alice, bob, &mallory]).await;
+    let accept = |entity: &'static str, hash: ActionHash| {
+        let (conductor, cell) = (&conductors[0], alice);
+        async move {
+            let status: Option<Record> = conductor
+                .call(
+                    &cell.zome("administration"),
+                    "get_latest_status_record_for_entity",
+                    serde_json::json!({ "entity": entity, "entity_original_action_hash": hash }),
+                )
+                .await;
+            let status = status.expect("a status record").signed_action.hashed.hash.clone();
+            reason(
+                conductor
+                    .call_fallible::<_, Record>(
+                        &cell.zome("administration"),
+                        "update_entity_status",
+                        serde_json::json!({
+                            "entity": entity,
+                            "entity_original_action_hash": hash,
+                            "status_original_action_hash": status,
+                            "status_previous_action_hash": status,
+                            "new_status": { "status_type": "accepted", "reason": null, "suspended_until": null }
+                        }),
+                    )
+                    .await,
+            )
+        }
+    };
+    let refused_for_the_warrant = |outcome: Result<Record, String>, what: &str| match outcome {
+        Ok(_) => panic!("{what} should be refused for the warrant, but was recorded"),
+        Err(text) => assert!(
+            text.contains("The network's protections stop accepting this member or an organisation they proposed"),
+            "{what} should be refused by the warrant check; got {text}"
+        ),
+    };
+
+    // Before: Mallory and Bob each propose an organisation.
+    let hers: Record = conductors[2]
+        .call(&mallory.zome("users_organizations"), "create_organization", sample_organization("Mallory's"))
+        .await;
+    let his: Record = conductors[1]
+        .call(&bob.zome("users_organizations"), "create_organization", sample_organization("Bob's"))
+        .await;
+    let (hers, his) = (hers.action_address().clone(), his.action_address().clone());
+
+    // The warrant, as in a_warranted_member_cannot_be_written_to.
+    let sent: Vec<SentMessage> = conductors[1]
+        .call(
+            &bob.zome("messaging"),
+            "send_message",
+            SendMessageInput { to_user: users[2].clone(), content: "hello".to_string() },
+        )
+        .await;
+    await_consistency_s(30, [alice, bob, &mallory]).await.unwrap();
+    let record: Option<Record> = conductors[2]
+        .call(&mallory.zome("forge"), "forge_get", sent[0].hash.clone())
+        .await;
+    let message: EncryptedMessage = record
+        .expect("Mallory should see the message Bob sent her")
+        .entry()
+        .to_app_option()
+        .unwrap()
+        .expect("an EncryptedMessage entry");
+    let messaging = zome_index(&conductors[2], &mallory, "messaging_integrity").await;
+    forge_entry(
+        &conductors[2],
+        &mallory,
+        messaging,
+        ENCRYPTED_MESSAGE,
+        EncryptedMessage { encrypted: message.encrypted.clone(), grant: None },
+    )
+    .await
+    .unwrap_or_else(|e| panic!("with her own validation off, Mallory's write should be committed; got {e}"));
+    let dna = mallory.cell_id().dna_hash().clone();
+    let started = std::time::Instant::now();
+    loop {
+        let warrants = conductors[0]
+            .get_spaces()
+            .dht_store(&dna)
+            .unwrap()
+            .as_read()
+            .warrants_by_author(alice.agent_pubkey().clone())
+            .await
+            .unwrap();
+        let by_bob = conductors[1]
+            .get_spaces()
+            .dht_store(&dna)
+            .unwrap()
+            .as_read()
+            .warrants_by_author(bob.agent_pubkey().clone())
+            .await
+            .unwrap();
+        if warrants.iter().chain(by_bob.iter()).any(|w| &w.warrantee == mallory.agent_pubkey()) {
+            break;
+        }
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(120),
+            "Alice or Bob should warrant Mallory within 120 s"
+        );
+        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+    }
+    println!("Mallory warranted after {:?}", started.elapsed());
+
+    // After: her organisation cannot be approved...
+    refused_for_the_warrant(accept(ENTITY_ORGANIZATIONS, hers).await, "approving the warranted Mallory's organisation");
+
+    // ...she can still be rejected...
+    reject_entity(&conductors[0], alice, ENTITY_USERS, users[2].clone(), "warranted").await;
+    await_consistency_s(30, [alice, bob]).await.unwrap();
+
+    // ...and cannot be accepted again.
+    refused_for_the_warrant(accept(ENTITY_USERS, users[2].clone()).await, "accepting the warranted Mallory again");
+
+    // An honest member's organisation is still approved.
+    if let Err(text) = accept(ENTITY_ORGANIZATIONS, his).await {
+        panic!("an organisation whose creator has no warrant should be approved; got {text}");
+    }
+}

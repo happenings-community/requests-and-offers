@@ -40,6 +40,10 @@ pub enum WarrantError {
   /// member or a coordinator. Removing a member or leaving stays open.
   #[error("The network's protections stop adding this member to an organisation")]
   OrganisationMemberWarranted,
+  /// Holochain holds a warrant against a member being accepted, or against the creator of
+  /// an organisation being approved. Rejecting and suspending stay open.
+  #[error("The network's protections stop accepting this member or an organisation they proposed")]
+  AcceptanceWarranted,
 }
 
 impl From<WarrantError> for WasmError {
@@ -182,6 +186,10 @@ mod tests {
     assert_eq!(
       WarrantError::OrganisationMemberWarranted.to_string(),
       "The network's protections stop adding this member to an organisation"
+    );
+    assert_eq!(
+      WarrantError::AcceptanceWarranted.to_string(),
+      "The network's protections stop accepting this member or an organisation they proposed"
     );
   }
 

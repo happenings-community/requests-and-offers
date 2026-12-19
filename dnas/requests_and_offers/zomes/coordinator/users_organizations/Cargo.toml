@@ -9,6 +9,7 @@ name = "users_organizations"
 
 [dependencies]
 utils = { workspace = true }
+contact_guard = { workspace = true }
 hdk = { workspace = true }
 users_organizations_integrity = { workspace = true }
 serde = { workspace = true }

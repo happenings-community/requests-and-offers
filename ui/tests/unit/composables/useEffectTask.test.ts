@@ -215,6 +215,52 @@ describe('a chain of replacements', () => {
   });
 });
 
+describe('cancel or unmount while a replacement waits for the run it replaces', () => {
+  /** A run that takes `20 millis` to finish interrupting, and a replacement that must wait for it. */
+  const startReplacement = (task: Task, order: string[]) => {
+    const slowFinalizer = E.never.pipe(
+      E.onInterrupt(() =>
+        E.sleep('20 millis').pipe(E.zipRight(E.sync(() => order.push('A finalised'))))
+      )
+    ) as E.Effect<string, string>;
+    task.run(slowFinalizer);
+    return task.run(E.sync(() => (order.push('B started'), 'B')));
+  };
+
+  it('cancel during the wait: the replacement never starts and ends Interrupted', async () => {
+    const { task } = mountTask();
+    const order: string[] = [];
+    await Promise.resolve();
+    const replacement = startReplacement(task, order);
+    await Promise.resolve();
+    expect(task.running).toBe(true);
+
+    task.cancel();
+    const result = await E.runPromise(Fiber.await(replacement));
+
+    expect(Exit.isInterrupted(result)).toBe(true);
+    expect(order).toEqual(['A finalised']);
+    expect(task.running).toBe(false);
+    expect(Exit.isInterrupted(exitOf(task))).toBe(true);
+  });
+
+  it('unmount during the wait: the replacement never starts and ends Interrupted', async () => {
+    const { task, unmount } = mountTask();
+    const order: string[] = [];
+    await Promise.resolve();
+    const replacement = startReplacement(task, order);
+    await Promise.resolve();
+
+    unmount();
+    const result = await E.runPromise(Fiber.await(replacement));
+
+    expect(Exit.isInterrupted(result)).toBe(true);
+    expect(order).toEqual(['A finalised']);
+    expect(task.running).toBe(false);
+    expect(Exit.isInterrupted(exitOf(task))).toBe(true);
+  });
+});
+
 describe('a replacement and a store loading flag', () => {
   it('keeps the flag raised while the replacement runs: the replaced run finishes first', async () => {
     const { task } = mountTask();

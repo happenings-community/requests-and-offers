@@ -10,6 +10,7 @@
   import administrationStore from '$lib/stores/administration.store.svelte';
   import { AdministrationEntity } from '$lib/types/holochain';
   import { Effect as E } from 'effect';
+  import { hashesEqual } from '$lib/utils/hash-label';
   import { useEffectTask } from '$lib/composables/ui/useEffectTask.svelte';
   import { storeEventBus } from '$lib/stores/storeEvents';
   import MarkdownRenderer from '$lib/components/shared/MarkdownRenderer.svelte';
@@ -68,7 +69,7 @@
       const updatedUser = event.user;
 
       // Check if this event is for the current user
-      if (updatedUser.original_action_hash === user.original_action_hash) {
+      if (hashesEqual(updatedUser.original_action_hash, user.original_action_hash)) {
         console.log('Debug UserDetailsModal - Refreshing status for current user');
         fetchUserStatus();
       }

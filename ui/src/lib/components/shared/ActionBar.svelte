@@ -24,6 +24,7 @@
   import ErrorDisplay from '$lib/components/shared/ErrorDisplay.svelte';
   import { paths } from '$lib/paths';
   import { cleanReason } from '$lib/utils/admin-contacts';
+  import { hashesEqual } from '$lib/utils/hash-label';
 
   type Props = {
     entity: UIUser | UIOrganization;
@@ -76,23 +77,19 @@
   onMount(() => {
     // Listen for status update events
     const unsubscribeUser = storeEventBus.on('user:status:updated', (event) => {
-      console.log('Debug ActionBar - User status update event received:', event);
       if (
         entityType === AdministrationEntity.Users &&
-        event.user.original_action_hash === entity.original_action_hash
+        hashesEqual(event.user.original_action_hash, entity.original_action_hash)
       ) {
-        console.log('Debug ActionBar - Refreshing status for current user');
         loadStatusRecord();
       }
     });
 
     const unsubscribeOrg = storeEventBus.on('organization:status:updated', (event) => {
-      console.log('Debug ActionBar - Organization status update event received:', event);
       if (
         entityType === AdministrationEntity.Organizations &&
-        event.organization.original_action_hash === entity.original_action_hash
+        hashesEqual(event.organization.original_action_hash, entity.original_action_hash)
       ) {
-        console.log('Debug ActionBar - Refreshing status for current organization');
         loadStatusRecord();
       }
     });
@@ -312,13 +309,6 @@
 
   async function updateStatus(newStatus: { status_type: string; reason?: string }) {
     const statusType = newStatus.status_type as StatusType;
-
-    console.log('Debug ActionBar - updateStatus called:', {
-      statusType,
-      entity: entity.original_action_hash,
-      userStatus,
-      entityStatus: entity.status
-    });
 
     if (!userStatus?.original_action_hash) {
       console.error('Debug ActionBar - No status information available');

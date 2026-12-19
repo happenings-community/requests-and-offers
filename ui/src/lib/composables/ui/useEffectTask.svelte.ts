@@ -15,6 +15,14 @@ export type TaskExit<A, Err> = Option.Option<Exit.Exit<A, Err>>;
  * fiber the component owns, interrupted when the component's effect scope tears down, so a
  * late response can never write into a destroyed component.
  *
+ * **For reads only.** Interrupting a task stops the UI waiting; it does not stop a zome call:
+ * `wrapZomeCall` ignores the abort signal and the conductor runs a sent call to its end. Letting
+ * go of a read when its component closes is right. A write, once sent, completes on the conductor
+ * whether or not the page is still open, and the store's follow-up (cache update, event) must run
+ * with it, so a write run as a task and interrupted mid-save would commit but skip that follow-up.
+ * Writes stay with the store (or an uninterruptible run), and showing their in-flight state at its
+ * real status (sending, then done or failed) belongs to issue #654.
+ *
  * Call it once, during component initialisation, like any rune-based composable:
  *
  * ```svelte

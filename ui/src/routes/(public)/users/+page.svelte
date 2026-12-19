@@ -11,7 +11,7 @@
   import type { UIUser } from '@/lib/composables';
   import { paths } from '$lib/paths';
 
-  const { currentUser, acceptedUsers, loading } = $derived(usersStore);
+  const { acceptedUsers, loading } = $derived(usersStore);
 
   $inspect('users:', acceptedUsers);
 
@@ -65,7 +65,7 @@
 <section class="container mx-auto flex flex-col gap-4 p-4">
   <PageHeader title="All Users" subtitle="Everyone in the community">
     {#snippet actions()}
-      {#if !currentUser}
+      {#if usersStore.profileRead === 'absent'}
         <NavButton href={paths.myProfileCreate()} className="variant-filled-primary btn-sm"
           >Create Profile</NavButton
         >

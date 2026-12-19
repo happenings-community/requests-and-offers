@@ -6,6 +6,7 @@
   import { paths } from '$lib/paths';
   import { getModalStore } from '@skeletonlabs/skeleton';
   import ContactAdminsModal from '$lib/components/users/ContactAdminsModal.svelte';
+  import ProfileUnreadNotice from '$lib/components/users/ProfileUnreadNotice.svelte';
   import { headingFor, isBlockedState, lineFor, statusLabel } from '$lib/utils/profile-status';
   import administrationStore from '$lib/stores/administration.store.svelte';
   import { pendingWall } from '$lib/utils/progenitor-hint';
@@ -68,7 +69,14 @@
 
   // Enhanced derived profile state with timeout and error handling
   const profileState = $derived(() => {
-    const { currentUser, loading, error } = usersStore;
+    const { currentUser, loading, error, profileRead } = usersStore;
+
+    // The profile could not be read. First, because `error` and `loading` belong
+    // to every read in the store: the next one to succeed clears the error, and this member
+    // was then told they had no profile. Holds through the retries, so the wall stays put.
+    if (!currentUser && profileRead === 'failed') {
+      return { state: 'unreachable', message: '', user: null };
+    }
 
     // Handle timeout scenario - most aggressive fallback
     if (hasTimedOut) {
@@ -126,6 +134,7 @@
 
     // Handle missing user
     if (!currentUser) {
+      if (profileRead !== 'absent') return { state: 'unreachable', message: '', user: null };
       return {
         state: 'missing',
         message: 'You need to create a profile to participate in the community.',
@@ -301,6 +310,8 @@
 {:else if canBrowse()}
   <!-- Browse-only access - show content with restricted features -->
   {@render children()}
+{:else if profileState().state === 'unreachable'}
+  <ProfileUnreadNotice />
 {:else}
   <!-- No access - show blocking message -->
   <div class="container mx-auto p-4">

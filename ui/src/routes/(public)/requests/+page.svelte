@@ -61,7 +61,7 @@
         {:else if usersStore.currentUser}
           <button class="variant-filled-secondary btn btn-sm" disabled>+ Request</button>
           <span class="text-sm text-surface-500">Once your profile is approved</span>
-        {:else}
+        {:else if usersStore.profileRead === 'absent'}
           <a href={paths.myProfileCreate()} class="variant-filled-primary btn btn-sm">
             Create a profile to post requests
           </a>

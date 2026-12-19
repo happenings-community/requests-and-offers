@@ -10,15 +10,17 @@
 
 /**
  * A profile state as `ProfileGuard` names it: loading, missing, pending,
- * accepted, rejected, suspended_temporarily, suspended_indefinitely, unknown
- * or error.
+ * accepted, rejected, suspended_temporarily, suspended_indefinitely, unknown,
+ * error or unreachable (the member's own profile could not be read).
  */
 export type ProfileAccessState = string;
 
 /** True when a member in this state may browse guarded pages. */
 export function canBrowseFor(state: ProfileAccessState): boolean {
   if (state === 'accepted') return true;
-  // Fallback: a network fault or timeout must not lock out an accepted member.
+  // Fallback: a network fault or timeout must not lock out an accepted member. Not for
+  // `unreachable`: with no profile read there is no membership to fall back on, so the
+  // member waits while it is retried.
   return state === 'error' || state === 'unknown';
 }
 

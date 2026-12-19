@@ -33,6 +33,10 @@ The enforcement limits are listed under Known gaps in 0.6.0-alpha.2 below.
 
 - **Navigation**: My Listings now comes before My Exchanges, on the bar, in the menu drawer and among the home page's cards.
 
+### Fixed
+
+- **Profiles**: a member whose profile could not be read, most often just after reopening the app, is no longer offered Create Profile as if they had none. The app says the profile hasn't loaded yet and keeps trying, and the profile appears without a reload.
+
 ## [0.6.0-alpha.2] - 2026-11-23
 
 ### 🚀 Exchange on hREA and Platform 0.7

@@ -2,6 +2,7 @@
   import { pageTitle } from '$lib/utils/page-title';
   import { onMount } from 'svelte';
   import usersStore from '$lib/stores/users.store.svelte';
+  import ProfileUnreadNotice from '$lib/components/users/ProfileUnreadNotice.svelte';
   import { isHolochainConnected } from '$lib/utils/holochain-client.utils';
   import { formatUserName } from '$lib/schemas/users.schemas';
   import { myMenuItems } from '$lib/navigation/my-menu';
@@ -103,7 +104,9 @@
       </p>
     </div>
 
-    {#if !currentUser}
+    {#if !currentUser && usersStore.profileRead !== 'absent'}
+      <ProfileUnreadNotice />
+    {:else if !currentUser}
       <!-- New User Experience -->
       <div class="mb-12">
         <div
@@ -236,8 +239,8 @@
         <p class="text-xs leading-relaxed text-primary-700">
           Our community operates on <strong>mutual aid principles</strong>. Members exchange skills,
           time, and resources based on trust and reciprocity. Create requests for help, offer your
-          services, and connect directly with community members to agree on exchanges that work
-          for everyone involved.
+          services, and connect directly with community members to agree on exchanges that work for
+          everyone involved.
         </p>
       </div>
     </div>

@@ -37,6 +37,7 @@
   import { page } from '$app/state';
   import MenuDrawer from '$lib/components/shared/drawers/MenuDrawer.svelte';
   import hreaStore from '$lib/stores/hrea.store.svelte';
+  import { useProfileRetry } from '$lib/composables/domain/users/useProfileRetry.svelte';
   import { useBackgroundAdminCheck } from '$lib/composables/connection/useBackgroundAdminCheck.svelte';
   import NavBar from '$lib/components/shared/NavBar.svelte';
   import { setConnectionStatusContext } from '$lib/context/connection-status.context.svelte';
@@ -462,6 +463,10 @@
 
     initializeAsync();
   });
+
+  // A profile read that was not answered is tried again, on every route, until it is.
+  const profileRetry = useProfileRetry();
+  onMount(() => profileRetry.start());
 
   // Conductor liveness: the websocket between this UI and its conductor.
   // It does not change when the internet goes away, since the conductor is

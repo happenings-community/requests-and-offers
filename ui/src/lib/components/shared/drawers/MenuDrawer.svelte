@@ -98,7 +98,7 @@
         <h3 class="text-sm font-semibold uppercase tracking-wide text-secondary-300">Profile</h3>
       {/if}
       <div class="space-y-2">
-        {#each myProfileItems(!!currentUser) as item (item.href)}
+        {#each myProfileItems(usersStore.profileRead !== 'absent') as item (item.href)}
           <a
             href={item.href}
             onclick={closeDrawer}

@@ -2,6 +2,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, cleanup } from '@testing-library/svelte';
 import { flushSync, tick } from 'svelte';
 import { Effect as E } from 'effect';
+import { storeEventBus } from '$lib/stores/storeEvents';
 
 /**
  * Four components read from a store in the background: the two detail modals read a status, and
@@ -17,7 +18,9 @@ import { Effect as E } from 'effect';
 const reads = vi.hoisted(() => ({
   started: [] as Array<{ name: string; interrupted: boolean }>,
   /** What the organization read returns: `'pending'` never finishes, or an organization, or a failure. */
-  organization: 'pending' as 'pending' | 'found' | 'failed'
+  organization: 'pending' as 'pending' | 'found' | 'failed',
+  /** What the status read returns, in the same three shapes. */
+  status: 'pending' as 'pending' | 'found' | 'failed'
 }));
 
 const pending = (name: string) => {
@@ -63,7 +66,13 @@ vi.mock('$lib/components/mediums-of-exchange/MediumOfExchangeTag.svelte', stub);
 vi.mock('$lib/components/service-types/ServiceTypeTag.svelte', stub);
 vi.mock('$lib/components/shared/dialogs/ConfirmModal.svelte', stub);
 vi.mock('$lib/stores/administration.store.svelte', () => ({
-  default: { getLatestStatusForEntity: () => pending('status') }
+  default: {
+    getLatestStatusForEntity: () => {
+      if (reads.status === 'found') return E.succeed({ status_type: 'accepted' });
+      if (reads.status === 'failed') return E.fail(new Error('refused'));
+      return pending('status');
+    }
+  }
 }));
 vi.mock('$lib/stores/users.store.svelte', () => ({
   default: { getUserByActionHash: () => E.succeed(null) }
@@ -100,6 +109,7 @@ beforeEach(() => {
   cleanup();
   reads.started.length = 0;
   reads.organization = 'pending';
+  reads.status = 'pending';
   vi.spyOn(console, 'log').mockImplementation(() => undefined);
   vi.spyOn(console, 'error').mockImplementation(() => undefined);
 });
@@ -190,5 +200,32 @@ describe.each([
     render(Card as never, { props: props() as never });
     await settle();
     expect(screen.getByText('Unknown organization')).toBeTruthy();
+  });
+});
+
+describe('UserDetailsModal writes nothing about the member to the console', () => {
+  it('logs nothing when the status is read, or when a status update arrives', async () => {
+    reads.status = 'found';
+    const log = vi.mocked(console.log);
+    log.mockClear();
+    const { unmount } = render(UserDetailsModal);
+    await settle();
+    storeEventBus.emit('user:status:updated', { user: { name: 'Ada' } as never });
+    await settle();
+    unmount();
+    await settle();
+    expect(log).not.toHaveBeenCalled();
+  });
+
+  it('reports a failed status read as an error, not a debug line', async () => {
+    reads.status = 'failed';
+    const log = vi.mocked(console.log);
+    const error = vi.mocked(console.error);
+    log.mockClear();
+    error.mockClear();
+    render(UserDetailsModal);
+    await settle();
+    expect(log).not.toHaveBeenCalled();
+    expect(error).toHaveBeenCalledWith('Error loading the user status:', expect.anything());
   });
 });

@@ -44,15 +44,13 @@
             E.sync(() => {
               userStatus = status;
 
-              console.log('Debug UserDetailsModal - User status:', userStatus);
-
               const ends = suspensionEndDate(userStatus?.suspended_until);
               if (ends) suspensionDate = formatDateTime(ends);
             })
           ),
           E.asVoid,
           E.catchAll((error) =>
-            E.sync(() => console.log('Debug UserDetailsModal - Error fetching status:', error))
+            E.sync(() => console.error('Error loading the user status:', error))
           )
         )
     );
@@ -64,12 +62,10 @@
 
     // Listen for status updates
     const unsubscribe = storeEventBus.on('user:status:updated', (event) => {
-      console.log('Debug UserDetailsModal - Status update event received:', event);
       const updatedUser = event.user;
 
       // Check if this event is for the current user
       if (updatedUser.original_action_hash === user.original_action_hash) {
-        console.log('Debug UserDetailsModal - Refreshing status for current user');
         fetchUserStatus();
       }
     });

@@ -146,6 +146,19 @@ pub fn get_user_agents(user_original_action_hash: ActionHash) -> ExternResult<Ve
 - Retrieves agents associated with profile
 - Returns vector of agent public keys
 
+##### `get_warrant_status`
+
+```rust
+pub fn get_warrant_status(users: Vec<ActionHash>) -> ExternResult<Vec<MemberWarrantStatus>>
+```
+
+- Whether each member is warranted (#486), for the interface: read on launch and on screen load, so a warranted member's messages carry a warning and their listings are hidden, and an unconfirmed status shows "Unconfirmed Status" with Check Again
+- Each member is read from all of their agents (`get_user_agents`, then `contact_guard::member_warrant_status`): this device's store first, then the network unless a warrant is already known
+- Returns each member with `Warranted`, `NoneFound` or `Unchecked`; a member whose agents cannot be read is `Unchecked`, not an error, so one unreadable member does not fail the screen
+- At most 50 members per call (`MAX_WARRANT_STATUS_USERS`); more is refused with "Ask about at most 50 members at a time"
+- Writes do not rely on it: `deliver` and the exchange steps check again themselves
+- Tested in `tests/sweettest/tests/grants.rs`, `a_warranted_member_cannot_be_written_to`
+
 ### 4. Validation Rules
 
 #### Profile Validation

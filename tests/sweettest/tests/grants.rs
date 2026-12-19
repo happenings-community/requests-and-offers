@@ -3143,10 +3143,17 @@ async fn an_accepted_member_with_no_grant_is_told_so_and_sends_nothing() {
 /// Mallory's conductor skips its own validation, as Holochain's
 /// `skip_self_validation_to_cause_warrant` does, so a message she forges with no grant is
 /// published; the others refuse it and warrant her. Bob could write to her before. Once
-/// he holds the warrant, `deliver` refuses, and a message to Alice still goes.
+/// he holds the warrant, a message to her is refused, and a message to Alice still goes.
 ///
-/// **To make this go red:** take the `member_warrant_status` check out of `deliver` in
-/// `messaging/src/message.rs`: the message to Mallory is sent.
+/// Mallory is also the network's second administrator, with a case of her own opened
+/// before the warrant. Afterwards Bob's message to the administrator role reaches Alice
+/// and leaves Mallory out, rather than being refused for everyone, and Alice's reply on
+/// Mallory's case is refused, as a message to her would be.
+///
+/// **To make this go red**, in `messaging/src/message.rs`, one at a time: take
+/// `refuse_if_warranted` out of `send_message` (the message to Mallory is sent); take the
+/// `without_warranted_holders` line out of `send_role_message` (a copy of the role message
+/// goes to Mallory); or take the opener check out of it (Alice's reply is sent).
 #[tokio::test(flavor = "multi_thread")]
 async fn a_warranted_member_cannot_be_written_to() {
     let mallory_config =
@@ -3159,8 +3166,39 @@ async fn a_warranted_member_cannot_be_written_to() {
         to_user: user.clone(),
         content: content.to_string(),
     };
+    let to_admins = |case_id: &str, opener: Option<&ActionHash>, content: &str| {
+        serde_json::json!({
+            "role": { "type": "admin" },
+            "content": content,
+            "sendId": fresh_send_id(),
+            "caseId": case_id,
+            "kind": "technicalReport",
+            "opener": opener,
+        })
+    };
 
-    // Before: Bob writes to Mallory.
+    // Before: Alice makes Mallory a second administrator, and Mallory opens a case.
+    conductors[0]
+        .call::<_, bool>(
+            &alice.zome("administration"),
+            "add_administrator",
+            EntityActionHashAgents {
+                entity: ENTITY_NETWORK.to_string(),
+                entity_original_action_hash: users[2].clone(),
+                agent_pubkeys: vec![mallory.agent_pubkey().clone()],
+            },
+        )
+        .await;
+    await_consistency_s(30, [alice, bob, &mallory]).await.unwrap();
+    conductors[2]
+        .call::<_, Vec<SentMessage>>(
+            &mallory.zome("messaging"),
+            "send_role_message",
+            to_admins("m-1", None, "a case of mine"),
+        )
+        .await;
+
+    // Bob writes to Mallory.
     let sent: Vec<SentMessage> = conductors[1]
         .call(&bob.zome("messaging"), "send_message", to(&users[2], "hello"))
         .await;
@@ -3236,6 +3274,48 @@ async fn a_warranted_member_cannot_be_written_to() {
         .call(&bob.zome("messaging"), "send_message", to(&users[0], "still here"))
         .await;
     assert!(!to_alice.is_empty(), "a message to a member with no warrant should be sent");
+
+    // A message to the administrators reaches Alice and leaves Mallory out.
+    let to_role = reason(
+        conductors[1]
+            .call_fallible::<_, Vec<SentMessage>>(
+                &bob.zome("messaging"),
+                "send_role_message",
+                to_admins("b-1", None, "the kettle will not boil"),
+            )
+            .await,
+    );
+    let to_role = match to_role {
+        Ok(sent) => sent,
+        Err(text) => panic!("one warranted administrator should not stop a message to the role; got {text}"),
+    };
+    let reached: Vec<&AgentPubKey> = to_role.iter().map(|s| &s.agent).collect();
+    assert!(
+        !reached.contains(&mallory.agent_pubkey()),
+        "a role message should leave out the warranted holder, but a copy went to Mallory"
+    );
+    assert!(
+        reached.contains(&alice.agent_pubkey()),
+        "a role message should still reach the administrator with no warrant; reached {reached:?}"
+    );
+
+    // A holder's reply on the warranted member's own case is refused.
+    let reply = reason(
+        conductors[0]
+            .call_fallible::<_, Vec<SentMessage>>(
+                &alice.zome("messaging"),
+                "send_role_message",
+                to_admins("m-1", Some(&users[2]), "looking into it"),
+            )
+            .await,
+    );
+    match reply {
+        Ok(sent) => panic!("a reply on a warranted member's case should be refused, but was sent as {sent:?}"),
+        Err(text) => assert!(
+            text.contains("The network's protections stop messages to this member"),
+            "a reply on a warranted member's case should be refused by the warrant check; got {text}"
+        ),
+    }
 }
 
 /// A member who holds none of the data learns of a warrant by asking, and is refused (#486).

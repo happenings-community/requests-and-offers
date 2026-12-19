@@ -27,6 +27,9 @@ pub enum WarrantError {
   /// the protection, not the person.
   #[error("The network's protections stop messages to this member")]
   RecipientWarranted,
+  /// Every holder of a role is warranted, so a role message would reach nobody in it.
+  #[error("The network's protections stop messages to every holder of this role")]
+  RoleHoldersWarranted,
 }
 
 impl From<WarrantError> for WasmError {
@@ -92,6 +95,24 @@ pub fn all_of(statuses: impl IntoIterator<Item = WarrantStatus>) -> WarrantStatu
   }
 }
 
+/// The holders a role message goes to: every holder not found warranted. A holder with no
+/// status (`None`) is the sender, who is never left out. `None` overall when holders were
+/// given and all of them are warranted, so the send is refused rather than reaching
+/// nobody in the role.
+pub fn reachable_holders<T>(holders: Vec<(T, Option<WarrantStatus>)>) -> Option<Vec<T>> {
+  let given = !holders.is_empty();
+  let kept: Vec<T> = holders
+    .into_iter()
+    .filter(|(_, status)| *status != Some(WarrantStatus::Warranted))
+    .map(|(holder, _)| holder)
+    .collect();
+  if given && kept.is_empty() {
+    None
+  } else {
+    Some(kept)
+  }
+}
+
 fn ask(agent: &AgentPubKey, options: GetOptions) -> WarrantStatus {
   match get_agent_activity(
     agent.clone(),
@@ -139,6 +160,36 @@ mod tests {
     assert_eq!(
       WarrantError::RecipientWarranted.to_string(),
       "The network's protections stop messages to this member"
+    );
+    assert_eq!(
+      WarrantError::RoleHoldersWarranted.to_string(),
+      "The network's protections stop messages to every holder of this role"
+    );
+  }
+
+  #[test]
+  fn a_warranted_holder_is_left_out_and_the_rest_are_kept() {
+    let holders = vec![
+      ("a", Some(NoneFound)),
+      ("m", Some(Warranted)),
+      ("b", Some(Unchecked)),
+    ];
+    assert_eq!(reachable_holders(holders), Some(vec!["a", "b"]));
+  }
+
+  #[test]
+  fn a_role_whose_holders_are_all_warranted_is_refused() {
+    assert_eq!(
+      reachable_holders(vec![("m", Some(Warranted)), ("n", Some(Warranted))]),
+      None
+    );
+  }
+
+  #[test]
+  fn the_sender_is_never_left_out() {
+    assert_eq!(
+      reachable_holders(vec![("me", None), ("m", Some(Warranted))]),
+      Some(vec!["me"])
     );
   }
 

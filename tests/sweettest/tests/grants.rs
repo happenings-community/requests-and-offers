@@ -3137,3 +3137,102 @@ async fn an_accepted_member_with_no_grant_is_told_so_and_sends_nothing() {
         "nothing was written by the refused send; got {bobs_sent:?}"
     );
 }
+
+/// A member Holochain holds a warrant against cannot be written to (#486).
+///
+/// Mallory's conductor skips its own validation, as Holochain's
+/// `skip_self_validation_to_cause_warrant` does, so a message she forges with no grant is
+/// published; the others refuse it and warrant her. Bob could write to her before. Once
+/// he holds the warrant, `deliver` refuses, and a message to Alice still goes.
+///
+/// **To make this go red:** take the `member_warrant_status` check out of `deliver` in
+/// `messaging/src/message.rs`: the message to Mallory is sent.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_warranted_member_cannot_be_written_to() {
+    let mallory_config =
+        SweetConductorConfig::standard().tune_conductor(|tc| tc.disable_self_validation = true);
+    let (conductors, cells, mallory) = setup_agents_and_a_forger_with(2, true, mallory_config).await;
+    let (alice, bob) = (&cells[0], &cells[1]);
+    let users = everyone_accepted(&conductors, &[alice, bob, &mallory]).await;
+    let to = |user: &ActionHash, content: &str| SendMessageInput {
+        to_user: user.clone(),
+        content: content.to_string(),
+    };
+
+    // Before: Bob writes to Mallory.
+    let sent: Vec<SentMessage> = conductors[1]
+        .call(&bob.zome("messaging"), "send_message", to(&users[2], "hello"))
+        .await;
+    await_consistency_s(30, [alice, bob, &mallory]).await.unwrap();
+
+    // Mallory publishes a copy of it with no grant, which validation refuses.
+    let record: Option<Record> = conductors[2]
+        .call(&mallory.zome("forge"), "forge_get", sent[0].hash.clone())
+        .await;
+    let message: EncryptedMessage = record
+        .expect("Mallory should see the message Bob sent her")
+        .entry()
+        .to_app_option()
+        .unwrap()
+        .expect("an EncryptedMessage entry");
+    let messaging = zome_index(&conductors[2], &mallory, "messaging_integrity").await;
+    forge_entry(
+        &conductors[2],
+        &mallory,
+        messaging,
+        ENCRYPTED_MESSAGE,
+        EncryptedMessage {
+            encrypted: message.encrypted.clone(),
+            grant: None,
+        },
+    )
+    .await
+    .unwrap_or_else(|e| panic!("with her own validation off, Mallory's write should be committed; got {e}"));
+
+    // Bob warrants her.
+    let dna = mallory.cell_id().dna_hash().clone();
+    let started = std::time::Instant::now();
+    loop {
+        let warrants = conductors[1]
+            .get_spaces()
+            .dht_store(&dna)
+            .unwrap()
+            .as_read()
+            .warrants_by_author(bob.agent_pubkey().clone())
+            .await
+            .unwrap();
+        if warrants.iter().any(|w| &w.warrantee == mallory.agent_pubkey()) {
+            break;
+        }
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(120),
+            "Bob should warrant Mallory within 120 s"
+        );
+        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+    }
+    println!("Bob warranted Mallory after {:?}", started.elapsed());
+
+    // After: a message to Mallory is refused...
+    let refused_send = reason(
+        conductors[1]
+            .call_fallible::<_, Vec<SentMessage>>(
+                &bob.zome("messaging"),
+                "send_message",
+                to(&users[2], "are you there?"),
+            )
+            .await,
+    );
+    match refused_send {
+        Ok(sent) => panic!("a message to a warranted member should be refused, but was sent as {sent:?}"),
+        Err(text) => assert!(
+            text.contains("The network's protections stop messages to this member"),
+            "a message to a warranted member should be refused by the warrant check; got {text}"
+        ),
+    }
+
+    // ...and a message to Alice still goes.
+    let to_alice: Vec<SentMessage> = conductors[1]
+        .call(&bob.zome("messaging"), "send_message", to(&users[0], "still here"))
+        .await;
+    assert!(!to_alice.is_empty(), "a message to a member with no warrant should be sent");
+}

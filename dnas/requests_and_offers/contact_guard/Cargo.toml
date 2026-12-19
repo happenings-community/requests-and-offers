@@ -1,0 +1,15 @@
+[package]
+name = "contact_guard"
+version = "0.0.1"
+edition = "2021"
+
+# Used by coordinator zomes only. Kept out of `utils` because `utils` is compiled into
+# the integrity zomes, and any change to it changes the DNA hash (#486).
+[lib]
+crate-type = ["rlib"]
+name = "contact_guard"
+
+[dependencies]
+hdk = { workspace = true }
+serde = { workspace = true }
+thiserror = { workspace = true }

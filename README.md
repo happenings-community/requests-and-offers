@@ -7,7 +7,7 @@
 [![Release](https://img.shields.io/github/v/release/happenings-community/requests-and-offers?include_prereleases&label=release)](https://github.com/happenings-community/requests-and-offers/releases/latest)
 [![Docs](https://img.shields.io/badge/docs-mdBook-blue)](https://happenings-community.github.io/requests-and-offers/)
 [![License: CAL-1.0](https://img.shields.io/badge/license-CAL--1.0-green)](LICENSE.md)
-[![Holochain](https://img.shields.io/badge/Holochain-0.7.0-1D9BF0)](https://www.holochain.org/)
+[![Holochain](https://img.shields.io/badge/Holochain-0.7.2-1D9BF0)](https://www.holochain.org/)
 [![hREA](https://img.shields.io/badge/hREA-happ--0.5.0--beta.1-orange)](https://github.com/h-REA/hREA/releases/tag/happ-0.5.0-beta.1)
 [![Valueflows](https://img.shields.io/badge/Valueflows-1.0-orange)](https://www.valueflo.ws/)
 [![SvelteKit](https://img.shields.io/badge/UI-SvelteKit%202%20%2B%20Svelte%205-FF3E00)](https://svelte.dev/)

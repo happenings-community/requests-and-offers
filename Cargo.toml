@@ -7,6 +7,7 @@ opt-level = "z"
 [workspace]
 members = [
   "dnas/requests_and_offers/utils",
+  "dnas/requests_and_offers/contact_guard",
   "dnas/*/zomes/coordinator/*",
   "dnas/*/zomes/integrity/*",
   "tests/forge",
@@ -18,6 +19,7 @@ members = [
 # Build with: CARGO_TARGET_DIR=target/native-tests cargo test -p requests_and_offers_sweettest
 default-members = [
   "dnas/requests_and_offers/utils",
+  "dnas/requests_and_offers/contact_guard",
   "dnas/*/zomes/coordinator/*",
   "dnas/*/zomes/integrity/*",
   # Test-only zomes, built to wasm beside the real ones and never packed into
@@ -46,6 +48,9 @@ tokio = { version = "1", features = ["full"] }
 
 [workspace.dependencies.utils]
 path = "dnas/requests_and_offers/utils"
+
+[workspace.dependencies.contact_guard]
+path = "dnas/requests_and_offers/contact_guard"
 
 [workspace.dependencies.misc]
 path = "dnas/requests_and_offers/zomes/coordinator/misc"

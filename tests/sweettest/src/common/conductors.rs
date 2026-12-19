@@ -417,11 +417,22 @@ pub async fn setup_agents_and_a_forger(
     real: usize,
     alice_is_progenitor: bool,
 ) -> (SweetConductorBatch, Vec<SweetCell>, SweetCell) {
-    let mut conductors = SweetConductorBatch::from_config_rendezvous(
-        real + 1,
-        SweetConductorConfig::standard(),
-    )
-    .await;
+    setup_agents_and_a_forger_with(real, alice_is_progenitor, SweetConductorConfig::standard()).await
+}
+
+/// As [`setup_agents_and_a_forger`], with Mallory's conductor built from `mallory`. With
+/// `disable_self_validation`, as Holochain's own `skip_self_validation_to_cause_warrant`
+/// does, her invalid writes are committed and published, so the others warrant her.
+pub async fn setup_agents_and_a_forger_with(
+    real: usize,
+    alice_is_progenitor: bool,
+    mallory: SweetConductorConfig,
+) -> (SweetConductorBatch, Vec<SweetCell>, SweetCell) {
+    let configs: Vec<SweetConductorConfig> = (0..real)
+        .map(|_| SweetConductorConfig::standard())
+        .chain(std::iter::once(mallory))
+        .collect();
+    let mut conductors = SweetConductorBatch::from_configs_rendezvous(configs).await;
 
     let (dna, alice_key) = if alice_is_progenitor {
         let alice_key = SweetAgents::one(conductors[0].keystore()).await;

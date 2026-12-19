@@ -931,6 +931,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3d52eff69cd5e647efe296129160853a42795992097e8af39800e1060caeea9b"
 
 [[package]]
+name = "contact_guard"
+version = "0.0.1"
+dependencies = [
+ "hdk",
+ "serde",
+ "thiserror 2.0.18",
+]
+
+[[package]]
 name = "convert_case"
 version = "0.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4702,6 +4711,7 @@ dependencies = [
 name = "messaging"
 version = "0.0.1"
 dependencies = [
+ "contact_guard",
  "hdk",
  "messaging_integrity",
  "serde",

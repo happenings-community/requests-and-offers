@@ -9,6 +9,7 @@ use crate::external_calls::{
 use crate::roles::{require_enabled, require_holder, role_holders, RoleDirection, RoleRef};
 use crate::{send_nudge, SendNudgeInput};
 use utils::grants::{can_i, Ability};
+use contact_guard::{member_warrant_status, WarrantError, WarrantStatus};
 
 /// Returned when a member's agent keys cannot be found from this device right now.
 ///
@@ -424,9 +425,16 @@ fn deliver(
       .into_vec(),
   );
 
+  // A warranted recipient is refused here, for every agent of the member (#486). An
+  // unchecked answer lets the send through: refusing on a slow network would stop honest
+  // members, and the interface says the status is unconfirmed.
   let mut agents: Vec<AgentPubKey> = Vec::new();
   for user in recipients {
-    for agent in get_user_agents(user.clone())? {
+    let user_agents = get_user_agents(user.clone())?;
+    if member_warrant_status(&user_agents) == WarrantStatus::Warranted {
+      return Err(WarrantError::RecipientWarranted.into());
+    }
+    for agent in user_agents {
       if !agents.contains(&agent) {
         agents.push(agent);
       }

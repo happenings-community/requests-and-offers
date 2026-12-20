@@ -358,7 +358,8 @@ async fn a_link_hangs_from_its_authors_record() {
         vec![],
     )
     .await;
-    refused(&my_user, "only the author of the link's target", "Mallory claiming Alice's profile as hers");
+    // A `MyUser` link meets dev's identity-link rule (#473) first, which says why in its own words.
+    refused(&my_user, "a MyUser link must point to a User its author wrote", "Mallory claiming Alice's profile as hers");
 
     let users_path = path_hash(&conductors[1], &mallory, "users").await;
     let all_users = forge_link(
@@ -388,11 +389,12 @@ async fn a_link_hangs_from_its_authors_record() {
 }
 
 /// A link type that nothing tombstones refuses every tombstone, even from
-/// the link's own author. Mallory tries to tombstone her own `MyUser` link.
-/// Refused.
+/// the link's own author. Mallory tries to tombstone her own `MyUser` link,
+/// which dev's identity-link rule (#473) refuses first, and her own `AllUsers`
+/// link, which reaches the link rules. Both refused.
 ///
-/// Red: in `users_organizations_integrity/src/links.rs`, make `MyUser`
-/// `Tombstone::Author`.
+/// Red: in `utils/src/links.rs`, make `check_tombstone` pass `Tombstone::Never`
+/// (the `AllUsers` tombstone is then written).
 #[tokio::test(flavor = "multi_thread")]
 async fn a_link_nothing_tombstones_is_never_tombstoned() {
     let (conductors, cells, mallory) = setup_agents_and_a_forger(1, true).await;
@@ -418,7 +420,32 @@ async fn a_link_nothing_tombstones_is_never_tombstoned() {
             .call_fallible::<_, ActionHash>(&mallory.zome("forge"), "forge_delete_link", link)
             .await,
     );
-    refused(&tombstone, "never tombstoned", "a tombstone of a MyUser link");
+    refused(&tombstone, "are never deleted", "a tombstone of a MyUser link");
+
+    let users_path = path_hash(&conductors[1], &mallory, "users").await;
+    let listed: Vec<Link> = conductors[1]
+        .call(
+            &mallory.zome("forge"),
+            "forge_get_links",
+            serde_json::json!({
+                "base": AnyLinkableHash::from(users_path),
+                "zome_index": users_organizations,
+                "link_type": ALL_USERS,
+            }),
+        )
+        .await;
+    let own = listed
+        .iter()
+        .find(|l| &l.author == mallory.agent_pubkey())
+        .expect("Mallory's own AllUsers link, written at registration")
+        .create_link_hash
+        .clone();
+    let tombstone = reason(
+        conductors[1]
+            .call_fallible::<_, ActionHash>(&mallory.zome("forge"), "forge_delete_link", own)
+            .await,
+    );
+    refused(&tombstone, "never tombstoned", "a tombstone of her own AllUsers link");
 }
 
 /// A decision on a service type is a status entry that carries an

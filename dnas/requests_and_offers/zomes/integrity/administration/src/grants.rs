@@ -6,10 +6,13 @@
 //! the administration zome, which registers the entries, enforces on them.
 
 use hdi::prelude::*;
-use utils::errors::{invalid, GrantValidationError};
+use std::str::FromStr;
+use utils::errors::{invalid, GrantValidationError, InvitationValidationError};
 use utils::grants::{
-  grant_from_tag, load_grant, load_revocation, may_grant, role_available,
-  root_is_valid, scope_fits, stewarding_present, Authority, Role, RoleGrant, RoleRevocation,
+  device_belongs_to, grant_covers, grant_from_tag, load_grant, load_invitation, load_revocation,
+  may_grant, role_available, root_is_valid, scope_fits, stewarding_present, Ability, Authority,
+  Invitation, Offer, Role, RoleGrant, RoleRevocation, INVITATION_ENTRY_INDEX,
+  ROLE_GRANT_ENTRY_INDEX,
 };
 
 /// A grant is valid when its role is known and held on this network (the
@@ -20,6 +23,7 @@ use utils::grants::{
 pub fn validate_role_grant(
   author: &AgentPubKey,
   grant: &RoleGrant,
+  prev_action: Option<&ActionHash>,
 ) -> ExternResult<ValidateCallbackResult> {
   let role = match grant.parsed_role() {
     Ok(role) => role,
@@ -69,8 +73,160 @@ pub fn validate_role_grant(
       }
       Ok(ValidateCallbackResult::Valid)
     }
+    Authority::Invitation { invitation, device } => {
+      validate_accepted(author, grant, invitation, device, prev_action)
+    }
   }
 }
+
+/// A grant accepted from an invitation (ruling 46): its holder wrote it; the
+/// invitation is valid and offers exactly this role in this scope; the device
+/// proof shows the holder's key is the invited person's; and this key has not
+/// accepted the invitation before. The invitation was checked when written, so
+/// its inviter could give the role then. Whether it was withdrawn, or the
+/// inviter's grant revoked, since, is the read side's (ruling 12): validation
+/// sees neither.
+fn validate_accepted(
+  author: &AgentPubKey,
+  grant: &RoleGrant,
+  invitation_hash: &ActionHash,
+  device: &ActionHash,
+  prev_action: Option<&ActionHash>,
+) -> ExternResult<ValidateCallbackResult> {
+  if &grant.holder != author {
+    return invalid(InvitationValidationError::AcceptedNotByHolder);
+  }
+  let (invitation, _) = match load_invitation(invitation_hash)? {
+    Ok(found) => found,
+    Err(reason) => return invalid(reason),
+  };
+  let offered = Offer::Role {
+    role: grant.role.clone(),
+    scope: grant.scope.clone(),
+  };
+  if invitation.offer != offered {
+    return invalid(InvitationValidationError::OffersSomethingElse);
+  }
+  if let Err(reason) = device_belongs_to(device, &invitation.invitee, author)? {
+    return invalid(reason);
+  }
+  if accepted_before(author, invitation_hash, prev_action)? {
+    return invalid(InvitationValidationError::UsedBefore);
+  }
+  Ok(ValidateCallbackResult::Valid)
+}
+
+/// Whether the author already wrote a grant accepted from this invitation,
+/// earlier on their chain. Read from the action before this one back to
+/// genesis: a position on the chain, as `live_interest_before` in the
+/// exchanges zome, so no hash the grant carries can move the bound.
+fn accepted_before(
+  author: &AgentPubKey,
+  invitation: &ActionHash,
+  prev_action: Option<&ActionHash>,
+) -> ExternResult<bool> {
+  let Some(prev_action) = prev_action else {
+    return Ok(false);
+  };
+  let activity = must_get_agent_activity(
+    author.clone(),
+    ChainFilter::new(prev_action.clone()).include_cached_entries(),
+  )?;
+  let zome = zome_info()?.id;
+  for item in activity {
+    let ActionData::Create(create) = &item.action.hashed.content.data else {
+      continue;
+    };
+    let EntryType::App(def) = &create.entry_type else {
+      continue;
+    };
+    if def.zome_index != zome || def.entry_index != EntryDefIndex(ROLE_GRANT_ENTRY_INDEX) {
+      continue;
+    }
+    let entry = match item.cached_entry {
+      Some(entry) => entry,
+      None => must_get_entry(create.entry_hash.clone())?.content,
+    };
+    let Entry::App(bytes) = entry else {
+      continue;
+    };
+    if let Ok(earlier) = RoleGrant::try_from(SerializedBytes::from(bytes)) {
+      if matches!(&earlier.authority, Authority::Invitation { invitation: i, .. } if i == invitation) {
+        return Ok(true);
+      }
+    }
+  }
+  Ok(false)
+}
+
+/// An invitation is valid when its author holds the grant it names and that
+/// grant could give what it offers: a role this network has, in a scope that
+/// fits it, that the grant may grant; or membership of an organisation, for a
+/// grant that may add its members. Member grants are not offered: they come
+/// with acceptance. The invited person is not checked here: an invitation to
+/// a hash that is no one's User record can never be accepted, because no
+/// device proof leads from it.
+pub fn validate_invitation(
+  author: &AgentPubKey,
+  invitation: &Invitation,
+) -> ExternResult<ValidateCallbackResult> {
+  let (grant, _) = match load_grant(&invitation.grant)? {
+    Ok(found) => found,
+    Err(reason) => return invalid(reason),
+  };
+  if &grant.holder != author {
+    return invalid(InvitationValidationError::NotByGrantHolder);
+  }
+  let inviter_role = match grant.parsed_role() {
+    Ok(role) => role,
+    Err(reason) => return invalid(reason),
+  };
+  match &invitation.offer {
+    Offer::Role { role, scope } => {
+      let role_offered = match Role::from_str(role) {
+        Ok(role) => role,
+        Err(reason) => return invalid(reason),
+      };
+      if role_offered == Role::Member {
+        return invalid(InvitationValidationError::MemberRoleNotInvited);
+      }
+      if !role_available(role_offered, stewarding_present()?) {
+        return invalid(GrantValidationError::NeedsStewarding(role.clone()));
+      }
+      if !scope_fits(role_offered, scope) {
+        return invalid(if scope.is_some() {
+          GrantValidationError::ScopeNotTaken(role.clone())
+        } else {
+          GrantValidationError::ScopeNeeded(role.clone())
+        });
+      }
+      if !may_grant(inviter_role, &grant.scope, role_offered, scope) {
+        return invalid(GrantValidationError::MayNotGrant {
+          granter: grant.role.clone(),
+          role: role.clone(),
+        });
+      }
+      Ok(ValidateCallbackResult::Valid)
+    }
+    Offer::Membership { organization } => {
+      let scope = Some(organization.clone());
+      if grant_covers(inviter_role, &grant.scope, &Ability::AddMembers, &scope) {
+        Ok(ValidateCallbackResult::Valid)
+      } else {
+        invalid(InvitationValidationError::MembershipNeedsAddMembers(
+          GrantValidationError::DoesNotCover {
+            role: grant.role.clone(),
+            ability: "AddMembers".to_string(),
+          }
+          .to_string(),
+        ))
+      }
+    }
+  }
+}
+
+#[allow(dead_code)]
+const _INVITATION_INDEX_IS_AFTER_REVOCATION: () = assert!(INVITATION_ENTRY_INDEX == 3);
 
 /// A revocation is valid when both grants it names are valid, the revoker
 /// holds the authority named, and that authority may grant the revoked role:

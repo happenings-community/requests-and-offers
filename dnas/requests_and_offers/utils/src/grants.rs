@@ -23,7 +23,7 @@ use std::{fmt::Display, str::FromStr};
 use hdk::prelude::*;
 
 use crate::{
-  errors::{CommonError, GrantValidationError},
+  errors::{CommonError, GrantValidationError, InvitationValidationError},
   external_local_call, DnaProperties,
 };
 
@@ -39,6 +39,17 @@ pub const ROLE_GRANT_ENTRY_INDEX: u8 = 1;
 
 /// `RoleRevocation`'s position in `administration_integrity::EntryTypes`.
 pub const ROLE_REVOCATION_ENTRY_INDEX: u8 = 2;
+
+/// The index of `Invitation` in the administration integrity zome's entry
+/// types, after `RoleRevocation`.
+pub const INVITATION_ENTRY_INDEX: u8 = 3;
+
+/// The integrity zome that holds a person's User record and the `UserAgents`
+/// links that name their devices.
+pub const USERS_ORGANIZATIONS_INTEGRITY_ZOME: &str = "users_organizations_integrity";
+
+/// The index of `UserAgents` in that zome's link types. Pinned by a test there.
+pub const USER_AGENTS_LINK_INDEX: u8 = 3;
 
 /// The roles the chain of grants knows so far. Stored on the entry as a string, like
 /// `Status.status_type`, so the schema does not change when a role is added.
@@ -88,6 +99,33 @@ pub enum Authority {
   Progenitor { signature: Signature },
   /// The granter's own grant, one step up.
   Grant(ActionHash),
+  /// An invitation, accepted: the holder writes this grant themselves
+  /// (ruling 46). `device` is the `UserAgents` link from the invited person's
+  /// User record to the accepting key, which proves the key is theirs.
+  Invitation { invitation: ActionHash, device: ActionHash },
+}
+
+/// What an invitation offers.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub enum Offer {
+  /// A role, with its scope: an organisation's original hash for
+  /// `org_coordinator`, none for a network role.
+  Role { role: String, scope: Option<ActionHash> },
+  /// Membership of an organisation, by its original hash.
+  Membership { organization: ActionHash },
+}
+
+/// An offer of a role or a membership to one person, by someone who could give
+/// it. The person accepts by writing it themselves, once per device (ruling 46).
+/// Withdrawn by deleting it, which only the read side sees.
+#[hdk_entry_helper]
+#[derive(Clone, PartialEq)]
+pub struct Invitation {
+  /// The invited person's User record, original hash.
+  pub invitee: ActionHash,
+  pub offer: Offer,
+  /// The inviter's grant, held by the invitation's author.
+  pub grant: ActionHash,
 }
 
 /// One agent holding one role in one scope, and what authorised it.
@@ -304,19 +342,19 @@ pub fn root_is_valid<D: Serialize + std::fmt::Debug>(
   }
 }
 
-/// The index of the administration integrity zome in this DNA.
-fn administration_zome_index() -> ExternResult<ZomeIndex> {
+/// The index of an integrity zome in this DNA, by name.
+fn zome_index_of(zome: &str) -> ExternResult<ZomeIndex> {
   let names = dna_info()?.zome_names;
   let position = names
     .iter()
-    .position(|name| name.0.as_ref() == ADMINISTRATION_INTEGRITY_ZOME)
-    .ok_or_else(|| {
-      CommonError::InvalidData(format!(
-        "{} is not an integrity zome of this DNA",
-        ADMINISTRATION_INTEGRITY_ZOME
-      ))
-    })?;
+    .position(|name| name.0.as_ref() == zome)
+    .ok_or_else(|| CommonError::InvalidData(format!("{} is not an integrity zome of this DNA", zome)))?;
   Ok(ZomeIndex(position as u8))
+}
+
+/// The index of the administration integrity zome in this DNA.
+fn administration_zome_index() -> ExternResult<ZomeIndex> {
+  zome_index_of(ADMINISTRATION_INTEGRITY_ZOME)
 }
 
 /// Whether an action created an entry of the given type in the administration
@@ -326,6 +364,72 @@ fn is_administration_entry(action: &Action, entry_index: u8) -> ExternResult<boo
     return Ok(false);
   };
   Ok(def.zome_index == administration_zome_index()? && def.entry_index == EntryDefIndex(entry_index))
+}
+
+/// A valid `Invitation` and its inviter, or the reason it is not one. As
+/// [`load_grant`]: the record passed validation, and its entry type is the
+/// administration zome's.
+pub fn load_invitation(
+  hash: &ActionHash,
+) -> ExternResult<Result<(Invitation, AgentPubKey), InvitationValidationError>> {
+  let record = must_get_valid_record(hash.clone())?;
+  if !is_administration_entry(record.action(), INVITATION_ENTRY_INDEX)? {
+    return Ok(Err(InvitationValidationError::NotAnInvitation));
+  }
+  match record.entry().to_app_option::<Invitation>() {
+    Ok(Some(invitation)) => Ok(Ok((invitation, record.action().author().clone()))),
+    Ok(None) => Ok(Err(InvitationValidationError::NotAnInvitation)),
+    Err(e) => Ok(Err(InvitationValidationError::Unreadable(e.to_string()))),
+  }
+}
+
+/// Whether `device` is a `UserAgents` link from `person`'s User record to
+/// `agent`. Such a link validates only when the User's own author wrote it,
+/// and none is ever tombstoned, so it proves the key is that person's.
+pub fn device_belongs_to(
+  device: &ActionHash,
+  person: &ActionHash,
+  agent: &AgentPubKey,
+) -> ExternResult<Result<(), InvitationValidationError>> {
+  let record = must_get_valid_record(device.clone())?;
+  let ActionData::CreateLink(link) = &record.action().data else {
+    return Ok(Err(InvitationValidationError::DeviceProofNotUserAgents));
+  };
+  let zome = zome_index_of(USERS_ORGANIZATIONS_INTEGRITY_ZOME)?;
+  if link.zome_index != zome || link.link_type != LinkType(USER_AGENTS_LINK_INDEX) {
+    return Ok(Err(InvitationValidationError::DeviceProofNotUserAgents));
+  }
+  if link.base_address != AnyLinkableHash::from(person.clone())
+    || link.target_address != AnyLinkableHash::from(agent.clone())
+  {
+    return Ok(Err(InvitationValidationError::DeviceNotInvitees));
+  }
+  Ok(Ok(()))
+}
+
+/// A link tag that carries an accepted invitation: the invitation, then the
+/// device proof, 39 bytes each.
+pub fn invitation_tag(invitation: &ActionHash, device: &ActionHash) -> LinkTag {
+  let mut bytes = invitation.get_raw_39().to_vec();
+  bytes.extend_from_slice(device.get_raw_39());
+  LinkTag::new(bytes)
+}
+
+/// The invitation and device proof in a tag [`invitation_tag`] wrote.
+pub fn invitation_from_tag(
+  tag: &LinkTag,
+) -> Result<(ActionHash, ActionHash), InvitationValidationError> {
+  if tag.0.len() != 78 {
+    return Err(InvitationValidationError::TagCarriesNoInvitation);
+  }
+  let (a, b) = tag.0.split_at(39);
+  match (
+    ActionHash::try_from_raw_39(a.to_vec()),
+    ActionHash::try_from_raw_39(b.to_vec()),
+  ) {
+    (Ok(invitation), Ok(device)) => Ok((invitation, device)),
+    _ => Err(InvitationValidationError::TagCarriesNoInvitation),
+  }
 }
 
 /// A valid `RoleGrant` and the agent who wrote it, or the reason it is not one.

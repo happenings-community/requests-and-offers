@@ -468,6 +468,7 @@ validation_reasons!(
   OfferValidationError,
   ExchangeValidationError,
   GrantValidationError,
+  InvitationValidationError,
   MessagingValidationError,
   TimeframeValidationError,
   ListingValidationError,
@@ -963,6 +964,50 @@ pub enum GrantValidationError {
   IndexTombstoneRefused,
 }
 
+/// The reasons an invitation, or a grant or membership accepted from one, is refused
+/// (stewarding step 2, ruling 46).
+#[derive(Debug, Error, Clone, PartialEq, Eq)]
+pub enum InvitationValidationError {
+  #[error("an invitation is written by the holder of the grant it rests on")]
+  NotByGrantHolder,
+
+  #[error("member grants come with acceptance, not by invitation")]
+  MemberRoleNotInvited,
+
+  #[error("inviting someone to an organisation needs a grant that may add its members: {0}")]
+  MembershipNeedsAddMembers(String),
+
+  #[error("an invitation is never updated")]
+  UpdateRefused,
+
+  #[error("an invitation is withdrawn only by its inviter")]
+  WithdrawnOnlyByInviter,
+
+  #[error("the invitation named is not an invitation")]
+  NotAnInvitation,
+
+  #[error("the invitation named does not read as one: {0}")]
+  Unreadable(String),
+
+  #[error("a grant accepted from an invitation is written by its holder")]
+  AcceptedNotByHolder,
+
+  #[error("the invitation offers something else")]
+  OffersSomethingElse,
+
+  #[error("the device proof is not a link from the invited person to a device")]
+  DeviceProofNotUserAgents,
+
+  #[error("the device accepting is not the invited person's")]
+  DeviceNotInvitees,
+
+  #[error("this device has already accepted this invitation")]
+  UsedBefore,
+
+  #[error("the link's tag does not carry an invitation and a device proof")]
+  TagCarriesNoInvitation,
+}
+
 /// The reasons the messaging integrity zome gives.
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 pub enum MessagingValidationError {
@@ -1449,6 +1494,33 @@ mod validation_reason_tests {
     assert_eq!(
       invalid(OfferValidationError::TitleEmpty).unwrap(),
       ValidateCallbackResult::Invalid("Offer title cannot be empty".to_string())
+    );
+  }
+
+  #[test]
+  fn invitation_reasons_keep_their_text() {
+    use InvitationValidationError as I;
+    reads(I::NotByGrantHolder, "an invitation is written by the holder of the grant it rests on");
+    reads(I::MemberRoleNotInvited, "member grants come with acceptance, not by invitation");
+    reads(
+      I::MembershipNeedsAddMembers("why".into()),
+      "inviting someone to an organisation needs a grant that may add its members: why",
+    );
+    reads(I::UpdateRefused, "an invitation is never updated");
+    reads(I::WithdrawnOnlyByInviter, "an invitation is withdrawn only by its inviter");
+    reads(I::NotAnInvitation, "the invitation named is not an invitation");
+    reads(I::Unreadable("bad bytes".into()), "the invitation named does not read as one: bad bytes");
+    reads(I::AcceptedNotByHolder, "a grant accepted from an invitation is written by its holder");
+    reads(I::OffersSomethingElse, "the invitation offers something else");
+    reads(
+      I::DeviceProofNotUserAgents,
+      "the device proof is not a link from the invited person to a device",
+    );
+    reads(I::DeviceNotInvitees, "the device accepting is not the invited person's");
+    reads(I::UsedBefore, "this device has already accepted this invitation");
+    reads(
+      I::TagCarriesNoInvitation,
+      "the link's tag does not carry an invitation and a device proof",
     );
   }
 

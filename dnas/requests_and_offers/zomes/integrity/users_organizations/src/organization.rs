@@ -1,8 +1,11 @@
 use email_address::EmailAddress;
 use hdi::prelude::*;
 use utils::{
-  errors::{invalid, GrantValidationError, OrganizationValidationError},
-  grants::{chain_root, check_act, grant_from_tag, Ability},
+  errors::{invalid, GrantValidationError, InvitationValidationError, OrganizationValidationError},
+  grants::{
+    chain_root, check_act, device_belongs_to, grant_from_tag, invitation_from_tag, load_invitation,
+    Ability, Offer,
+  },
   is_image,
 };
 
@@ -87,6 +90,13 @@ pub fn validate_create_link_organization_membership(
   if !matches!(crate::entry_at(target_address)?, Some((_, crate::EntryTypes::User(_)))) {
     return invalid(OrganizationValidationError::MembershipLinkTarget(what.to_string()));
   }
+  // A member accepting an invitation writes their own link, carrying the invitation
+  // and their device proof (ruling 46).
+  if ability == Ability::AddMembers {
+    if let Ok((invitation, device)) = invitation_from_tag(tag) {
+      return validate_accepted_membership(link_author, &organization, target_address, &invitation, &device);
+    }
+  }
   let grant = grant_from_tag(tag).ok();
   let as_coordinator = check_act(&grant, link_author, &ability, &Some(organization))?;
   if as_coordinator.is_ok() {
@@ -98,6 +108,32 @@ pub fn validate_create_link_organization_membership(
       what: what.to_string(),
       reason: as_coordinator.err().map(|r| r.to_string()).unwrap_or_default(),
     }),
+  }
+}
+
+/// A member link written by the member, from an invitation to this organisation: the
+/// invitation offers membership of it, names the person the link points at, and the
+/// device proof shows the link's author is that person. A second device accepting the
+/// same invitation writes a second link to the same person, which changes nothing a
+/// reader sees, so it is not refused.
+fn validate_accepted_membership(
+  link_author: &AgentPubKey,
+  organization: &ActionHash,
+  target_address: &AnyLinkableHash,
+  invitation_hash: &ActionHash,
+  device: &ActionHash,
+) -> ExternResult<ValidateCallbackResult> {
+  let (invitation, _) = match load_invitation(invitation_hash)? {
+    Ok(found) => found,
+    Err(reason) => return invalid(reason),
+  };
+  let offered = Offer::Membership { organization: organization.clone() };
+  if invitation.offer != offered || target_address != &AnyLinkableHash::from(invitation.invitee.clone()) {
+    return invalid(InvitationValidationError::OffersSomethingElse);
+  }
+  match device_belongs_to(device, &invitation.invitee, link_author)? {
+    Ok(()) => Ok(ValidateCallbackResult::Valid),
+    Err(reason) => invalid(reason),
   }
 }
 

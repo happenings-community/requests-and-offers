@@ -1,8 +1,10 @@
 use grants::*;
 use hdi::prelude::*;
 use status::*;
-use utils::errors::{invalid, CommonValidationError, GrantValidationError, StatusValidationError};
-use utils::grants::{Role, RoleGrant, RoleRevocation};
+use utils::errors::{
+  invalid, CommonValidationError, GrantValidationError, InvitationValidationError, StatusValidationError,
+};
+use utils::grants::{Invitation, Role, RoleGrant, RoleRevocation};
 
 pub mod grants;
 pub mod status;
@@ -28,6 +30,10 @@ pub enum EntryTypes {
 
   /// A grant withdrawn. The grant and the acts made under it stand.
   RoleRevocation(RoleRevocation),
+
+  /// An offer of a role or a membership to one person, accepted by their writing it
+  /// themselves (ruling 46), at `utils::grants::INVITATION_ENTRY_INDEX`. Appended.
+  Invitation(Invitation),
 }
 
 /// Registry of all link types defined in this integrity zome.
@@ -146,6 +152,16 @@ fn validate_delete(action: &TypedAction<DeleteData>) -> ExternResult<ValidateCal
     Ok(Some(EntryTypes::RoleGrant(_))) | Ok(Some(EntryTypes::RoleRevocation(_))) => {
       invalid(GrantValidationError::DeleteRefused)
     }
+    // Withdrawing an invitation is its inviter's act. A grant already accepted
+    // from it stands; the read side stops counting one accepted after (ruling 46).
+    Ok(Some(EntryTypes::Invitation(_))) => {
+      let inviter = must_get_valid_record(action.deletes_address.clone())?.action().author().clone();
+      if &inviter == action.author() {
+        Ok(ValidateCallbackResult::Valid)
+      } else {
+        invalid(InvitationValidationError::WithdrawnOnlyByInviter)
+      }
+    }
     // Not this zome's entry: nothing here to refuse.
     Ok(None) => Ok(ValidateCallbackResult::Valid),
     Err(reason) => invalid(reason),
@@ -164,6 +180,7 @@ fn validate_entry(
   author: &AgentPubKey,
   is_update: bool,
   at: Timestamp,
+  prev_action: Option<&ActionHash>,
 ) -> ExternResult<ValidateCallbackResult> {
   match app_entry {
     EntryTypes::Status(status) => validate_status(status, author, is_update, at),
@@ -172,8 +189,10 @@ fn validate_entry(
     EntryTypes::RoleGrant(_) | EntryTypes::RoleRevocation(_) if is_update => {
       invalid(GrantValidationError::UpdateRefused)
     }
-    EntryTypes::RoleGrant(grant) => validate_role_grant(author, &grant),
+    EntryTypes::RoleGrant(grant) => validate_role_grant(author, &grant, prev_action),
     EntryTypes::RoleRevocation(revocation) => validate_role_revocation(author, &revocation),
+    EntryTypes::Invitation(_) if is_update => invalid(InvitationValidationError::UpdateRefused),
+    EntryTypes::Invitation(invitation) => validate_invitation(author, &invitation),
   }
 }
 
@@ -205,18 +224,20 @@ pub fn validate(op: Op) -> ExternResult<ValidateCallbackResult> {
 
   match op.flattened::<EntryTypes, LinkTypes>()? {
     FlatOp::CreateEntry(store_entry) => match store_entry {
-      OpEntry::CreateEntry { app_entry, action } => validate_entry(app_entry, action.author(), false, action.timestamp()),
+      OpEntry::CreateEntry { app_entry, action } => {
+        validate_entry(app_entry, action.author(), false, action.timestamp(), action.prev_action())
+      }
       OpEntry::UpdateEntry { app_entry, action, .. } => {
-        validate_entry(app_entry, action.author(), true, action.timestamp())
+        validate_entry(app_entry, action.author(), true, action.timestamp(), action.prev_action())
       }
       _ => Ok(ValidateCallbackResult::Valid),
     },
     FlatOp::CreateRecord(store_record) => match store_record {
       OpRecord::CreateEntry { app_entry, action } => {
-        validate_entry(app_entry, action.author(), false, action.timestamp())
+        validate_entry(app_entry, action.author(), false, action.timestamp(), action.prev_action())
       }
       OpRecord::UpdateEntry { app_entry, action, .. } => {
-        validate_entry(app_entry, action.author(), true, action.timestamp())
+        validate_entry(app_entry, action.author(), true, action.timestamp(), action.prev_action())
       }
       // Nothing in this zome is deleted: a status is a history, a grant or a
       // revocation is the record an act rests on. Routed here rather than left
@@ -230,7 +251,7 @@ pub fn validate(op: Op) -> ExternResult<ValidateCallbackResult> {
     // above. Left to fall through, it would mark a grant deleted on the word
     // of a node whose own record authority had refused the delete.
     FlatOp::Update(OpUpdate::Entry { app_entry, action }) => {
-      validate_entry(app_entry, action.author(), true, action.timestamp())
+      validate_entry(app_entry, action.author(), true, action.timestamp(), action.prev_action())
     }
     FlatOp::Delete(OpDelete { action }) => validate_delete(&action),
     FlatOp::Link(OpLink::CreateLink { link_type, action }) => {

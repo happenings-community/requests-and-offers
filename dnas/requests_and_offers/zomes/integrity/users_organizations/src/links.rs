@@ -165,6 +165,12 @@ mod tests {
     assert!(check_contact_role(&[0xff, 0xfe]).is_err());
   }
 
+  /// Invitations prove a device by its `UserAgents` link, found by this index.
+  #[test]
+  fn user_agents_is_at_the_index_invitations_read() {
+    assert_eq!(crate::LinkTypes::UserAgents as u8, utils::grants::USER_AGENTS_LINK_INDEX);
+  }
+
   #[test]
   fn a_contact_tag_carries_a_grant_then_the_role() {
     let grant = ActionHash::from_raw_36(vec![7; 36]);

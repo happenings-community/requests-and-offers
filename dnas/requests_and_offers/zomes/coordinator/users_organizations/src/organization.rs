@@ -27,6 +27,86 @@ fn require_on(ability: Ability, organization: &ActionHash) -> ExternResult<Actio
     .ok_or_else(|| OrganizationsError::NotCoordinator.into())
 }
 
+/// An organisation's links of one membership type that no removal names (ruling 47).
+fn current_links(organization: ActionHash, link_type: LinkTypes) -> ExternResult<Vec<Link>> {
+  let filter = link_type
+    .try_into_filter()
+    .map_err(|e| wasm_error!(WasmErrorInner::Guest(e.to_string())))?;
+  let links = get_links(LinkQuery::new(organization.clone(), filter), GetStrategy::Network)?;
+  let removed = removed_links(organization)?;
+  Ok(links.into_iter().filter(|link| !removed.contains(&link.create_link_hash)).collect())
+}
+
+/// The member, coordinator and contact links of an organisation that a removal names.
+/// An `OrganizationRemovals` link validates only when its removal does, so every
+/// removal reached here is valid.
+fn removed_links(organization: ActionHash) -> ExternResult<std::collections::HashSet<ActionHash>> {
+  let filter = LinkTypes::OrganizationRemovals
+    .try_into_filter()
+    .map_err(|e| wasm_error!(WasmErrorInner::Guest(e.to_string())))?;
+  let mut removed = std::collections::HashSet::new();
+  for link in get_links(LinkQuery::new(organization, filter), GetStrategy::Network)? {
+    let Some(hash) = link.target.into_action_hash() else {
+      continue;
+    };
+    if let Some(record) = get(hash, GetOptions::default())? {
+      if let Ok(Some(removal)) = record.entry().to_app_option::<Removal>() {
+        removed.insert(removal.link);
+      }
+    }
+  }
+  Ok(removed)
+}
+
+/// Ends a member, coordinator or contact link with a removal record, on the caller's
+/// grant (ruling 47). The link stays; readers leave it out.
+fn remove_link(
+  organization: &ActionHash,
+  link: &Link,
+  grant: ActionHash,
+  reason: Option<String>,
+) -> ExternResult<()> {
+  write_removal(organization, link, Some(grant), None, reason)
+}
+
+/// Ends the caller's own link: leaving needs no grant, only the device proof that
+/// the person the link points at is the caller.
+fn leave_link(organization: &ActionHash, link: &Link, person: &ActionHash) -> ExternResult<()> {
+  let device = my_device_link(person)?;
+  write_removal(organization, link, None, Some(device), None)
+}
+
+fn write_removal(
+  organization: &ActionHash,
+  link: &Link,
+  grant: Option<ActionHash>,
+  device: Option<ActionHash>,
+  reason: Option<String>,
+) -> ExternResult<()> {
+  let removal = create_entry(&EntryTypes::Removal(Removal {
+    link: link.create_link_hash.clone(),
+    grant,
+    device,
+    reason,
+  }))?;
+  create_link(organization.clone(), removal, LinkTypes::OrganizationRemovals, ())?;
+  Ok(())
+}
+
+/// The `UserAgents` link from `person` to the calling key: the device proof an
+/// invitation's acceptance or a leaving carries.
+pub fn my_device_link(person: &ActionHash) -> ExternResult<ActionHash> {
+  let me = AnyLinkableHash::from(agent_info()?.agent_initial_pubkey);
+  let filter = LinkTypes::UserAgents
+    .try_into_filter()
+    .map_err(|e| wasm_error!(WasmErrorInner::Guest(e.to_string())))?;
+  get_links(LinkQuery::new(person.clone(), filter), GetStrategy::Network)?
+    .into_iter()
+    .find(|link| link.target == me)
+    .map(|link| link.create_link_hash)
+    .ok_or(CommonError::LinkNotFound("this device's UserAgents".to_string()).into())
+}
+
 #[hdk_extern]
 pub fn create_organization(organization: Organization) -> ExternResult<Record> {
   let user_links = get_agent_user(agent_info()?.agent_initial_pubkey)?;
@@ -231,13 +311,7 @@ pub fn invite_member_to_organization(_input: OrganizationUserInput) -> ExternRes
 pub fn get_organization_members_links(
   organization_original_action_hash: ActionHash,
 ) -> ExternResult<Vec<Link>> {
-  let link_type_filter = LinkTypes::OrganizationMembers
-    .try_into_filter()
-    .map_err(|e| wasm_error!(WasmErrorInner::Guest(e.to_string())))?;
-  get_links(
-    LinkQuery::new(organization_original_action_hash, link_type_filter),
-    GetStrategy::Network,
-  )
+  current_links(organization_original_action_hash, LinkTypes::OrganizationMembers)
 }
 
 #[hdk_extern]
@@ -407,13 +481,7 @@ pub fn invite_coordinator_to_organization(_input: OrganizationUserInput) -> Exte
 pub fn get_organization_coordinators_links(
   organization_original_action_hash: ActionHash,
 ) -> ExternResult<Vec<Link>> {
-  let link_type_filter = LinkTypes::OrganizationCoordinators
-    .try_into_filter()
-    .map_err(|e| wasm_error!(WasmErrorInner::Guest(e.to_string())))?;
-  get_links(
-    LinkQuery::new(organization_original_action_hash, link_type_filter),
-    GetStrategy::Network,
-  )
+  current_links(organization_original_action_hash, LinkTypes::OrganizationCoordinators)
 }
 
 #[hdk_extern]
@@ -457,13 +525,7 @@ pub fn is_organization_coordinator(input: OrganizationUserInput) -> ExternResult
 pub fn get_organization_contacts_links(
   organization_original_action_hash: ActionHash,
 ) -> ExternResult<Vec<Link>> {
-  let link_type_filter = LinkTypes::OrganizationContacts
-    .try_into_filter()
-    .map_err(|e| wasm_error!(WasmErrorInner::Guest(e.to_string())))?;
-  get_links(
-    LinkQuery::new(organization_original_action_hash, link_type_filter),
-    GetStrategy::Network,
-  )
+  current_links(organization_original_action_hash, LinkTypes::OrganizationContacts)
 }
 
 #[hdk_extern]
@@ -513,7 +575,7 @@ pub fn set_organization_contact(input: OrganizationContactInput) -> ExternResult
   let existing_links =
     get_organization_contacts_links(input.organization_original_action_hash.0.clone())?;
   for link in existing_links {
-    delete_link(link.create_link_hash, GetOptions::default())?;
+    remove_link(&input.organization_original_action_hash.0, &link, grant.clone(), None)?;
   }
 
   create_link(
@@ -530,15 +592,15 @@ pub fn set_organization_contact(input: OrganizationContactInput) -> ExternResult
 pub fn remove_organization_contact(
   organization_original_action_hash: ActionHash,
 ) -> ExternResult<bool> {
-  require_on(Ability::ManageOrganisation, &organization_original_action_hash)?;
+  let grant = require_on(Ability::ManageOrganisation, &organization_original_action_hash)?;
 
-  let links = get_organization_contacts_links(organization_original_action_hash)?;
+  let links = get_organization_contacts_links(organization_original_action_hash.clone())?;
   if links.is_empty() {
     return Err(OrganizationsError::NotContact.into());
   }
 
   for link in links {
-    delete_link(link.create_link_hash, GetOptions::default())?;
+    remove_link(&organization_original_action_hash, &link, grant.clone(), None)?;
   }
 
   Ok(true)
@@ -620,7 +682,7 @@ pub fn leave_organization(original_action_hash: ActionHash) -> ExternResult<bool
   let contact_links = get_organization_contacts_links(original_action_hash.clone())?;
   for link in contact_links {
     if link.target.clone().into_action_hash() == Some(agent_user_action_hash.clone()) {
-      delete_link(link.create_link_hash, GetOptions::default())?;
+      leave_link(&original_action_hash, &link, &agent_user_action_hash)?;
     }
   }
 
@@ -638,11 +700,11 @@ pub fn leave_organization(original_action_hash: ActionHash) -> ExternResult<bool
     }
   }
 
-  // Delete OrganizationMembers link
+  // End the OrganizationMembers link with the leaver's own removal
   for link in organization_members_links.clone() {
     if let Some(hash) = link.target.clone().into_action_hash() {
       if hash == agent_user_action_hash {
-        delete_link(link.create_link_hash, GetOptions::default())?;
+        leave_link(&original_action_hash, &link, &agent_user_action_hash)?;
         break;
       }
     }
@@ -659,7 +721,7 @@ pub fn leave_organization(original_action_hash: ActionHash) -> ExternResult<bool
 
 #[hdk_extern]
 pub fn remove_organization_member(input: OrganizationUserInput) -> ExternResult<ActionHash> {
-  require_on(Ability::RemoveMembers, &input.organization_original_action_hash.0)?;
+  let grant = require_on(Ability::RemoveMembers, &input.organization_original_action_hash.0)?;
 
   if !is_organization_accepted(&input.organization_original_action_hash.0)? {
     return Err(AdministrationError::EntityNotAccepted("organization".to_string()).into());
@@ -678,7 +740,9 @@ pub fn remove_organization_member(input: OrganizationUserInput) -> ExternResult<
     get_organization_contacts_links(input.organization_original_action_hash.0.clone())?;
   for link in contact_links {
     if link.target.clone().into_action_hash() == Some(input.user_original_action_hash.0.clone()) {
-      delete_link(link.create_link_hash, GetOptions::default())?;
+      let contact_grant =
+        require_on(Ability::ManageOrganisation, &input.organization_original_action_hash.0)?;
+      remove_link(&input.organization_original_action_hash.0, &link, contact_grant, None)?;
     }
   }
 
@@ -695,7 +759,7 @@ pub fn remove_organization_member(input: OrganizationUserInput) -> ExternResult<
     })
     .ok_or(CommonError::LinkNotFound("member".to_string()))?;
 
-  delete_link(link.create_link_hash, GetOptions::default())?;
+  remove_link(&input.organization_original_action_hash.0, &link, grant, None)?;
 
   let user_organizations_links =
     get_user_organizations_links(input.user_original_action_hash.0.clone())?;
@@ -716,7 +780,8 @@ pub fn remove_organization_member(input: OrganizationUserInput) -> ExternResult<
 #[hdk_extern]
 pub fn remove_organization_coordinator(input: OrganizationUserInput) -> ExternResult<bool> {
   // Removal stays with whoever could grant (ruling 37).
-  require_on(Ability::Grant(Role::OrgCoordinator), &input.organization_original_action_hash.0)?;
+  let grant =
+    require_on(Ability::Grant(Role::OrgCoordinator), &input.organization_original_action_hash.0)?;
 
   if !is_organization_accepted(&input.organization_original_action_hash.0)? {
     return Err(AdministrationError::EntityNotAccepted("organization".to_string()).into());
@@ -749,7 +814,7 @@ pub fn remove_organization_coordinator(input: OrganizationUserInput) -> ExternRe
     })?;
   }
 
-  delete_link(link.create_link_hash, GetOptions::default())?;
+  remove_link(&input.organization_original_action_hash.0, &link, grant, None)?;
 
   Ok(true)
 }
@@ -847,7 +912,10 @@ pub fn delete_organization(
 ) -> ExternResult<ActionHash> {
   require_dissolve(&organization_original_action_hash)?;
 
-  // Delete member links first
+  // The member, coordinator and contact links are never tombstoned (ruling 47), and
+  // nothing reads them once the organisation's record is deleted: only each member's
+  // own pointer to it goes. Closing an accepted organisation by status replaces this
+  // in stewarding step 4 (ruling 32).
   let mut removed_pointers: Vec<ActionHash> = Vec::new();
   let members_links = get_organization_members_links(organization_original_action_hash.clone())?;
   for link in members_links.clone() {
@@ -868,9 +936,6 @@ pub fn delete_organization(
         }
       }
     }
-
-    // Delete OrganizationMembers link
-    delete_link(link.create_link_hash, GetOptions::default())?;
   }
 
   // The creator's own pointer to the organisation, written when they proposed
@@ -899,7 +964,6 @@ pub fn delete_organization(
     if let Some(user) = link.target.clone().into_action_hash() {
       holders.extend(get_user_agents(user)?);
     }
-    delete_link(link.create_link_hash, GetOptions::default())?;
   }
   holders.sort_by_key(|agent| *agent == me);
   for holder in holders {
@@ -909,13 +973,6 @@ pub fn delete_organization(
       scope: Some(organization_original_action_hash.clone()),
       reason: "organisation deleted".to_string(),
     })?;
-  }
-
-  // Delete contact links
-  let contact_links =
-    get_organization_contacts_links(organization_original_action_hash.clone())?;
-  for link in contact_links {
-    delete_link(link.create_link_hash, GetOptions::default())?;
   }
 
   // Delete organization links

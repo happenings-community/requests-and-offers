@@ -1,13 +1,15 @@
 pub mod organization;
 mod links;
+pub mod removal;
 mod tests;
 pub mod user;
 
 pub use organization::*;
+pub use removal::*;
 pub use user::*;
 
 use hdi::prelude::*;
-use utils::errors::{invalid, CommonValidationError, UserValidationError};
+use utils::errors::{invalid, CommonValidationError, OrganizationValidationError, UserValidationError};
 use utils::grants::{Ability, Role};
 
 #[derive(Serialize, Deserialize)]
@@ -17,6 +19,8 @@ use utils::grants::{Ability, Role};
 pub enum EntryTypes {
   User(User),
   Organization(Organization),
+  /// Someone removed from an organisation, or leaving it (ruling 47). Appended.
+  Removal(Removal),
 }
 
 #[derive(Serialize, Deserialize)]
@@ -37,6 +41,9 @@ pub enum LinkTypes {
   OrganizationMembers,
   OrganizationStatus,
   OrganizationContacts,
+  /// From an organisation to each removal of one of its member, coordinator or
+  /// contact links. Appended: link types are positional.
+  OrganizationRemovals,
 }
 
 #[hdk_extern]
@@ -61,6 +68,8 @@ fn validate_entry(
     EntryTypes::Organization(organization) => {
       validate_organization_write(organization, author, update_of)
     }
+    EntryTypes::Removal(_) if update_of.is_some() => invalid(OrganizationValidationError::RemovalIsARecord),
+    EntryTypes::Removal(removal) => validate_removal(author, &removal),
   }
 }
 
@@ -157,6 +166,7 @@ pub fn validate(op: Op) -> ExternResult<ValidateCallbackResult> {
           EntryTypes::Organization(_original_organization) => {
             return Ok(ValidateCallbackResult::Valid)
           }
+          EntryTypes::Removal(_) => return invalid(OrganizationValidationError::RemovalIsARecord),
         }
       }
       _ => (),
@@ -180,6 +190,13 @@ pub fn validate(op: Op) -> ExternResult<ValidateCallbackResult> {
           &action.tag,
           "coordinators",
           Ability::Grant(Role::OrgCoordinator),
+        );
+      }
+      LinkTypes::OrganizationRemovals => {
+        return validate_create_link_organization_removals(
+          action.author(),
+          &action.base_address,
+          &action.target_address,
         );
       }
       // The update-chain rules (`validate_update_link`).
@@ -238,6 +255,14 @@ pub fn validate(op: Op) -> ExternResult<ValidateCallbackResult> {
           original_action.target_address.clone(),
           original_action.tag.clone(),
         );
+      }
+      // Who belongs to an organisation is ended by a removal record, never a
+      // tombstone, and the removal index is a record too (ruling 47).
+      LinkTypes::OrganizationMembers
+      | LinkTypes::OrganizationCoordinators
+      | LinkTypes::OrganizationContacts
+      | LinkTypes::OrganizationRemovals => {
+        return invalid(OrganizationValidationError::MembershipTombstoneRefused);
       }
       // the links that say who a member is are never tombstoned, by anyone (documentation/architecture/validation.md)
       LinkTypes::UserAgents | LinkTypes::MyUser => {

@@ -581,6 +581,27 @@ pub enum OrganizationValidationError {
 
   #[error("naming an organisation's contact person is a role act: {0}")]
   ContactIsRoleAct(String),
+
+  #[error("a removal names an organisation's member, coordinator or contact link")]
+  RemovalNotOfMembership,
+
+  #[error("removing someone from an organisation is a role act: {0}")]
+  RemovalIsRoleAct(String),
+
+  #[error("leaving names your own link and proves the device is yours")]
+  LeavingNotYourOwn,
+
+  #[error("a removal's reason is at most {0} bytes")]
+  RemovalReasonTooLong(usize),
+
+  #[error("a removal is a record: never updated or deleted")]
+  RemovalIsARecord,
+
+  #[error("an organisation's member, coordinator and contact links are never tombstoned; write a removal")]
+  MembershipTombstoneRefused,
+
+  #[error("an OrganizationRemovals link runs from the organisation to a removal of one of its links, written by the remover")]
+  RemovalLinkMismatch,
 }
 
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
@@ -1498,6 +1519,26 @@ mod validation_reason_tests {
   }
 
   #[test]
+  fn removal_reasons_keep_their_text() {
+    use OrganizationValidationError as O;
+    reads(
+      O::RemovalNotOfMembership,
+      "a removal names an organisation's member, coordinator or contact link",
+    );
+    reads(O::LeavingNotYourOwn, "leaving names your own link and proves the device is yours");
+    reads(O::RemovalReasonTooLong(500), "a removal's reason is at most 500 bytes");
+    reads(O::RemovalIsARecord, "a removal is a record: never updated or deleted");
+    reads(
+      O::MembershipTombstoneRefused,
+      "an organisation's member, coordinator and contact links are never tombstoned; write a removal",
+    );
+    reads(
+      O::RemovalLinkMismatch,
+      "an OrganizationRemovals link runs from the organisation to a removal of one of its links, written by the remover",
+    );
+  }
+
+  #[test]
   fn invitation_reasons_keep_their_text() {
     use InvitationValidationError as I;
     reads(I::NotByGrantHolder, "an invitation is written by the holder of the grant it rests on");
@@ -1719,6 +1760,10 @@ mod validation_reason_tests {
     reads(
       OrganizationValidationError::ContactIsRoleAct(why()),
       &format!("naming an organisation's contact person is a role act{tail}"),
+    );
+    reads(
+      OrganizationValidationError::RemovalIsRoleAct(why()),
+      &format!("removing someone from an organisation is a role act{tail}"),
     );
     reads(
       MessagingValidationError::SendIsMemberAct(why()),

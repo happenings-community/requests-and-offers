@@ -502,7 +502,7 @@ const USER_UPDATES_LINK: u8 = 0;
 const ORGANIZATION_UPDATES_LINK: u8 = 6;
 /// `OrganizationMembers`, after `OrganizationCoordinators`.
 const ORGANIZATION_MEMBERS_LINK: u8 = 9;
-/// `OrganizationContacts`, the last of `users_organizations_integrity::LinkTypes`.
+/// `OrganizationContacts`, before `OrganizationRemovals`.
 const ORGANIZATION_CONTACTS_LINK: u8 = 11;
 const SERVICE_TYPE: u8 = 0;
 /// `ServiceTypeStatusUpdates` in `service_types_integrity::LinkTypes`.

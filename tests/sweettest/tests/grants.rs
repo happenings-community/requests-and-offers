@@ -1172,7 +1172,9 @@ async fn an_interest_carries_the_member_grant_its_author_holds() {
     let mine = grant_for_role(&conductors[2], &mallory, mallory.agent_pubkey(), "member").await;
     let bobs = grant_for_role(&conductors[1], bob, bob.agent_pubkey(), "member").await;
     let st = a_service_type(&conductors[0], alice, "Gardening").await;
+    let fpf = a_medium(&conductors[0], alice, "PIF", "Free/Pay it Forward").await;
     await_consistency_s(15, [alice, bob, &mallory]).await.unwrap();
+    let fpfs = medium_approval_of(&conductors[2], &mallory, &fpf).await;
 
     // A real listing to be interested in.
     let listing = forge_entry(
@@ -1180,7 +1182,12 @@ async fn an_interest_carries_the_member_grant_its_author_holds() {
         &mallory,
         requests,
         REQUEST,
-        a_request("a listing", Some(mine.clone()), Some(st.clone()), Some(approval_of(&conductors[2], &mallory, &st).await)),
+        // A listing names at least one medium of exchange (#234).
+        naming(
+            a_request("a listing", Some(mine.clone()), Some(st.clone()), Some(approval_of(&conductors[2], &mallory, &st).await)),
+            &[fpf],
+            &[fpfs],
+        ),
     )
     .await
     .unwrap_or_else(|e| panic!("the listing should be written; got {e}"));

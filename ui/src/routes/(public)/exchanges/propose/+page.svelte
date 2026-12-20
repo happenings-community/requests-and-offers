@@ -37,6 +37,7 @@
     namedInterest,
     proposalCounterparty,
     reciprocalTermFor,
+    SERVICE_EXCHANGE_CODE,
     termLabel,
     type ExchangeRole
   } from '$lib/utils/exchange-ui';
@@ -47,7 +48,7 @@
   const toastStore = getToastStore();
 
   /** A medium the listing names; `hash` is the root the listing holds, which the agreement names (#234). */
-  type Medium = { name: string; currency: boolean; hash: ActionHash };
+  type Medium = { name: string; currency: boolean; serviceExchange: boolean; hash: ActionHash };
 
   /**
    * Read through the module that builds these links, so the keys cannot drift apart.
@@ -195,6 +196,10 @@
   );
   const isCurrency = $derived(mediums.find((m) => m.name === medium)?.currency ?? false);
   const mediumHash = $derived(mediums.find((m) => m.name === medium)?.hash);
+  // By its code, as validation decides: a name is display text an administrator may edit.
+  const isServiceExchange = $derived(
+    mediums.find((m) => m.name === medium)?.serviceExchange ?? false
+  );
   // The other party: the interested member when the author proposes, the author otherwise.
   const other = $derived(
     proposalCounterparty(listing?.creator, memberHash, me) === listing?.creator ? creator : member
@@ -208,12 +213,18 @@
     quantity: hoursDecimal ? { value: hoursDecimal, unit: 'hours' } : null
   });
   const reciprocal = $derived(
-    reciprocalTermFor({ medium, isCurrency, returnService, amount: listing?.amount })
+    reciprocalTermFor({
+      medium,
+      isCurrency,
+      isServiceExchange,
+      returnService,
+      amount: listing?.amount
+    })
   );
 
   /** True while the proposer has said none of the offers suit. Nothing can be
    * sent in that state, so the sentinel never becomes a term. */
-  const noneSuit = $derived(medium === 'Service Exchange' && returnService === '__none__');
+  const noneSuit = $derived(isServiceExchange && returnService === '__none__');
 
   /**
    * A listing that publishes no service, or no medium, cannot be proposed from at all.
@@ -236,8 +247,8 @@
       // network has; a listing names at least one medium (#234).
       !!medium &&
       !!mediumHash &&
-      !(medium === 'Service Exchange' && !returnService) &&
-      !(medium === 'Service Exchange' && giverOffers.length === 0) &&
+      !(isServiceExchange && !returnService) &&
+      !(isServiceExchange && giverOffers.length === 0) &&
       !noneSuit
   );
 
@@ -289,7 +300,14 @@
         const found = await Promise.all(
           (item.medium_of_exchange_hashes ?? []).map(async (h: ActionHash) => {
             const m = await runEffect(mediumsOfExchangeStore.getMediumOfExchange(h));
-            return m ? { name: m.name, currency: m.exchange_type === 'currency', hash: h } : null;
+            return m
+              ? {
+                  name: m.name,
+                  currency: m.exchange_type === 'currency',
+                  serviceExchange: m.code === SERVICE_EXCHANGE_CODE,
+                  hash: h
+                }
+              : null;
           })
         );
         // A hash the listing names but that will not resolve is a failure, not a shorter
@@ -527,7 +545,7 @@
         {/if}
       </div>
 
-      {#if medium === 'Service Exchange'}
+      {#if isServiceExchange}
         <!-- A container, not a label: it holds links, buttons and notices beside the one
              control it names, and a label may hold only that control. -->
         <div class="label">
@@ -592,7 +610,7 @@
             </span>
           {/if}
         </div>
-      {:else if medium === 'Free/Pay it Forward'}
+      {:else if reciprocal.resource_kind === 'Gift' && !!medium}
         <p class="text-sm text-surface-500">This is a gift. Nothing is expected in return.</p>
       {/if}
 

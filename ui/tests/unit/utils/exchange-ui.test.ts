@@ -430,6 +430,7 @@ describe('reciprocalTermFor', () => {
     expect(
       reciprocalTermFor({
         medium: 'Service Exchange',
+        isServiceExchange: true,
         isCurrency: false,
         returnService: 'Bike repairs'
       }).resource_conforms_to
@@ -438,6 +439,7 @@ describe('reciprocalTermFor', () => {
     expect(
       reciprocalTermFor({
         medium: 'Service Exchange',
+        isServiceExchange: true,
         isCurrency: false,
         returnService: '__none__'
       }).resource_conforms_to

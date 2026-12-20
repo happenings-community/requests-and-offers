@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { SERVICE_EXCHANGE_CODE } from '$lib/utils/exchange-ui';
   import { hasEstimate, readEstimate } from '$lib/utils/estimate';
   import { getToastStore, getModalStore, type ModalComponent } from '@skeletonlabs/skeleton';
   import { InputChip } from '@skeletonlabs/skeleton';
@@ -119,7 +120,7 @@
   const serviceExchangeSelected = $derived(
     mediumsOfExchangeStore.approvedMediumsOfExchange.some(
       (moe) =>
-        moe.name === 'Service Exchange' &&
+        moe.code === SERVICE_EXCHANGE_CODE &&
         selectedMediumOfExchange.some((h) => h.toString() === moe.original_action_hash?.toString())
     )
   );

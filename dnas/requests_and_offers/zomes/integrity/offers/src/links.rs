@@ -41,7 +41,9 @@ fn spec(link_type: &LinkTypes) -> Option<Spec> {
       base: End::Path(ARCHIVED),
       target: End::Record(&[OFFER]),
       writer: Writer::AuthorOfTarget,
-      tombstone: Tombstone::Never,
+      // The author takes it out when they delete the listing, as from the active
+      // list: an archived listing with no exchanges may be deleted (ruling 39).
+      tombstone: Tombstone::Author,
     },
     // The creator's own user to the offer. Tombstoned with the offer, by its
     // creator.

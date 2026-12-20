@@ -889,19 +889,15 @@ export const createAdministrationStore = (): E.Effect<
             }
             return E.succeed(status);
           }),
-          // Then proceed with admin registration
+          // Then invite them: they become an administrator when they accept (ruling 46),
+          // so nothing is marked here.
           E.flatMap(() =>
-            administrationService.addAdministrator({
-              entity: AdministrationEntity.Network,
-              entity_original_action_hash,
-              agent_pubkeys
+            administrationService.invite({
+              invitee: entity_original_action_hash,
+              offer: { Role: { role: 'admin', scope: null } }
             })
           ),
-          E.tap((success) => {
-            if (success) {
-              markAdministrator(entity_original_action_hash);
-            }
-          }),
+          E.map(() => true),
           E.catchAll((error) =>
             E.fail(AdministrationError.fromError(error, ERROR_CONTEXTS.ADD_ADMINISTRATOR))
           )

@@ -128,7 +128,7 @@
           await runEffect(administrationStore.fetchAllUsers());
 
           toastStore.trigger({
-            message: 'Administrator added successfully',
+            message: 'Invitation sent: they become an administrator when they accept it',
             background: 'variant-filled-success'
           });
           modalStore.close();
@@ -146,7 +146,7 @@
 
 <article class="hcron-modal p-4">
   <header class="mb-4">
-    <h3 class="h3">Add Administrator</h3>
+    <h3 class="h3">Invite an administrator</h3>
     <div class="input-group input-group-divider mt-4 grid-cols-[auto_1fr_auto]">
       <div class="input-group-shim">🔍</div>
       <input type="search" placeholder="Search users..." bind:value={searchInput} />

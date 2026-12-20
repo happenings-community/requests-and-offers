@@ -31,7 +31,12 @@ const OFFER_TITLE = 'E2E Journey Offer';
 const OFFER_TITLE_EDITED = 'E2E Journey Offer (edited)';
 
 async function offerHashByTitle(client: AppWebsocket, title: string): Promise<string> {
-  const records = (await callZome(client, 'offers', 'get_active_offers', null)) as HolochainRecord[];
+  const records = (await callZome(
+    client,
+    'offers',
+    'get_active_offers',
+    null
+  )) as HolochainRecord[];
   const match = records.find((r) => decodeRecordEntry<{ title: string }>(r)?.title === title);
   if (!match) throw new Error(`[e2e] No active offer titled "${title}"`);
   // Latest records after an edit are Update actions — resolve the original.
@@ -89,7 +94,9 @@ test.describe.serial('04 — offers: full lifecycle through the UI', () => {
 
     // Type into the links chip and do not press Enter, so the text stays
     // pending in the input rather than becoming a chip.
-    await page.locator('label:has-text("Links (optional)") input.input-chip-field').fill('https://example.org/unadded');
+    await page
+      .locator('label:has-text("Links (optional)") input.input-chip-field')
+      .fill('https://example.org/unadded');
 
     await page.getByRole('button', { name: 'Create Offer' }).click();
 
@@ -100,8 +107,15 @@ test.describe.serial('04 — offers: full lifecycle through the UI', () => {
     await expect(page).toHaveURL(/\/offers\/create(\?|$)/);
 
     // The refusal has to reach the DHT: nothing by this title was written.
-    const records = (await callZome(client, 'offers', 'get_active_offers', null)) as HolochainRecord[];
-    expect(records.some((r) => decodeRecordEntry<{ title: string }>(r)?.title === title)).toBe(false);
+    const records = (await callZome(
+      client,
+      'offers',
+      'get_active_offers',
+      null
+    )) as HolochainRecord[];
+    expect(records.some((r) => decodeRecordEntry<{ title: string }>(r)?.title === title)).toBe(
+      false
+    );
   });
 
   test('the form holds one service type: a second pick replaces the first', async ({ page }) => {

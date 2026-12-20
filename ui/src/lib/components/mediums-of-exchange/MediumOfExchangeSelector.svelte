@@ -4,6 +4,7 @@
   import mediumsOfExchangeStore from '$lib/stores/mediums_of_exchange.store.svelte';
   import { getToastStore } from '@skeletonlabs/skeleton';
   import { runEffect } from '$lib/utils/effect';
+  import { useMediumRoots } from '$lib/composables/domain/hrea/useMediumRoots.svelte';
 
   type Props = {
     selectedMediums?: ActionHash[];
@@ -43,12 +44,12 @@
   // Each medium's chain root, keyed by the revision hash the list carries. Approving a
   // medium rewrites it, so the list's hash is a revision, while a published listing
   // links to the root. A medium is selected when either hash is in the selection.
-  let rootOf = $state<Record<string, string>>({});
+  const roots = useMediumRoots();
 
   function isMediumSelected(medium: UIMediumOfExchange): boolean {
     const revision = medium.original_action_hash?.toString();
     if (!revision) return false;
-    const root = rootOf[revision];
+    const root = roots.rootOf.get(revision);
     return selectedHashes.some((hash) => {
       const h = hash.toString();
       return h === revision || h === root;
@@ -59,30 +60,22 @@
     const h = hash.toString();
     return mediums.find((m) => {
       const revision = m.original_action_hash?.toString();
-      return revision === h || (revision !== undefined && rootOf[revision] === h);
+      return revision === h || (revision !== undefined && roots.rootOf.get(revision) === h);
     });
   }
 
   // Whether a selected hash names the medium whose list (revision) hash is given.
   function sameMedium(hash: ActionHash, revision: string): boolean {
     const h = hash.toString();
-    return h === revision || h === rootOf[revision];
+    return h === revision || h === roots.rootOf.get(revision);
   }
 
-  async function loadRoots(list: UIMediumOfExchange[]) {
-    const pairs = await Promise.all(
-      list.map(async (medium) => {
-        const revision = medium.original_action_hash;
-        if (!revision) return null;
-        try {
-          const root = await runEffect(mediumsOfExchangeStore.resolveToOriginal(revision));
-          return [revision.toString(), root.toString()] as const;
-        } catch {
-          return null;
-        }
-      })
+  function loadRoots(list: UIMediumOfExchange[]): Promise<void> {
+    return roots.track(
+      list.flatMap((medium) =>
+        medium.original_action_hash ? [medium.original_action_hash.toString()] : []
+      )
     );
-    rootOf = Object.fromEntries(pairs.filter((pair) => pair !== null));
   }
 
   let loading = $state(false);

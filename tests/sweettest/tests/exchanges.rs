@@ -1109,3 +1109,124 @@ async fn a_free_text_timeframe_does_not_deserialise() {
         "free text must fail to deserialise: {result:?}"
     );
 }
+
+/// The parts of an `Agreement` entry the pairing test reads.
+#[derive(Debug, Serialize, Deserialize)]
+struct PairView {
+    medium: String,
+    reciprocal: TermView,
+}
+holochain_serialized_bytes::holochain_serial!(PairView);
+
+#[derive(Debug, Serialize, Deserialize)]
+struct TermView {
+    resource_conforms_to: String,
+    resource_kind: String,
+}
+
+/// **A Service Exchange pairs a request with the giver's own offer** (Sam, 20 December).
+///
+/// Bob requests garden help naming Service Exchange; Alice provides, and the return is
+/// one of Bob's offers. Tests that only ever named Free/Pay it Forward never wrote this
+/// pair, which is how it was missed before. The pair is checked end to end: both
+/// listings written with real mediums, the giver's offer found where the propose page
+/// looks for it, and the agreement proposed, accepted and completed on it.
+///
+/// Bob's offer also names a medium he suggested and Alice approved. Approval writes a
+/// revision, and the create form picks from the approved list, so the offer is given the
+/// revision hash: the listing must still hold the root.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_service_exchange_pairs_a_request_with_the_givers_offer() {
+    let t = three_members(true).await;
+    let (alice_c, bob_c) = (&t.conductors[0], &t.conductors[1]);
+    let service_exchange = a_medium(alice_c, &t.alice, "SE", "Service Exchange").await;
+    let seeds: Record = bob_c
+        .call(&t.bob.zome("mediums_of_exchange"), "suggest_medium_of_exchange", sample_medium_of_exchange("SEEDS", "Seeds"))
+        .await;
+    let seeds = seeds.signed_action.hashed.hash.clone();
+    t.sync().await;
+    let _: () = alice_c
+        .call(&t.alice.zome("mediums_of_exchange"), "approve_medium_of_exchange", seeds.clone())
+        .await;
+    t.sync().await;
+    let approved: Vec<Record> = bob_c
+        .call(&t.bob.zome("mediums_of_exchange"), "get_approved_mediums_of_exchange", ())
+        .await;
+    let seeds_revision = approved
+        .iter()
+        .find(|r| r.entry().to_app_option::<MediumOfExchange>().ok().flatten().is_some_and(|m| m.name == "Seeds"))
+        .expect("Seeds is approved")
+        .action_address()
+        .clone();
+    assert_ne!(seeds_revision, seeds, "approval writes a revision, so the list carries a hash other than the root");
+
+    // Bob's offer, the return side, names Service Exchange and Seeds by its revision.
+    let mut offer = sample_offer("Dog walking", t.service_type.clone(), service_exchange.clone());
+    offer.medium_of_exchange_hashes.push(seeds_revision);
+    let offer: Record = bob_c.call(&t.bob.zome("offers"), "create_offer", offer).await;
+    let written: Offer = offer.entry().to_app_option().unwrap().expect("an offer");
+    assert_eq!(
+        written.medium_of_exchange_hashes,
+        vec![service_exchange.clone(), seeds.clone()],
+        "the offer holds each medium's root, whatever revision it was given"
+    );
+    assert_eq!(written.medium_of_exchange_approvals.len(), 2, "with an approval for each");
+
+    // Bob's request, the listing the exchange is on, names Service Exchange too.
+    let request: Record = bob_c
+        .call(&t.bob.zome("requests"), "create_request", sample_request("Garden help", t.service_type.clone(), service_exchange.clone()))
+        .await;
+    let request = request.signed_action.hashed.hash.clone();
+    t.sync().await;
+
+    // The propose page finds the giver's offers here; Bob gives the return.
+    let bob_user = user_of(bob_c, &t.bob).await;
+    let givers: Vec<Record> = alice_c
+        .call(&t.alice.zome("offers"), "get_user_active_offers", bob_user)
+        .await;
+    assert!(
+        givers.iter().any(|r| r.action_address() == offer.action_address()),
+        "Bob's offer is among the offers the proposer can name"
+    );
+
+    // Alice shows interest and proposes: she provides, Bob returns dog walking.
+    let interest: Record = alice_c
+        .call(&t.alice.zome("exchanges"), "create_interest", json!({ "listing": request, "listing_type": "Request" }))
+        .await;
+    let interest = interest.signed_action.hashed.hash.clone();
+    t.sync().await;
+    let proposal: Record = alice_c
+        .call(
+            &t.alice.zome("exchanges"),
+            "create_agreement",
+            json!({
+                "listing": request,
+                "listing_type": "Request",
+                "interest": interest,
+                "primary": service_term("Provide", "Gardening"),
+                "reciprocal": { "direction": "Receive", "resource_conforms_to": "Dog walking", "resource_kind": "Service", "quantity": null },
+                "medium": "Service Exchange",
+                "terms": "",
+                "delivery_timeframe": { "Preset": "WithinTwoWeeks" }
+            }),
+        )
+        .await;
+    let proposal = proposal.signed_action.hashed.hash.clone();
+    t.sync().await;
+
+    let _: Record = bob_c
+        .call(&t.bob.zome("exchanges"), "respond_to_agreement", json!({ "agreement": proposal, "accepted": true, "note": "" }))
+        .await;
+    t.sync().await;
+    for (i, cell) in [(0usize, &t.alice), (1usize, &t.bob)] {
+        let _: Record = t.conductors[i].call(&cell.zome("exchanges"), "complete_agreement", proposal.clone()).await;
+    }
+    t.sync().await;
+
+    let ex: Exchange = bob_c.call(&t.bob.zome("exchanges"), "get_exchange", proposal.clone()).await;
+    assert_eq!(status_of(&ex), "Complete");
+    let pair: PairView = ex.agreement.entry().to_app_option().unwrap().expect("an agreement");
+    assert_eq!(pair.medium, "Service Exchange");
+    assert_eq!(pair.reciprocal.resource_kind, "Service");
+    assert_eq!(pair.reciprocal.resource_conforms_to, "Dog walking", "the return names the giver's offer");
+}

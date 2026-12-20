@@ -59,7 +59,9 @@ export interface AdministrationService {
     offer: InvitationOffer;
   }) => E.Effect<ActionHash, AdministrationError, never>;
   readonly getMyInvitations: () => E.Effect<InvitationView[], AdministrationError, never>;
-  readonly acceptInvitation: (invitation: ActionHash) => E.Effect<boolean, AdministrationError, never>;
+  readonly acceptInvitation: (
+    invitation: ActionHash
+  ) => E.Effect<boolean, AdministrationError, never>;
   readonly withdrawInvitation: (
     invitation: ActionHash
   ) => E.Effect<ActionHash, AdministrationError, never>;
@@ -153,7 +155,9 @@ export const AdministrationServiceLive = Layer.effect(
     const getMyInvitations = (): E.Effect<InvitationView[], AdministrationError, never> =>
       wrapZomeCall('administration', 'get_my_invitations', null);
 
-    const acceptInvitation = (invitation: ActionHash): E.Effect<boolean, AdministrationError, never> =>
+    const acceptInvitation = (
+      invitation: ActionHash
+    ): E.Effect<boolean, AdministrationError, never> =>
       wrapZomeCall('administration', 'accept_invitation', invitation);
 
     const withdrawInvitation = (

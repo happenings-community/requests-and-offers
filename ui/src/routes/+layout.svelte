@@ -51,6 +51,7 @@
   import { isAdminShortcut } from '$lib/utils/admin-shortcut';
   import { initializeToast } from '@/lib/utils/toast';
   import ApprovalWatcher from '$lib/components/users/ApprovalWatcher.svelte';
+  import InvitationWatcher from '$lib/components/users/InvitationWatcher.svelte';
   import { Effect as E, pipe, Schedule, Duration } from 'effect';
   import { paths } from '$lib/paths';
   import { startupProgress, type StartupStepStatus } from '$lib/utils/startup-progress';
@@ -682,6 +683,9 @@
 
   <!-- Shows the approval modal when a pending member is accepted (#329) -->
   <ApprovalWatcher />
+
+  <!-- Shows an invitation to a role or a membership as it arrives (ruling 46) -->
+  <InvitationWatcher />
 
   <!-- Drawer Container -->
   <Drawer>

@@ -23,3 +23,15 @@ describe('describeInvitation', () => {
     );
   });
 });
+
+describe('unannounced', () => {
+  it('leaves out invitations already announced, in their order', async () => {
+    const { unannounced } = await import(
+      '$lib/composables/domain/invitations/useMyInvitations.svelte'
+    );
+    const a = { ...view({ Membership: { organization: hash } }), hash: new Uint8Array(39).fill(2) };
+    const b = { ...view({ Membership: { organization: hash } }), hash: new Uint8Array(39).fill(3) };
+    expect(unannounced([a, b], new Set([a.hash.toString()]))).toEqual([b]);
+    expect(unannounced([a, b], new Set())).toEqual([a, b]);
+  });
+});

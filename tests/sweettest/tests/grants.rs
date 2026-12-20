@@ -550,19 +550,8 @@ async fn a_listing_carries_the_member_grant_its_author_holds() {
     let borrowed = forge_entry(&conductors[2], &mallory, requests, REQUEST, a_request("borrowed", Some(bobs), None, None)).await;
     refused(&borrowed, "held by someone else", "a listing with Bob's grant");
 
-    // A grant of the wrong role: Alice makes Mallory an administrator.
-    conductors[0]
-        .call::<_, bool>(
-            &alice.zome("administration"),
-            "add_administrator",
-            serde_json::json!({
-                "entity": ENTITY_NETWORK,
-                "entity_original_action_hash": users[2],
-                "agent_pubkeys": [mallory.agent_pubkey()],
-            }),
-        )
-        .await;
-    await_consistency_s(15, [alice, bob, &mallory]).await.unwrap();
+    // A grant of the wrong role: Alice invites Mallory to administer, and she accepts.
+    invite_administrator((&conductors[0], alice), &users[2], (&conductors[2], &mallory), &[alice, bob, &mallory]).await;
     let admin = grant_for_role(&conductors[2], &mallory, mallory.agent_pubkey(), "admin").await;
     let wrong_role = forge_entry(&conductors[2], &mallory, requests, REQUEST, a_request("as admin", Some(admin), None, None)).await;
     refused(&wrong_role, "does not cover Participate", "a listing with an admin grant");
@@ -856,7 +845,7 @@ async fn approval_makes_the_creator_coordinator_and_only_of_that_organisation() 
     assert!(!before, "the creator is not a coordinator while the organisation is pending");
     let early = reason(
         conductors[1]
-            .call_fallible::<_, bool>(&bob.zome("users_organizations"), "add_member_to_organization", mallory_as_member.clone())
+            .call_fallible::<_, ActionHash>(&bob.zome("users_organizations"), "invite_member_to_organization", mallory_as_member.clone())
             .await,
     );
     match early {
@@ -911,10 +900,16 @@ async fn approval_makes_the_creator_coordinator_and_only_of_that_organisation() 
             "a coordinator writing an approval's links should be refused as unauthorized; got {text}"
         ),
     }
-    let added: bool = conductors[1]
-        .call(&bob.zome("users_organizations"), "add_member_to_organization", mallory_as_member)
-        .await;
-    assert!(added);
+    // A coordinator invites; Mallory accepts, and is a member (ruling 46).
+    invite_and_accept(
+        (&conductors[1], bob),
+        "users_organizations",
+        "invite_member_to_organization",
+        mallory_as_member,
+        (&conductors[2], &mallory),
+        &[alice, bob, &mallory],
+    )
+    .await;
 
     // Mallory founds her own organisation and is its coordinator.
     let hers: Record = conductors[2]
@@ -1116,16 +1111,16 @@ async fn approval_makes_the_creator_coordinator_and_only_of_that_organisation() 
             .is_none(),
         "the revoked grant no longer answers"
     );
-    // Adding him again writes the grant back and leaves the link alone.
-    let restored: bool = conductors[0]
-        .call(
-            &alice.zome("users_organizations"),
-            "add_coordinator_to_organization",
-            pair(&org, &users[1]),
-        )
-        .await;
-    assert!(restored);
-    await_consistency_s(15, [alice, bob, &mallory]).await.unwrap();
+    // Inviting him again, and his accepting, writes the grant back and leaves the link alone.
+    invite_and_accept(
+        (&conductors[0], alice),
+        "users_organizations",
+        "invite_coordinator_to_organization",
+        pair(&org, &users[1]),
+        (&conductors[1], bob),
+        &[alice, bob, &mallory],
+    )
+    .await;
     assert!(
         grant_over(&conductors[1], bob, bob.agent_pubkey(), "Dissolve", &org)
             .await
@@ -1134,18 +1129,18 @@ async fn approval_makes_the_creator_coordinator_and_only_of_that_organisation() 
     );
     let again = reason(
         conductors[0]
-            .call_fallible::<_, bool>(
+            .call_fallible::<_, ActionHash>(
                 &alice.zome("users_organizations"),
-                "add_coordinator_to_organization",
+                "invite_coordinator_to_organization",
                 pair(&org, &users[1]),
             )
             .await,
     );
     match again {
-        Ok(_) => panic!("adding a coordinator who holds the grant and the link should be refused"),
+        Ok(_) => panic!("inviting a coordinator who holds the grant and the link should be refused"),
         Err(text) => assert!(
             text.contains("Already a coordinator"),
-            "adding a coordinator twice should be refused as already one; got {text}"
+            "inviting a coordinator twice should be refused as already one; got {text}"
         ),
     }
 }
@@ -1376,16 +1371,16 @@ async fn approval_makes_the_creator_coordinator_once() {
         "the first approval makes the creator coordinator"
     );
 
-    // Bob makes Mallory a coordinator, on his own grant.
-    let added: bool = conductors[1]
-        .call(
-            &bob.zome("users_organizations"),
-            "add_coordinator_to_organization",
-            pair(&org, &users[2]),
-        )
-        .await;
-    assert!(added);
-    await_consistency_s(15, [alice, bob, &mallory]).await.unwrap();
+    // Bob invites Mallory to coordinate, on his own grant, and she accepts.
+    invite_and_accept(
+        (&conductors[1], bob),
+        "users_organizations",
+        "invite_coordinator_to_organization",
+        pair(&org, &users[2]),
+        (&conductors[2], &mallory),
+        &[alice, bob, &mallory],
+    )
+    .await;
     assert!(
         grant_over(&conductors[2], &mallory, mallory.agent_pubkey(), "ManageOrganisation", &org)
             .await
@@ -1548,15 +1543,15 @@ async fn an_organisation_is_deleted_by_a_coordinator_alone_and_by_nobody_outside
     );
 
     // A second coordinator, who is not its creator, deletes it alone.
-    let added: bool = conductors[1]
-        .call(
-            &bob.zome("users_organizations"),
-            "add_coordinator_to_organization",
-            pair(&org, &users[2]),
-        )
-        .await;
-    assert!(added);
-    await_consistency_s(15, [alice, bob, &mallory]).await.unwrap();
+    invite_and_accept(
+        (&conductors[1], bob),
+        "users_organizations",
+        "invite_coordinator_to_organization",
+        pair(&org, &users[2]),
+        (&conductors[2], &mallory),
+        &[alice, bob, &mallory],
+    )
+    .await;
     delete_organization(&conductors[2], &mallory, &org)
         .await
         .unwrap_or_else(|e| panic!("a coordinator should be able to delete the organisation alone; got {e}"));
@@ -1756,10 +1751,7 @@ async fn a_revoked_grant_still_validates_but_the_app_refuses_its_holder() {
         entity_original_action_hash: users[1].clone(),
         agent_pubkeys: vec![mallory.agent_pubkey().clone()],
     };
-    conductors[0]
-        .call::<_, bool>(&alice.zome("administration"), "add_administrator", mallory_admin.clone())
-        .await;
-    await_consistency_s(15, [alice, &mallory]).await.unwrap();
+    invite_administrator((&conductors[0], alice), &users[1], (&conductors[1], &mallory), &[alice, &mallory]).await;
     let admin_grant = grant_for_role(&conductors[1], &mallory, mallory.agent_pubkey(), "admin").await;
     conductors[0]
         .call::<_, bool>(&alice.zome("administration"), "remove_administrator", mallory_admin)
@@ -2407,19 +2399,7 @@ async fn a_removed_administrator_with_a_modified_client() {
     let administration = zome_index(&conductors[1], &mallory, "administration_integrity").await;
     let me = mallory.agent_pubkey().clone();
 
-    let added: bool = conductors[0]
-        .call(
-            &alice.zome("administration"),
-            "add_administrator",
-            serde_json::json!({
-                "entity": "network",
-                "entity_original_action_hash": users[1],
-                "agent_pubkeys": [me],
-            }),
-        )
-        .await;
-    assert!(added, "Alice makes Mallory an administrator");
-    await_consistency_s(15, [alice, &mallory]).await.unwrap();
+    invite_administrator((&conductors[0], alice), &users[1], (&conductors[1], &mallory), &[alice, &mallory]).await;
     let old_grant = admin_grant_of(&conductors[0], alice, &me)
         .await
         .expect("Mallory administers the network while her grant stands");
@@ -2622,19 +2602,7 @@ async fn the_last_administrator_is_counted_from_the_grants() {
     let her = mallory.agent_pubkey().clone();
     let me = alice.agent_pubkey().clone();
 
-    let added: bool = conductors[0]
-        .call(
-            &alice.zome("administration"),
-            "add_administrator",
-            serde_json::json!({
-                "entity": "network",
-                "entity_original_action_hash": users[1],
-                "agent_pubkeys": [her],
-            }),
-        )
-        .await;
-    assert!(added, "Alice makes Mallory an administrator");
-    await_consistency_s(15, [alice, &mallory]).await.unwrap();
+    invite_administrator((&conductors[0], alice), &users[1], (&conductors[1], &mallory), &[alice, &mallory]).await;
     let her_grant = admin_grant_of(&conductors[0], alice, &her)
         .await
         .expect("Mallory administers the network while her grant stands");
@@ -2699,7 +2667,8 @@ async fn the_last_administrator_is_counted_from_the_grants() {
     );
 }
 
-/// Makes Mallory an administrator, by Alice, and returns Mallory's admin grant.
+/// Makes Mallory an administrator, by Alice's invitation and her acceptance, and
+/// returns Mallory's admin grant.
 async fn made_administrator(
     conductors: &SweetConductorBatch,
     alice: &SweetCell,
@@ -2707,19 +2676,8 @@ async fn made_administrator(
     mallory_user: &ActionHash,
 ) -> ActionHash {
     let her = mallory.agent_pubkey().clone();
-    let added: bool = conductors[0]
-        .call(
-            &alice.zome("administration"),
-            "add_administrator",
-            serde_json::json!({
-                "entity": "network",
-                "entity_original_action_hash": mallory_user,
-                "agent_pubkeys": [her],
-            }),
-        )
-        .await;
-    assert!(added, "Alice makes Mallory an administrator");
-    await_consistency_s(15, [alice, mallory]).await.unwrap();
+    // Mallory runs on the conductor after the honest agents': here, the second.
+    invite_administrator((&conductors[0], alice), mallory_user, (&conductors[1], mallory), &[alice, mallory]).await;
     admin_grant_of(&conductors[0], alice, &her)
         .await
         .expect("Mallory administers the network while her grant stands")
@@ -3052,21 +3010,10 @@ async fn several_keys_are_removed_in_one_call_the_callers_own_last() {
     let (alice, bob) = (&cells[0], &cells[1]);
     let users = everyone_accepted(&conductors, &[alice, bob, &mallory]).await;
     let me = alice.agent_pubkey().clone();
-    for (user, cell) in [(&users[1], bob), (&users[2], &mallory)] {
-        let added: bool = conductors[0]
-            .call(
-                &alice.zome("administration"),
-                "add_administrator",
-                serde_json::json!({
-                    "entity": "network",
-                    "entity_original_action_hash": user,
-                    "agent_pubkeys": [cell.agent_pubkey()],
-                }),
-            )
-            .await;
-        assert!(added, "Alice appoints a second and a third administrator");
+    // Alice invites a second and a third administrator, and each accepts.
+    for (i, (user, cell)) in [(&users[1], bob), (&users[2], &mallory)].into_iter().enumerate() {
+        invite_administrator((&conductors[0], alice), user, (&conductors[i + 1], cell), &[alice, bob, &mallory]).await;
     }
-    await_consistency_s(15, [alice, bob, &mallory]).await.unwrap();
 
     let nobody = reason(
         conductors[0]

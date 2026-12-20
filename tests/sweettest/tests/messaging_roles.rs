@@ -245,31 +245,15 @@ async fn user_hash_of(conductor: &SweetConductor, cell: &SweetCell) -> ActionHas
     links[0].target.clone().into_action_hash().unwrap()
 }
 
-/// Register an existing accepted member as a second network administrator.
-///
-/// Called by an administrator, which `add_administrator` requires
-/// (`administration/src/administration.rs:60-80`).
+/// Makes an existing accepted member a second network administrator: an
+/// administrator invites them and they accept (ruling 46).
 async fn add_network_admin(
-    admin_conductor: &SweetConductor,
-    admin_cell: &SweetCell,
+    admin: (&SweetConductor, &SweetCell),
     new_admin_user: ActionHash,
-    new_admin_agent: AgentPubKey,
+    new_admin: (&SweetConductor, &SweetCell),
+    peers: &[&SweetCell],
 ) {
-    let registered: bool = admin_conductor
-        .call(
-            &admin_cell.zome("administration"),
-            "add_administrator",
-            EntityActionHashAgents {
-                entity: ENTITY_NETWORK.to_string(),
-                entity_original_action_hash: new_admin_user,
-                agent_pubkeys: vec![new_admin_agent],
-            },
-        )
-        .await;
-    assert!(
-        registered,
-        "the second administrator should have been newly registered, not already present"
-    );
+    invite_administrator(admin, &new_admin_user, new_admin, peers).await;
 }
 
 /// Alice as progenitor and administrator, Bob promoted to a second administrator, Carol
@@ -318,10 +302,10 @@ async fn two_admins_and_a_member() -> (
         .unwrap();
 
     add_network_admin(
-        &conductors[0],
-        &alice,
+        (&conductors[0], &alice),
         bob_user.clone(),
-        bob.agent_pubkey().clone(),
+        (&conductors[1], &bob),
+        &[&alice, &bob, &carol],
     )
     .await;
     await_consistency_s(15, [&alice, &bob, &carol])
@@ -1587,7 +1571,7 @@ async fn a_member_put_on_the_roster_by_a_modified_client_is_sent_no_case() {
     await_consistency_s(15, everyone).await.unwrap();
 
     // Alice makes Mallory an administrator, so the grant Mallory writes is valid.
-    add_network_admin(&conductors[0], alice, users[3].clone(), mallory.agent_pubkey().clone()).await;
+    add_network_admin((&conductors[0], alice), users[3].clone(), (&conductors[3], &mallory), &everyone).await;
     await_consistency_s(15, everyone).await.unwrap();
     let hers = admin_grant_of(&conductors[3], &mallory, mallory.agent_pubkey())
         .await

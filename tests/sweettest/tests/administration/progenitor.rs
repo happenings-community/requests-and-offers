@@ -131,20 +131,8 @@ async fn progenitor_can_be_removed_by_another_admin() {
     let alice_user_hash = alice_user_links[0].target.clone().into_action_hash().unwrap();
     let bob_user_hash = bob_user_links[0].target.clone().into_action_hash().unwrap();
 
-    // Alice adds Bob as admin.
-    conductors[0]
-        .call::<_, bool>(
-            &alice.zome("administration"),
-            "add_administrator",
-            EntityActionHashAgents {
-                entity: ENTITY_NETWORK.to_string(),
-                entity_original_action_hash: bob_user_hash,
-                agent_pubkeys: vec![bob.agent_pubkey().clone()],
-            },
-        )
-        .await;
-
-    await_consistency_s(15, [&alice, &bob]).await.unwrap();
+    // Alice invites Bob to administer, and he accepts.
+    invite_administrator((&conductors[0], &alice), &bob_user_hash, (&conductors[1], &bob), &[&alice, &bob]).await;
 
     // Bob (now admin) removes Alice.
     conductors[1]
@@ -444,21 +432,8 @@ async fn add_administrator_is_idempotent_on_repeated_call() {
         .await;
     let bob_user_hash = bob_user_links[0].target.clone().into_action_hash().unwrap();
 
-    // First call: adds Bob as admin.
-    let first: bool = conductors[0]
-        .call(
-            &alice.zome("administration"),
-            "add_administrator",
-            EntityActionHashAgents {
-                entity: ENTITY_NETWORK.to_string(),
-                entity_original_action_hash: bob_user_hash.clone(),
-                agent_pubkeys: vec![bob.agent_pubkey().clone()],
-            },
-        )
-        .await;
-    assert!(first, "First add_administrator call should return true");
-
-    await_consistency_s(15, [&alice, &bob]).await.unwrap();
+    // First: Bob is invited to administer and accepts.
+    invite_administrator((&conductors[0], &alice), &bob_user_hash, (&conductors[1], &bob), &[&alice, &bob]).await;
 
     let links_after_first: Vec<Link> = conductors[0]
         .call(&alice.zome("administration"), "get_all_administrators_links", ENTITY_NETWORK)

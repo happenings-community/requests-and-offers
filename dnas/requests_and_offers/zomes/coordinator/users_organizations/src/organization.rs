@@ -439,6 +439,29 @@ pub fn invite_coordinator_to_organization(input: OrganizationUserInput) -> Exter
   })? {
     return Err(AdministrationError::EntityNotAccepted("user".to_string()).into());
   }
+  // Already a coordinator, on every device: nothing to offer. `Dissolve` is the
+  // ability only a live coordinator grant for this organisation covers, so it asks
+  // exactly that, where an organisation ability would also answer for a steward or
+  // an administrator. A listed coordinator whose grant was revoked is invited back.
+  if is_organization_coordinator(input.clone())? {
+    let scope = Some(input.organization_original_action_hash.0.clone());
+    let mut all_hold = true;
+    for agent in get_user_agents(input.user_original_action_hash.0.clone())? {
+      let holds: Option<ActionHash> = utils::external_local_call(
+        "can",
+        "administration",
+        utils::grants::CanInput {
+          agent,
+          ability: Ability::Dissolve,
+          scope: scope.clone(),
+        },
+      )?;
+      all_hold &= holds.is_some();
+    }
+    if all_hold {
+      return Err(OrganizationsError::AlreadyCoordinator.into());
+    }
+  }
   invite(InviteInput {
     invitee: input.user_original_action_hash.0,
     offer: Offer::Role {

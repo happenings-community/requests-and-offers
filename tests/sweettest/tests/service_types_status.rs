@@ -95,19 +95,8 @@ async fn only_accepted_users_can_suggest() {
 async fn admin_can_suggest_without_accepted_status() {
     let (conductors, alice, bob, _alice_user_hash, bob_user_hash) = setup().await;
 
-    // Register Bob as admin (still pending user).
-    conductors[0]
-        .call::<_, bool>(
-            &alice.zome("administration"),
-            "add_administrator",
-            EntityActionHashAgents {
-                entity: ENTITY_NETWORK.to_string(),
-                entity_original_action_hash: bob_user_hash,
-                agent_pubkeys: vec![bob.agent_pubkey().clone()],
-            },
-        )
-        .await;
-    await_consistency_s(15, [&alice, &bob]).await.unwrap();
+    // Bob, still a pending user, is invited to administer and accepts.
+    invite_administrator((&conductors[0], &alice), &bob_user_hash, (&conductors[1], &bob), &[&alice, &bob]).await;
 
     // Bob (admin but not accepted user) suggests — must succeed.
     let record: Record = conductors[1]

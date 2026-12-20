@@ -1,6 +1,7 @@
 pub mod administration;
 pub mod external_calls;
 pub mod grants;
+pub mod invitations;
 pub mod status;
 
 use administration_integrity::*;

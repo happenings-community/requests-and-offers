@@ -81,6 +81,11 @@ pub enum LinkTypes {
   /// Index link from a grant to a revocation of it. `can` treats a grant with one as
   /// withdrawn.
   GrantRevocations,
+
+  /// Index link from an invited person's User record to an invitation made to them,
+  /// written by its inviter (ruling 46). Never tombstoned: an invitation is withdrawn
+  /// by deleting it.
+  InvitationsFor,
 }
 
 #[hdk_extern]
@@ -276,6 +281,7 @@ pub fn validate(op: Op) -> ExternResult<ValidateCallbackResult> {
           tag.clone(),
         ),
         LinkTypes::AllStatuses => Ok(ValidateCallbackResult::Valid),
+        LinkTypes::InvitationsFor => validate_invitations_for_link(author, base, target),
       }
     }
     FlatOp::Link(OpLink::DeleteLink {
@@ -297,6 +303,7 @@ pub fn validate(op: Op) -> ExternResult<ValidateCallbackResult> {
       LinkTypes::AgentGrants | LinkTypes::AllGrants | LinkTypes::GrantRevocations => {
         invalid(GrantValidationError::IndexTombstoneRefused)
       }
+      LinkTypes::InvitationsFor => invalid(InvitationValidationError::IndexTombstoneRefused),
       // The administrator roster links are tombstoned by `remove_administrator`,
       // by another administrator; a tombstone carries no grant, so who may
       // write one is still open (#234's list). `can` does not read them.

@@ -54,6 +54,14 @@ pub fn validate_role_grant(
       }
     }
     Authority::Grant(above_hash) => {
+      // Network roles are taken up by consent only (ruling 46): the first
+      // administrator by the progenitor's root, every later administrator and
+      // steward by accepting an invitation. A granter still writes member grants
+      // (issued on acceptance) and the first coordinator's (on approval), where
+      // the person's own act was the consent.
+      if matches!(role, Role::Admin | Role::Steward) {
+        return invalid(InvitationValidationError::NetworkRoleNeedsConsent);
+      }
       let (above, _) = match load_grant(above_hash)? {
         Ok(found) => found,
         Err(reason) => return invalid(reason),
@@ -389,4 +397,24 @@ mod tests {
     assert_eq!(UnitEntryTypes::RoleGrant as u8, ROLE_GRANT_ENTRY_INDEX);
     assert_eq!(UnitEntryTypes::RoleRevocation as u8, ROLE_REVOCATION_ENTRY_INDEX);
   }
+}
+
+/// `InvitationsFor`: from the invited person's User record to an invitation,
+/// written by its inviter. How a person finds the invitations made to them.
+pub fn validate_invitations_for_link(
+  link_author: &AgentPubKey,
+  base: &AnyLinkableHash,
+  target: &AnyLinkableHash,
+) -> ExternResult<ValidateCallbackResult> {
+  let Some(hash) = target.clone().into_action_hash() else {
+    return invalid(InvitationValidationError::IndexLinkMismatch);
+  };
+  let (invitation, inviter) = match load_invitation(&hash)? {
+    Ok(found) => found,
+    Err(_) => return invalid(InvitationValidationError::IndexLinkMismatch),
+  };
+  if &inviter != link_author || base != &AnyLinkableHash::from(invitation.invitee) {
+    return invalid(InvitationValidationError::IndexLinkMismatch);
+  }
+  Ok(ValidateCallbackResult::Valid)
 }

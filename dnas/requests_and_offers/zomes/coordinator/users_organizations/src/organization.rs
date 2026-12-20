@@ -2,10 +2,8 @@ use hdk::prelude::*;
 use users_organizations_integrity::*;
 use utils::{
   errors::{AdministrationError, CommonError, OrganizationsError, UsersError},
-  external_local_call, find_original_action_hash,
-  grants::{
-    can_i, grant_tag, require_grant, Ability, CanInput, GrantRoleInput, RevokeRolesOfInput, Role,
-  },
+  find_original_action_hash,
+  grants::{can_i, grant_tag, invitation_tag, require_grant, Ability, RevokeRolesOfInput, Role},
   resolve_chain_root, EntityActionHash, OriginalActionHash, OrganizationContactInput,
   OrganizationUserInput, PreviousActionHash,
 };
@@ -13,8 +11,8 @@ use utils::{
 use crate::{
   administration::get_organization_status_link,
   external_calls::{
-    check_if_entity_is_accepted, create_status, delete_status, get_accepted_entities,
-    grant_role, revoke_roles_of,
+    check_if_entity_is_accepted, create_status, delete_status, get_accepted_entities, invite,
+    revoke_roles_of, AcceptedInput, InviteInput, MyDevice, Offer,
   },
   user::{get_agent_user, get_latest_user, get_user_agents},
 };
@@ -167,8 +165,8 @@ pub struct ApprovedCoordinatorInput {
 #[hdk_extern]
 pub fn register_approved_coordinator(input: ApprovedCoordinatorInput) -> ExternResult<bool> {
   // An approver's call only: a grant that may change a status. A coordinator adds
-  // people through `add_member_to_organization` and `add_coordinator_to_organization`,
-  // which check the user and write the grant that goes with the link.
+  // people by invitation (`invite_member_to_organization`,
+  // `invite_coordinator_to_organization`), which the person accepts themselves.
   let grant = require_grant(Ability::ChangeStatus, None)?;
   let pair = OrganizationUserInput {
     organization_original_action_hash: OriginalActionHash(
@@ -264,47 +262,79 @@ fn resolve_org_user_input(input: OrganizationUserInput) -> ExternResult<Organiza
   })
 }
 
+/// Invites a person to be a member of an organisation, on the caller's AddMembers
+/// grant (ruling 46). They become a member when they accept.
 #[hdk_extern]
-pub fn add_member_to_organization(input: OrganizationUserInput) -> ExternResult<bool> {
+pub fn invite_member_to_organization(input: OrganizationUserInput) -> ExternResult<ActionHash> {
   let input = resolve_org_user_input(input)?;
-  let grant = require_on(Ability::AddMembers, &input.organization_original_action_hash.0)?;
-
+  require_on(Ability::AddMembers, &input.organization_original_action_hash.0)?;
   if !is_organization_accepted(&input.organization_original_action_hash.0)? {
     return Err(AdministrationError::EntityNotAccepted("organization".to_string()).into());
   }
-
   if is_organization_member(input.clone())? {
     return Err(OrganizationsError::AlreadyMember.into());
   }
+  invite(InviteInput {
+    invitee: input.user_original_action_hash.0,
+    offer: Offer::Membership {
+      organization: input.organization_original_action_hash.0,
+    },
+  })
+}
 
-  create_link(
-    input.organization_original_action_hash.0.clone(),
-    input.user_original_action_hash.0.clone(),
-    LinkTypes::OrganizationMembers,
-    grant_tag(&grant),
-  )?;
-
-  // The organisation's creator already has this pointer, from proposing it.
-  let listed = get_user_organizations_links(input.user_original_action_hash.0.clone())?
-    .iter()
-    .any(|link| {
-      link.target.clone().into_action_hash() == Some(input.organization_original_action_hash.0.clone())
-    });
-  if !listed {
+/// Writes the caller's member link from an invitation they accepted, carrying the
+/// invitation and their device proof, and their own pointer to the organisation.
+/// Called by `administration`'s `accept_invitation`.
+#[hdk_extern]
+pub fn accept_membership(input: AcceptedInput) -> ExternResult<bool> {
+  let mine = get_my_device(())?;
+  let pair = OrganizationUserInput {
+    organization_original_action_hash: OriginalActionHash(input.organization.clone()),
+    user_original_action_hash: OriginalActionHash(mine.user.clone()),
+  };
+  if !is_organization_member(pair)? {
     create_link(
-      input.user_original_action_hash.0.clone(),
-      input.organization_original_action_hash.0.clone(),
-      LinkTypes::UserOrganizations,
-      (),
+      input.organization.clone(),
+      mine.user.clone(),
+      LinkTypes::OrganizationMembers,
+      invitation_tag(&input.invitation, &input.device),
     )?;
   }
-
+  point_to_organization(&mine.user, &input.organization)?;
   Ok(true)
 }
 
+/// A person's own pointer to an organisation they belong to, once.
+fn point_to_organization(user: &ActionHash, organization: &ActionHash) -> ExternResult<()> {
+  let listed = get_user_organizations_links(user.clone())?
+    .iter()
+    .any(|link| link.target.clone().into_action_hash() == Some(organization.clone()));
+  if !listed {
+    create_link(user.clone(), organization.clone(), LinkTypes::UserOrganizations, ())?;
+  }
+  Ok(())
+}
+
+/// Whether the caller is a member of an organisation.
 #[hdk_extern]
-pub fn invite_member_to_organization(_input: OrganizationUserInput) -> ExternResult<bool> {
-  todo!("invite_member_to_organization"); // Notification needs to be build first
+pub fn am_i_member_of(organization: ActionHash) -> ExternResult<bool> {
+  let mine = get_my_device(())?;
+  is_organization_member(OrganizationUserInput {
+    organization_original_action_hash: OriginalActionHash(organization),
+    user_original_action_hash: OriginalActionHash(mine.user),
+  })
+}
+
+/// The caller's User record and the `UserAgents` link that proves this device is
+/// theirs: what an acceptance and a leaving carry.
+#[hdk_extern]
+pub fn get_my_device(_: ()) -> ExternResult<MyDevice> {
+  let user = get_agent_user(agent_info()?.agent_initial_pubkey)?
+    .first()
+    .and_then(|link| link.target.clone().into_action_hash())
+    .ok_or(UsersError::UserProfileRequired)?;
+  let device = my_device_link(&user)?;
+  Ok(MyDevice { user, device })
 }
 
 #[hdk_extern]
@@ -392,89 +422,63 @@ pub fn get_user_organizations(
   Ok(organizations)
 }
 
+/// Invites a person to coordinate an organisation, on the caller's grant that may
+/// give the role (ruling 46): a coordinator of it, a steward or an administrator.
+/// Someone not yet a member becomes one when they accept. A coordinator who lost
+/// their grant is restored the same way.
 #[hdk_extern]
-pub fn add_coordinator_to_organization(input: OrganizationUserInput) -> ExternResult<bool> {
+pub fn invite_coordinator_to_organization(input: OrganizationUserInput) -> ExternResult<ActionHash> {
   let input = resolve_org_user_input(input)?;
-  let grant = require_on(Ability::Grant(Role::OrgCoordinator), &input.organization_original_action_hash.0)?;
-
+  require_on(Ability::Grant(Role::OrgCoordinator), &input.organization_original_action_hash.0)?;
   if !is_organization_accepted(&input.organization_original_action_hash.0)? {
     return Err(AdministrationError::EntityNotAccepted("organization".to_string()).into());
   }
-
-  // Add as member first if not already a member
-  if !is_organization_member(input.clone())? {
-    add_member_to_organization(input.clone())?;
-  }
-
-  let link_type_filter = LinkTypes::UserStatus
-    .try_into_filter()
-    .map_err(|e| wasm_error!(WasmErrorInner::Guest(e.to_string())))?;
-  let user_links = get_links(
-    LinkQuery::new(input.user_original_action_hash.0.clone(), link_type_filter),
-    GetStrategy::Network,
-  )?;
-
-  if user_links.is_empty() {
-    return Err(CommonError::LinkNotFound("user".to_string()).into());
-  }
-
   if !check_if_entity_is_accepted(EntityActionHash {
     entity_original_action_hash: input.user_original_action_hash.clone(),
     entity: "users".to_string(),
   })? {
     return Err(AdministrationError::EntityNotAccepted("user".to_string()).into());
   }
+  invite(InviteInput {
+    invitee: input.user_original_action_hash.0,
+    offer: Offer::Role {
+      role: Role::OrgCoordinator.to_string(),
+      scope: Some(input.organization_original_action_hash.0),
+    },
+  })
+}
 
-  // The coordinator's grant, one per agent that does not hold a live one, resting on
-  // the caller's: a coordinator grants coordinator for the same organisation, an admin
-  // for any. The link may already be there with no grant behind it, where an
-  // administrator has revoked the grant on its own: the grant is then written again
-  // and the link left as it is, so a sole coordinator who lost theirs can be restored.
-  // `Dissolve` is the ability a coordinator grant for this organisation covers and no
-  // network role does, so asking `can` for it asks exactly "a live coordinator grant
-  // for this organisation", where an organisation ability would also answer for an
-  // administrator.
-  let linked = is_organization_coordinator(input.clone())?;
-  let scope = Some(input.organization_original_action_hash.0.clone());
-  let mut granted = false;
-  for agent in get_user_agents(input.user_original_action_hash.0.clone())? {
-    let holds: Option<ActionHash> = external_local_call(
-      "can",
-      "administration",
-      CanInput {
-        agent: agent.clone(),
-        ability: Ability::Dissolve,
-        scope: scope.clone(),
-      },
-    )?;
-    if holds.is_none() {
-      grant_role(GrantRoleInput {
-        role: Role::OrgCoordinator,
-        holder: agent,
-        scope: scope.clone(),
-      })?;
-      granted = true;
-    }
-  }
-  if linked && !granted {
-    return Err(OrganizationsError::AlreadyCoordinator.into());
-  }
-
-  if !linked {
+/// Writes the links that go with a coordinator role the caller just accepted: their
+/// member link if they are not a member, and their coordinator link, both carrying
+/// the grant they gave themselves. Called by `administration`'s `accept_invitation`.
+#[hdk_extern]
+pub fn link_accepted_coordinator(input: AcceptedInput) -> ExternResult<bool> {
+  let grant = input
+    .grant
+    .ok_or(CommonError::InvalidData("an accepted coordinator role carries its grant".to_string()))?;
+  let mine = get_my_device(())?;
+  let pair = OrganizationUserInput {
+    organization_original_action_hash: OriginalActionHash(input.organization.clone()),
+    user_original_action_hash: OriginalActionHash(mine.user.clone()),
+  };
+  if !is_organization_member(pair.clone())? {
     create_link(
-      input.organization_original_action_hash.0,
-      input.user_original_action_hash.0,
+      input.organization.clone(),
+      mine.user.clone(),
+      LinkTypes::OrganizationMembers,
+      grant_tag(&grant),
+    )?;
+  }
+  point_to_organization(&mine.user, &input.organization)?;
+  if !is_organization_coordinator(pair)? {
+    create_link(
+      input.organization,
+      mine.user,
       LinkTypes::OrganizationCoordinators,
       grant_tag(&grant),
     )?;
   }
-
   Ok(true)
-}
-
-#[hdk_extern]
-pub fn invite_coordinator_to_organization(_input: OrganizationUserInput) -> ExternResult<bool> {
-  todo!("invite_coordinator_to_organization"); // Notification needs to be build first
 }
 
 #[hdk_extern]

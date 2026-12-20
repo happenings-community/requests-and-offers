@@ -1027,6 +1027,15 @@ pub enum InvitationValidationError {
 
   #[error("the link's tag does not carry an invitation and a device proof")]
   TagCarriesNoInvitation,
+
+  #[error("an administrator or steward accepts the role from an invitation")]
+  NetworkRoleNeedsConsent,
+
+  #[error("an invitations link runs from the invited person to an invitation its inviter wrote")]
+  IndexLinkMismatch,
+
+  #[error("an invitations link is never tombstoned; withdraw the invitation")]
+  IndexTombstoneRefused,
 }
 
 /// The reasons the messaging integrity zome gives.
@@ -1563,6 +1572,12 @@ mod validation_reason_tests {
       I::TagCarriesNoInvitation,
       "the link's tag does not carry an invitation and a device proof",
     );
+    reads(I::NetworkRoleNeedsConsent, "an administrator or steward accepts the role from an invitation");
+    reads(
+      I::IndexLinkMismatch,
+      "an invitations link runs from the invited person to an invitation its inviter wrote",
+    );
+    reads(I::IndexTombstoneRefused, "an invitations link is never tombstoned; withdraw the invitation");
   }
 
   #[test]

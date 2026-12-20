@@ -646,6 +646,9 @@ pub enum MediumOfExchangeValidationError {
 
   #[error("Creating a medium of exchange is a role act: {0}")]
   CreateIsRoleAct(String),
+
+  #[error("a medium of exchange keeps its code and exchange type; its name and description may change")]
+  KindChanged,
 }
 
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
@@ -744,6 +747,42 @@ pub enum ExchangeValidationError {
 
   #[error("agreement names no medium of exchange")]
   NoMedium,
+
+  #[error("agreement's medium of exchange must be an original medium of exchange")]
+  MediumNotAMedium,
+
+  #[error("agreement's medium of exchange must be one its listing names")]
+  MediumNotOnListing,
+
+  #[error("a new agreement's return is a service, a currency or a gift, not to be decided")]
+  ReciprocalToBeDecided,
+
+  #[error("a currency return needs a currency medium of exchange")]
+  CurrencyWithoutCurrencyMedium,
+
+  #[error("a currency return is in the agreement's medium of exchange")]
+  CurrencyNotInMedium,
+
+  #[error("a service return needs the Service Exchange medium")]
+  ServiceWithoutServiceExchange,
+
+  #[error("a gift needs a base medium other than Service Exchange")]
+  GiftUnderWrongMedium,
+
+  #[error("a service return names the offer of the member who gives it")]
+  ReturnOfferMissing,
+
+  #[error("only a service return names an offer")]
+  ReturnOfferUnexpected,
+
+  #[error("a service return's offer must be an original offer")]
+  ReturnOfferNotAnOffer,
+
+  #[error("a service return's offer is written by the member who gives the return")]
+  ReturnOfferNotGivers,
+
+  #[error("a service return names its offer's title")]
+  ReturnOfferTitleMismatch,
 
   #[error("only the member a proposal was sent to may counter it")]
   CounterByNonRecipient,
@@ -1188,6 +1227,10 @@ mod validation_reason_tests {
       MediumOfExchangeValidationError::InvalidExchangeType,
       "MediumOfExchange exchange_type must be either 'base' or 'currency'",
     );
+    reads(
+      MediumOfExchangeValidationError::KindChanged,
+      "a medium of exchange keeps its code and exchange type; its name and description may change",
+    );
   }
 
   #[test]
@@ -1316,6 +1359,24 @@ mod validation_reason_tests {
       E::CounterChangesParties,
       "a counter keeps the listing, the interest and the parties of the proposal it answers",
     );
+    reads(E::MediumNotAMedium, "agreement's medium of exchange must be an original medium of exchange");
+    reads(E::MediumNotOnListing, "agreement's medium of exchange must be one its listing names");
+    reads(
+      E::ReciprocalToBeDecided,
+      "a new agreement's return is a service, a currency or a gift, not to be decided",
+    );
+    reads(E::CurrencyWithoutCurrencyMedium, "a currency return needs a currency medium of exchange");
+    reads(E::CurrencyNotInMedium, "a currency return is in the agreement's medium of exchange");
+    reads(E::ServiceWithoutServiceExchange, "a service return needs the Service Exchange medium");
+    reads(E::GiftUnderWrongMedium, "a gift needs a base medium other than Service Exchange");
+    reads(E::ReturnOfferMissing, "a service return names the offer of the member who gives it");
+    reads(E::ReturnOfferUnexpected, "only a service return names an offer");
+    reads(E::ReturnOfferNotAnOffer, "a service return's offer must be an original offer");
+    reads(
+      E::ReturnOfferNotGivers,
+      "a service return's offer is written by the member who gives the return",
+    );
+    reads(E::ReturnOfferTitleMismatch, "a service return names its offer's title");
     reads(
       E::CounterChangesMediumOrTerms,
       "a counter keeps the medium of exchange and the terms text",

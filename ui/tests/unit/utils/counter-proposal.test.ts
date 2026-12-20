@@ -34,6 +34,8 @@ const proposal = (over: Partial<AgreementInDHT> = {}): AgreementInDHT => ({
     quantity: { value: '3', unit: 'Hours (time bank)' }
   },
   medium: 'Hours (time bank)',
+  medium_hash: hash(6),
+  reciprocal_offer: null,
   terms: 'Saturday mornings',
   delivery_timeframe: { Preset: 'WithinTwoWeeks' },
   counters: null,

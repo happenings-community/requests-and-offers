@@ -46,7 +46,8 @@
 
   const toastStore = getToastStore();
 
-  type Medium = { name: string; currency: boolean };
+  /** A medium the listing names; `hash` is the root the listing holds, which the agreement names (#234). */
+  type Medium = { name: string; currency: boolean; hash: ActionHash };
 
   /**
    * Read through the module that builds these links, so the keys cannot drift apart.
@@ -76,6 +77,12 @@
   let memberHash = $state<ActionHash | undefined>(undefined);
   let services = $state<string[]>([]);
   let giverOffers = $state<string[]>([]);
+  /**
+   * Each of the giver's offers by title, for the agreement to name the one a Service
+   * Exchange return is (#234). Titles can repeat; any offer with the chosen title is one
+   * validation accepts, since the return names it by that title.
+   */
+  let giverOfferByTitle = $state<Map<string, ActionHash>>(new Map());
   let mediums = $state<Medium[]>([]);
   /**
    * Whether the listing's terms have been read, and whether reading them worked.
@@ -187,6 +194,7 @@
     (params.listingType === 'Offer') === iAmAuthor ? 'provider' : 'receiver'
   );
   const isCurrency = $derived(mediums.find((m) => m.name === medium)?.currency ?? false);
+  const mediumHash = $derived(mediums.find((m) => m.name === medium)?.hash);
   // The other party: the interested member when the author proposes, the author otherwise.
   const other = $derived(
     proposalCounterparty(listing?.creator, memberHash, me) === listing?.creator ? creator : member
@@ -227,6 +235,7 @@
       // reached Send and was refused there. A gift is Free/Pay it Forward, which every
       // network has; a listing names at least one medium (#234).
       !!medium &&
+      !!mediumHash &&
       !(medium === 'Service Exchange' && !returnService) &&
       !(medium === 'Service Exchange' && giverOffers.length === 0) &&
       !noneSuit
@@ -280,7 +289,7 @@
         const found = await Promise.all(
           (item.medium_of_exchange_hashes ?? []).map(async (h: ActionHash) => {
             const m = await runEffect(mediumsOfExchangeStore.getMediumOfExchange(h));
-            return m ? { name: m.name, currency: m.exchange_type === 'currency' } : null;
+            return m ? { name: m.name, currency: m.exchange_type === 'currency', hash: h } : null;
           })
         );
         // A hash the listing names but that will not resolve is a failure, not a shorter
@@ -305,6 +314,12 @@
         if (giver) {
           const offers = await runEffect(offersStore.getUserActiveOffers(giver));
           giverOffers = [...new Set(offers.map((o) => o.title))];
+          const byTitle = new Map<string, ActionHash>();
+          for (const o of offers) {
+            if (o.original_action_hash && !byTitle.has(o.title))
+              byTitle.set(o.title, o.original_action_hash);
+          }
+          giverOfferByTitle = byTitle;
           // A listing published part-way through this proposal comes back named in the
           // address, because by now it is one of several and nothing here could pick it
           // out. If it is not among them — published for somebody else, or not yet
@@ -355,6 +370,11 @@
             primary,
             reciprocal,
             medium,
+            medium_hash: mediumHash!,
+            reciprocal_offer:
+              reciprocal.resource_kind === 'Service'
+                ? (giverOfferByTitle.get(reciprocal.resource_conforms_to) ?? null)
+                : null,
             // Empty, deliberately. This field held the old page's free-text agreement;
             // nothing types terms any more. Agreements already made with text in it keep
             // displaying it, because reading it is unchanged.

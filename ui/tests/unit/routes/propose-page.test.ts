@@ -150,7 +150,8 @@ describe('the propose page’s guard on Send', () => {
  * **To make these go red:** drop `!!medium` from the page's guard (the first case sends);
  * drop both Service Exchange checks, `!returnService` and `giverOffers.length === 0`
  * (the third sends a return service of ''; either one alone still blocks it);
- * or stop putting the chosen offer's title on the reciprocal term (the fourth).
+ * or stop putting the chosen offer's title on the reciprocal term, or its hash on the
+ * agreement (the fourth).
  */
 describe('the medium a proposal names', () => {
   const listingNaming = (mediums: Uint8Array[]) => ({
@@ -187,7 +188,9 @@ describe('the medium a proposal names', () => {
     await waitFor(() => expect(createAgreement).toHaveBeenCalledTimes(1));
     const sent = createAgreement.mock.calls[0][0];
     expect(sent.medium).toBe('Free/Pay it Forward');
+    expect([...sent.medium_hash], 'the medium the listing names, by hash').toEqual([...hash(6)]);
     expect(sent.reciprocal.resource_kind).toBe('Gift');
+    expect(sent.reciprocal_offer, 'only a service return names an offer').toBeNull();
   });
 
   it('refuses a Service Exchange when the giver has no offer to name', async () => {
@@ -205,7 +208,10 @@ describe('the medium a proposal names', () => {
 
   it('sends a Service Exchange naming the giver’s chosen offer', async () => {
     getMediumOfExchange.mockResolvedValue({ name: 'Service Exchange', exchange_type: 'base' });
-    getUserActiveOffers.mockResolvedValue([{ title: 'Hedge trimming' }, { title: 'Dog walking' }]);
+    getUserActiveOffers.mockResolvedValue([
+      { title: 'Hedge trimming', original_action_hash: hash(11) },
+      { title: 'Dog walking', original_action_hash: hash(12) }
+    ]);
     createAgreement.mockResolvedValue({ agreement_hash: hash(9) });
     openWith(INTEREST);
     render(ProposePage);
@@ -224,6 +230,10 @@ describe('the medium a proposal names', () => {
       resource_kind: 'Service',
       resource_conforms_to: 'Dog walking'
     });
+    expect([...sent.medium_hash]).toEqual([...hash(6)]);
+    expect([...sent.reciprocal_offer], 'the offer chosen, by hash, as validation reads it').toEqual(
+      [...hash(12)]
+    );
   });
 });
 

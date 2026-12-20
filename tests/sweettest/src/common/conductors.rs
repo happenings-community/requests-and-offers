@@ -605,12 +605,21 @@ pub async fn approval_of(conductor: &SweetConductor, cell: &SweetCell, service_t
 /// An approved medium of exchange, written by `admin`: an administrator's own
 /// mediums land approved.
 pub async fn a_medium(conductor: &SweetConductor, admin: &SweetCell, code: &str, name: &str) -> ActionHash {
+    // A base medium, as the seeder writes Free/Pay it Forward and Service Exchange: an
+    // agreement's gift needs one (#234). `a_currency` writes a currency.
+    a_medium_of_type(conductor, admin, code, name, "base").await
+}
+
+/// A currency medium of exchange, created approved by an administrator.
+pub async fn a_currency(conductor: &SweetConductor, admin: &SweetCell, code: &str, name: &str) -> ActionHash {
+    a_medium_of_type(conductor, admin, code, name, "currency").await
+}
+
+async fn a_medium_of_type(conductor: &SweetConductor, admin: &SweetCell, code: &str, name: &str, exchange_type: &str) -> ActionHash {
+    let mut input = crate::common::sample_medium_of_exchange(code, name);
+    input.medium_of_exchange.exchange_type = exchange_type.to_string();
     let record: Record = conductor
-        .call(
-            &admin.zome("mediums_of_exchange"),
-            "create_medium_of_exchange",
-            crate::common::sample_medium_of_exchange(code, name),
-        )
+        .call(&admin.zome("mediums_of_exchange"), "create_medium_of_exchange", input)
         .await;
     record.action_address().clone()
 }

@@ -288,6 +288,37 @@ pub struct ListingMediums {
   pub medium_of_exchange_approvals: Vec<ActionHash>,
 }
 
+/// The code the Service Exchange medium is seeded with. Validation tells it apart
+/// from Free/Pay it Forward by this, not by its name: both are `base` mediums, and a
+/// name is display text an administrator may edit.
+pub const SERVICE_EXCHANGE_CODE: &str = "EXCHANGE_SERVICES";
+
+/// The two fields of a medium of exchange an agreement's rules read. Both are fixed
+/// once the medium is written, so its original entry answers for every revision.
+#[derive(Serialize, Deserialize, Debug, Clone, Default, SerializedBytes)]
+pub struct MediumKind {
+  #[serde(default)]
+  pub code: String,
+  #[serde(default)]
+  pub exchange_type: String,
+}
+
+impl MediumKind {
+  pub fn is_currency(&self) -> bool {
+    self.exchange_type == "currency"
+  }
+  pub fn is_service_exchange(&self) -> bool {
+    self.code == SERVICE_EXCHANGE_CODE
+  }
+}
+
+/// The title of an offer, which a service return names.
+#[derive(Serialize, Deserialize, Debug, Clone, Default, SerializedBytes)]
+pub struct OfferTitle {
+  #[serde(default)]
+  pub title: String,
+}
+
 /// The shape of a listing's mediums as a pure function: at least one, at most
 /// [`MAX_MEDIUMS_OF_EXCHANGE`], each once, each with one approval.
 pub fn check_medium_list(hashes: &[ActionHash], approvals: &[ActionHash]) -> Result<(), MediumsProblem> {

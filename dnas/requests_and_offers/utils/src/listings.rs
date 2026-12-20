@@ -35,6 +35,7 @@
 
 use hdk::prelude::*;
 
+use crate::errors::{verdict, ApprovalProblem, ListingValidationError, RevisionProblem};
 use crate::links::{writes, CatalogueState, EntryKind, MEDIUM_OF_EXCHANGE_STATUS, SERVICE_TYPE_STATUS};
 
 /// The integrity zome that registers `ServiceType`, as named in
@@ -109,46 +110,46 @@ impl CatalogueDecision {
 
 /// The approval rule as a pure function: the decision is about this item, and
 /// it approved it.
-pub fn check_decision(decision: &CatalogueDecision, catalogue: Catalogue, item: &ActionHash) -> Result<(), String> {
+pub fn check_decision(
+  decision: &CatalogueDecision,
+  catalogue: Catalogue,
+  item: &ActionHash,
+) -> Result<(), ApprovalProblem> {
   if decision.item(catalogue) != Some(item) {
-    return Err(format!("names the approval of another {}", catalogue.name()));
+    return Err(ApprovalProblem::OfAnotherItem(catalogue.name().to_string()));
   }
   match decision.state {
     CatalogueState::Approved => Ok(()),
-    ref state => Err(format!(
-      "names a decision that {} its {}, not an approval",
-      match state {
+    ref state => Err(ApprovalProblem::NotAnApproval {
+      decided: match state {
         CatalogueState::Rejected => "rejected",
         CatalogueState::Retired => "retired",
         _ => "left pending",
-      },
-      catalogue.name()
-    )),
+      }
+      .to_string(),
+      item: catalogue.name().to_string(),
+    }),
   }
 }
 
 /// The approval a listing names for one catalogue item: a valid decision
 /// record of that catalogue, about that item, that approved it.
-/// `Ok(Err(reason))` is a refusal; the reason reads after "A request ".
+/// `Ok(Err(problem))` is a refusal; the reason reads it after "A request ".
 pub fn check_approval(
   approval: &Option<ActionHash>,
   catalogue: Catalogue,
   item: &ActionHash,
-) -> ExternResult<Result<(), String>> {
+) -> ExternResult<Result<(), ApprovalProblem>> {
   let Some(approval) = approval else {
-    return Ok(Err(format!("must name the approval of its {}", catalogue.name())));
+    return Ok(Err(ApprovalProblem::Missing(catalogue.name().to_string())));
   };
   let record = must_get_valid_record(approval.clone())?;
   if !matches!(record.action().data, ActionData::Create(_)) || !writes(record.action(), catalogue.decision_kind())? {
-    return Ok(Err(format!(
-      "names as its {} approval a record that is not a decision on a {}",
-      catalogue.name(),
-      catalogue.name()
-    )));
+    return Ok(Err(ApprovalProblem::NotADecision(catalogue.name().to_string())));
   }
   let decision: CatalogueDecision = match record.entry().to_app_option() {
     Ok(Some(decision)) => decision,
-    _ => return Ok(Err(format!("names a {} decision that could not be read", catalogue.name()))),
+    _ => return Ok(Err(ApprovalProblem::Unreadable(catalogue.name().to_string()))),
   };
   Ok(check_decision(&decision, catalogue, item))
 }
@@ -177,8 +178,10 @@ pub fn writes_entry_of(action: &Action, zome: &str, entry_index: u8) -> ExternRe
   Ok(def.zome_index == integrity_zome_index(zome)? && def.entry_index == EntryDefIndex(entry_index))
 }
 
-fn invalid(reason: impl Into<String>) -> ValidateCallbackResult {
-  ValidateCallbackResult::Invalid(reason.into())
+/// "A request" or "An offer": the listing named at the start of a reason.
+fn a(noun: &str) -> String {
+  let article = if noun.starts_with(['a', 'e', 'i', 'o', 'u']) { "An" } else { "A" };
+  format!("{} {}", article, noun)
 }
 
 /// The service type rule for a request or offer. `update` is the action an
@@ -191,7 +194,7 @@ pub fn check_listing_service_type(
   noun: &str,
 ) -> ExternResult<ValidateCallbackResult> {
   let Some(service_type_hash) = service_type_hash else {
-    return Ok(invalid(format!("A {} must name its service type", noun)));
+    return Ok(verdict(ListingValidationError::NamesNoServiceType(a(noun))));
   };
 
   match update {
@@ -205,15 +208,12 @@ pub fn check_listing_service_type(
           LISTING_ENTRY_INDEX,
         )?
       {
-        return Ok(invalid(format!(
-          "A {}'s service type must be the original record of a service type",
-          noun
-        )));
+        return Ok(verdict(ListingValidationError::ServiceTypeNotAnOriginal(a(noun))));
       }
       Ok(
         match check_approval(service_type_approval, Catalogue::ServiceType, service_type_hash)? {
           Ok(()) => ValidateCallbackResult::Valid,
-          Err(reason) => invalid(format!("A {} {}", noun, reason)),
+          Err(problem) => verdict(ListingValidationError::Approval { listing: a(noun), problem }),
         },
       )
     }
@@ -222,19 +222,16 @@ pub fn check_listing_service_type(
       let before: ListingServiceType = match record.entry().to_app_option() {
         Ok(Some(listing)) => listing,
         _ => {
-          return Ok(invalid(format!(
-            "The {} this updates could not be read",
-            noun
-          )))
+          return Ok(verdict(ListingValidationError::PreviousUnreadable(noun.to_string())))
         }
       };
-      if let Err(reason) = check_unchanged(&before.service_type_hash, service_type_hash) {
-        return Ok(invalid(format!("A {}'s {}", noun, reason)));
+      if let Err(problem) = check_unchanged(&before.service_type_hash, service_type_hash) {
+        return Ok(verdict(ListingValidationError::Revision { listing: a(noun), problem }));
       }
       Ok(
         match check_same_approval(&before.service_type_approval, service_type_approval) {
           Ok(()) => ValidateCallbackResult::Valid,
-          Err(reason) => invalid(format!("A {}'s {}", noun, reason)),
+          Err(problem) => verdict(ListingValidationError::Revision { listing: a(noun), problem }),
         },
       )
     }
@@ -243,23 +240,24 @@ pub fn check_listing_service_type(
 
 /// The update rule as a pure function: the service type is the one the
 /// previous revision named.
-pub fn check_unchanged(before: &Option<ActionHash>, after: &ActionHash) -> Result<(), String> {
+pub fn check_unchanged(before: &Option<ActionHash>, after: &ActionHash) -> Result<(), RevisionProblem> {
   match before {
     Some(before) if before == after => Ok(()),
-    Some(_) => {
-      Err("service type cannot change; publish a new listing for a different one".to_string())
-    }
-    None => Err("previous revision names no service type".to_string()),
+    Some(_) => Err(RevisionProblem::ServiceTypeChanged),
+    None => Err(RevisionProblem::NoServiceTypeBefore),
   }
 }
 
 /// An update carries the approval the previous revision named, so an edit
 /// never needs a fresh decision and never swaps one in.
-pub fn check_same_approval(before: &Option<ActionHash>, after: &Option<ActionHash>) -> Result<(), String> {
+pub fn check_same_approval(
+  before: &Option<ActionHash>,
+  after: &Option<ActionHash>,
+) -> Result<(), RevisionProblem> {
   match (before, after) {
     (Some(before), Some(after)) if before == after => Ok(()),
-    (None, _) => Err("previous revision names no service type approval".to_string()),
-    _ => Err("service type approval cannot change on an update".to_string()),
+    (None, _) => Err(RevisionProblem::NoApprovalBefore),
+    _ => Err(RevisionProblem::ApprovalChanged),
   }
 }
 
@@ -274,40 +272,34 @@ pub fn check_listing_link(
   listing_zome: &str,
 ) -> ExternResult<ValidateCallbackResult> {
   let Some(listing) = listing.into_action_hash() else {
-    return Ok(invalid(
-      "A listing's service type link must name the listing by action hash",
-    ));
+    return Ok(verdict(ListingValidationError::LinkEndNotAnAction("listing".to_string())));
   };
   let Some(service_type) = service_type.into_action_hash() else {
-    return Ok(invalid(
-      "A listing's service type link must name the service type by action hash",
-    ));
+    return Ok(verdict(ListingValidationError::LinkEndNotAnAction("service type".to_string())));
   };
 
   let record = must_get_valid_record(listing)?;
   if !writes_entry_of(record.action(), listing_zome, LISTING_ENTRY_INDEX)? {
-    return Ok(invalid(
-      "A listing's service type link must join a listing of that kind",
-    ));
+    return Ok(verdict(ListingValidationError::LinkJoinsAnotherKind));
   }
   let named: ListingServiceType = match record.entry().to_app_option() {
     Ok(Some(listing)) => listing,
-    _ => return Ok(invalid("The listing this link names could not be read")),
+    _ => return Ok(verdict(ListingValidationError::LinkedListingUnreadable)),
   };
   Ok(
     match check_link_target(&named.service_type_hash, &service_type) {
       Ok(()) => ValidateCallbackResult::Valid,
-      Err(reason) => invalid(reason),
+      Err(reason) => verdict(reason),
     },
   )
 }
 
 /// The link rule as a pure function.
-pub fn check_link_target(named: &Option<ActionHash>, linked: &ActionHash) -> Result<(), String> {
+pub fn check_link_target(named: &Option<ActionHash>, linked: &ActionHash) -> Result<(), ListingValidationError> {
   match named {
     Some(named) if named == linked => Ok(()),
-    Some(_) => Err("A listing may be linked only to the service type its entry names".to_string()),
-    None => Err("A listing that names no service type cannot be linked to one".to_string()),
+    Some(_) => Err(ListingValidationError::LinkedToAnotherServiceType),
+    None => Err(ListingValidationError::LinkedButNamesNone),
   }
 }
 
@@ -324,6 +316,7 @@ mod tests {
     assert_eq!(check_unchanged(&Some(hash(1)), &hash(1)), Ok(()));
     assert!(check_unchanged(&Some(hash(1)), &hash(2))
       .unwrap_err()
+      .to_string()
       .contains("cannot change"));
     assert!(check_unchanged(&None, &hash(2)).is_err());
   }
@@ -342,12 +335,15 @@ mod tests {
     assert_eq!(check_decision(&decision(Some(1), None, CatalogueState::Approved), st, &hash(1)), Ok(()));
     assert!(check_decision(&decision(Some(2), None, CatalogueState::Approved), st, &hash(1))
       .unwrap_err()
+      .to_string()
       .contains("another service type"));
     assert!(check_decision(&decision(Some(1), None, CatalogueState::Rejected), st, &hash(1))
       .unwrap_err()
+      .to_string()
       .contains("rejected"));
     assert!(check_decision(&decision(Some(1), None, CatalogueState::Retired), st, &hash(1))
       .unwrap_err()
+      .to_string()
       .contains("retired"));
     // A medium's decision never stands for a service type, even with the same hash.
     assert!(check_decision(&decision(None, Some(1), CatalogueState::Approved), st, &hash(1)).is_err());
@@ -360,7 +356,7 @@ mod tests {
   #[test]
   fn an_update_keeps_the_approval() {
     assert_eq!(check_same_approval(&Some(hash(3)), &Some(hash(3))), Ok(()));
-    assert!(check_same_approval(&Some(hash(3)), &Some(hash(4))).unwrap_err().contains("cannot change"));
+    assert!(check_same_approval(&Some(hash(3)), &Some(hash(4))).unwrap_err().to_string().contains("cannot change"));
     assert!(check_same_approval(&Some(hash(3)), &None).is_err());
     assert!(check_same_approval(&None, &Some(hash(3))).is_err());
   }
@@ -392,6 +388,7 @@ mod tests {
     assert_eq!(check_link_target(&Some(hash(1)), &hash(1)), Ok(()));
     assert!(check_link_target(&Some(hash(1)), &hash(2))
       .unwrap_err()
+      .to_string()
       .contains("its entry names"));
     assert!(check_link_target(&None, &hash(1)).is_err());
   }

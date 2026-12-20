@@ -426,7 +426,7 @@ pub fn update_offer(input: UpdateOfferInput) -> ExternResult<Record> {
   if resolve_chain_root(input.service_type_hash.clone()) != service_type_hash {
     return Err(
       CommonError::InvalidData(
-        "A offer's service type cannot change; publish a new listing for a different one"
+        "An offer's service type cannot change; publish a new listing for a different one"
           .to_string(),
       )
       .into(),

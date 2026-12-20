@@ -394,6 +394,45 @@ pub enum RecordRuleValidationError {
   CatalogueTombstoned { item: String, op: String },
 }
 
+/// What is wrong with the approval a listing names for a catalogue item
+/// (`utils::listings::check_approval`). Not a reason on its own:
+/// [`ListingValidationError::Approval`] names the listing before it.
+#[derive(Debug, Error, Clone, PartialEq, Eq)]
+pub enum ApprovalProblem {
+  #[error("must name the approval of its {0}")]
+  Missing(String),
+
+  #[error("names as its {0} approval a record that is not a decision on a {0}")]
+  NotADecision(String),
+
+  #[error("names a {0} decision that could not be read")]
+  Unreadable(String),
+
+  #[error("names the approval of another {0}")]
+  OfAnotherItem(String),
+
+  #[error("names a decision that {decided} its {item}, not an approval")]
+  NotAnApproval { decided: String, item: String },
+}
+
+/// What an update changes that the revision before it fixed
+/// (`utils::listings::check_unchanged`, `check_same_approval`). Not a reason on
+/// its own: [`ListingValidationError::Revision`] names the listing before it.
+#[derive(Debug, Error, Clone, PartialEq, Eq)]
+pub enum RevisionProblem {
+  #[error("service type cannot change; publish a new listing for a different one")]
+  ServiceTypeChanged,
+
+  #[error("previous revision names no service type")]
+  NoServiceTypeBefore,
+
+  #[error("previous revision names no service type approval")]
+  NoApprovalBefore,
+
+  #[error("service type approval cannot change on an update")]
+  ApprovalChanged,
+}
+
 validation_reasons!(
   CommonValidationError,
   UserValidationError,
@@ -928,6 +967,38 @@ pub enum ListingValidationError {
 
   #[error("an amount must name its unit")]
   AmountWithoutUnit,
+
+  #[error("{0} must name its service type")]
+  NamesNoServiceType(String),
+
+  #[error("{0}'s service type must be the original record of a service type")]
+  ServiceTypeNotAnOriginal(String),
+
+  #[error("The {0} this updates could not be read")]
+  PreviousUnreadable(String),
+
+  /// The approval a listing names for a catalogue item it uses (#257).
+  #[error("{listing} {problem}")]
+  Approval { listing: String, problem: ApprovalProblem },
+
+  /// What an update changes that the previous revision fixed (#257).
+  #[error("{listing}'s {problem}")]
+  Revision { listing: String, problem: RevisionProblem },
+
+  #[error("A listing's service type link must name the {0} by action hash")]
+  LinkEndNotAnAction(String),
+
+  #[error("A listing's service type link must join a listing of that kind")]
+  LinkJoinsAnotherKind,
+
+  #[error("The listing this link names could not be read")]
+  LinkedListingUnreadable,
+
+  #[error("A listing may be linked only to the service type its entry names")]
+  LinkedToAnotherServiceType,
+
+  #[error("A listing that names no service type cannot be linked to one")]
+  LinkedButNamesNone,
 }
 
 /// Every validation reason keeps the exact text it had when each zome built
@@ -1556,6 +1627,56 @@ mod validation_reason_tests {
     reads(link(LinkProblem::ContactRoleLength(64)), "X: the contact role must be 1 to 64 bytes of text");
     reads(link(LinkProblem::ContactRoleNotText), "X: the contact role must be text");
     reads(LinkValidationError::NothingWrites("X".into()), "X: nothing writes this link type");
+    // One service type per listing, and its approval (#257).
+    reads(ListingValidationError::NamesNoServiceType("An offer".into()), "An offer must name its service type");
+    reads(
+      ListingValidationError::ServiceTypeNotAnOriginal("A request".into()),
+      "A request's service type must be the original record of a service type",
+    );
+    reads(ListingValidationError::PreviousUnreadable("offer".into()), "The offer this updates could not be read");
+    let approval = |problem: ApprovalProblem| ListingValidationError::Approval { listing: "A request".into(), problem };
+    reads(approval(ApprovalProblem::Missing("service type".into())), "A request must name the approval of its service type");
+    reads(
+      approval(ApprovalProblem::NotADecision("service type".into())),
+      "A request names as its service type approval a record that is not a decision on a service type",
+    );
+    reads(
+      approval(ApprovalProblem::Unreadable("service type".into())),
+      "A request names a service type decision that could not be read",
+    );
+    reads(
+      approval(ApprovalProblem::OfAnotherItem("service type".into())),
+      "A request names the approval of another service type",
+    );
+    reads(
+      approval(ApprovalProblem::NotAnApproval { decided: "rejected".into(), item: "service type".into() }),
+      "A request names a decision that rejected its service type, not an approval",
+    );
+    let revision = |problem: RevisionProblem| ListingValidationError::Revision { listing: "An offer".into(), problem };
+    reads(
+      revision(RevisionProblem::ServiceTypeChanged),
+      "An offer's service type cannot change; publish a new listing for a different one",
+    );
+    reads(revision(RevisionProblem::NoServiceTypeBefore), "An offer's previous revision names no service type");
+    reads(revision(RevisionProblem::NoApprovalBefore), "An offer's previous revision names no service type approval");
+    reads(revision(RevisionProblem::ApprovalChanged), "An offer's service type approval cannot change on an update");
+    reads(
+      ListingValidationError::LinkEndNotAnAction("listing".into()),
+      "A listing's service type link must name the listing by action hash",
+    );
+    reads(
+      ListingValidationError::LinkJoinsAnotherKind,
+      "A listing's service type link must join a listing of that kind",
+    );
+    reads(ListingValidationError::LinkedListingUnreadable, "The listing this link names could not be read");
+    reads(
+      ListingValidationError::LinkedToAnotherServiceType,
+      "A listing may be linked only to the service type its entry names",
+    );
+    reads(
+      ListingValidationError::LinkedButNamesNone,
+      "A listing that names no service type cannot be linked to one",
+    );
     reads(
       RecordRuleValidationError::StatusIsPending,
       "a status entry records a decision, so it is never Pending",

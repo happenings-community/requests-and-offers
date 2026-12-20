@@ -81,10 +81,9 @@
    * Whether the listing's terms have been read, and whether reading them worked.
    *
    * Services and mediums are separate records, fetched after the listing, so an empty
-   * array means "not yet" as often as it means "none". The page believed the empty case
-   * and said "this listing names no medium of exchange, so this is a gift" while the
-   * records were still in flight; pressing Send then would have proposed a gift for
-   * something that wanted paying. A lookup that fails is a third state again, and
+   * array means "not yet" as often as it means "none". The page once believed the empty
+   * case while the records were still in flight, and offered a gift for something that
+   * wanted paying. A lookup that fails is a third state again, and
    * silently dropping it the way `filter(Boolean)` did made a partial failure look like
    * a shorter list.
    */
@@ -223,8 +222,11 @@
       interestOnListing === 'found' &&
       !!params.listing &&
       !!service &&
-      // **No medium is fine.** A listing that names none is still proposable and the
-      // exchange is a gift; requiring one invented a rule the data does not have.
+      // **Every proposal names a medium** (Sam, 20 December, replacing 4 October).
+      // Validation refuses an agreement with none, so a "gift" sent with an empty medium
+      // reached Send and was refused there. A gift is Free/Pay it Forward, which every
+      // network has; a listing names at least one medium (#234).
+      !!medium &&
       !(medium === 'Service Exchange' && !returnService) &&
       !(medium === 'Service Exchange' && giverOffers.length === 0) &&
       !noneSuit
@@ -495,11 +497,12 @@
           <p class="text-sm text-surface-500">{S.form.termsLoading}</p>
         {:else if termsLoad === 'ready'}
           <span>Requested medium of exchange</span>
-          <!-- Only once the mediums are known. Shown while they were still loading, this
-               offered a gift proposal for a listing that wanted paying. -->
-          <p class="alert variant-soft-surface text-sm">
-            This listing names no medium of exchange, so this is a gift: nothing is expected in
-            return. To ask for something back, add a medium to the listing.
+          <!-- Only once the mediums are known: while they were still loading, an empty
+               list meant "not yet", not "none". -->
+          <p class="alert variant-soft-warning text-sm" data-testid="no-medium">
+            This listing names no medium of exchange, so no proposal can be made from it. A
+            listing's mediums can't be changed, so its author needs to publish a new one that names
+            a medium: Free/Pay it Forward for a gift.
           </p>
         {/if}
       </div>

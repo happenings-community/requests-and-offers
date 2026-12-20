@@ -139,6 +139,95 @@ describe('the propose page’s guard on Send', () => {
 });
 
 /**
+ * **Every proposal names a medium** (Sam, 20 December). Validation refuses an agreement
+ * with an empty medium, so a page that let one through sent members to a refusal. A gift
+ * is Free/Pay it Forward.
+ *
+ * **Service Exchange needs a pair**: the listing's side, and an offer from the member who
+ * gives the return. Tests that only ever used Free/Pay it Forward never reached that path,
+ * which is how it was missed before.
+ *
+ * **To make these go red:** drop `!!medium` from the page's guard (the first case sends);
+ * drop both Service Exchange checks, `!returnService` and `giverOffers.length === 0`
+ * (the third sends a return service of ''; either one alone still blocks it);
+ * or stop putting the chosen offer's title on the reciprocal term (the fourth).
+ */
+describe('the medium a proposal names', () => {
+  const listingNaming = (mediums: Uint8Array[]) => ({
+    original_action_hash: LISTING,
+    title: 'Garden clearance',
+    description: 'A morning of it',
+    creator: AUTHOR,
+    service_type_hash: hash(5),
+    medium_of_exchange_hashes: mediums
+  });
+
+  it('refuses Send when the listing names no medium, and says how a gift is made', async () => {
+    getOffer.mockResolvedValue(listingNaming([]));
+    openWith(INTEREST);
+    render(ProposePage);
+
+    expect((await screen.findByTestId('no-medium')).textContent).toMatch(/Free\/Pay it Forward/);
+    const send = await screen.findByTestId('send-proposal');
+    expect((send as HTMLButtonElement).disabled, 'nothing names a medium').toBe(true);
+    send.click();
+    expect(createAgreement, 'and pressing it writes nothing').not.toHaveBeenCalled();
+  });
+
+  it('sends Free/Pay it Forward as a gift, naming the medium', async () => {
+    getMediumOfExchange.mockResolvedValue({ name: 'Free/Pay it Forward', exchange_type: 'base' });
+    createAgreement.mockResolvedValue({ agreement_hash: hash(9) });
+    openWith(INTEREST);
+    render(ProposePage);
+
+    await screen.findByText(/This is a gift/);
+    const send = await screen.findByTestId('send-proposal');
+    expect((send as HTMLButtonElement).disabled).toBe(false);
+    await fireEvent.click(send);
+    await waitFor(() => expect(createAgreement).toHaveBeenCalledTimes(1));
+    const sent = createAgreement.mock.calls[0][0];
+    expect(sent.medium).toBe('Free/Pay it Forward');
+    expect(sent.reciprocal.resource_kind).toBe('Gift');
+  });
+
+  it('refuses a Service Exchange when the giver has no offer to name', async () => {
+    getMediumOfExchange.mockResolvedValue({ name: 'Service Exchange', exchange_type: 'base' });
+    getUserActiveOffers.mockResolvedValue([]);
+    openWith(INTEREST);
+    render(ProposePage);
+
+    await screen.findByText(/post an offer/i);
+    const send = await screen.findByTestId('send-proposal');
+    expect((send as HTMLButtonElement).disabled, 'no offer on the other side').toBe(true);
+    send.click();
+    expect(createAgreement).not.toHaveBeenCalled();
+  });
+
+  it('sends a Service Exchange naming the giver’s chosen offer', async () => {
+    getMediumOfExchange.mockResolvedValue({ name: 'Service Exchange', exchange_type: 'base' });
+    getUserActiveOffers.mockResolvedValue([{ title: 'Hedge trimming' }, { title: 'Dog walking' }]);
+    createAgreement.mockResolvedValue({ agreement_hash: hash(9) });
+    openWith(INTEREST);
+    render(ProposePage);
+
+    const picker = (await screen.findByRole('option', { name: 'Dog walking' })).closest(
+      'select'
+    ) as HTMLSelectElement;
+    await fireEvent.change(picker, { target: { value: 'Dog walking' } });
+    const send = await screen.findByTestId('send-proposal');
+    await waitFor(() => expect((send as HTMLButtonElement).disabled).toBe(false));
+    await fireEvent.click(send);
+    await waitFor(() => expect(createAgreement).toHaveBeenCalledTimes(1));
+    const sent = createAgreement.mock.calls[0][0];
+    expect(sent.medium).toBe('Service Exchange');
+    expect(sent.reciprocal).toMatchObject({
+      resource_kind: 'Service',
+      resource_conforms_to: 'Dog walking'
+    });
+  });
+});
+
+/**
  * Where a proposal ends depends on where it began, and the listing's author is not where
  * it began. "Post an offer" carried the author as the conversation, so a proposal started
  * on the listing came back from "Continue your proposal" as one started in a conversation,

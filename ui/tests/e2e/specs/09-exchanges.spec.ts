@@ -140,7 +140,12 @@ test.describe.serial('09 — exchanges', () => {
       }),
       organization: null,
       service_type_hash: serviceTypeHash,
-      medium_of_exchange_hashes: []
+      medium_of_exchange_hashes: [
+        await ensureMediumOfExchange(client, 'PIF', {
+          name: 'Free/Pay it Forward',
+          exchange_type: 'base'
+        })
+      ]
     })) as HcRecord;
     await gotoApp(page, `/requests/${encodeHashToBase64(windowed.signed_action.hashed.hash)}`);
 
@@ -160,7 +165,12 @@ test.describe.serial('09 — exchanges', () => {
       request: requestWith('E2E Preset Request', { timeframe: { Preset: 'WithinAFewDays' } }),
       organization: null,
       service_type_hash: serviceTypeHash,
-      medium_of_exchange_hashes: []
+      medium_of_exchange_hashes: [
+        await ensureMediumOfExchange(client, 'PIF', {
+          name: 'Free/Pay it Forward',
+          exchange_type: 'base'
+        })
+      ]
     })) as HcRecord;
     await gotoApp(page, `/requests/${encodeHashToBase64(preset.signed_action.hashed.hash)}`);
     await expect(page.getByText('Within a few days of agreeing', { exact: true })).toBeVisible({
@@ -176,7 +186,12 @@ test.describe.serial('09 — exchanges', () => {
       }),
       organization: null,
       service_type_hash: serviceTypeHash,
-      medium_of_exchange_hashes: []
+      medium_of_exchange_hashes: [
+        await ensureMediumOfExchange(client, 'PIF', {
+          name: 'Free/Pay it Forward',
+          exchange_type: 'base'
+        })
+      ]
     });
     await expect(write).rejects.toThrow(/a timeframe must end after the moment it is written/);
   });

@@ -125,10 +125,23 @@ fn open_at(invitation_hash: &ActionHash, at: Timestamp) -> ExternResult<Option<I
   Ok(Some(invitation))
 }
 
-/// For the grant readers: a grant accepted from an invitation counts only if
-/// the invitation was open when the grant was written. Every other grant
-/// passes.
+/// For the grant readers: whether a grant counts as consented to (ruling 46).
+///
+/// - A grant accepted from an invitation counts only if the invitation was open
+///   when the grant was written.
+/// - A coordinator grant written by someone else counts only when it is the one
+///   an approval writes: for the organisation's own creator, whose proposal was the
+///   consent. One a coordinator, steward or administrator wrote for anyone else
+///   (with a modified client: no call does it) confers nothing.
+/// - Every other grant passes: the progenitor's root, and member grants issued on
+///   acceptance.
 pub fn accepted_in_time(grant_hash: &ActionHash, grant: &RoleGrant) -> ExternResult<bool> {
+  if let Authority::Grant(_) = &grant.authority {
+    if grant.parsed_role() == Ok(Role::OrgCoordinator) {
+      return held_by_the_creator(grant);
+    }
+    return Ok(true);
+  }
   let Authority::Invitation { invitation, .. } = &grant.authority else {
     return Ok(true);
   };
@@ -136,6 +149,22 @@ pub fn accepted_in_time(grant_hash: &ActionHash, grant: &RoleGrant) -> ExternRes
     return Ok(false);
   };
   Ok(open_at(invitation, record.action().timestamp())?.is_some())
+}
+
+/// Whether a coordinator grant's holder is a device of the person who created the
+/// organisation it names.
+fn held_by_the_creator(grant: &RoleGrant) -> ExternResult<bool> {
+  let Some(organization) = &grant.scope else {
+    return Ok(false);
+  };
+  let Some(record) = get(organization.clone(), GetOptions::default())? else {
+    return Ok(false);
+  };
+  let user_of = |agent: AgentPubKey| -> ExternResult<Option<AnyLinkableHash>> {
+    Ok(crate::external_calls::get_agent_user(agent)?.into_iter().next().map(|link| link.target))
+  };
+  let creator = user_of(record.action().author().clone())?;
+  Ok(creator.is_some() && creator == user_of(grant.holder.clone())?)
 }
 
 /// The invitations made to the caller that are still open and that this device

@@ -1097,7 +1097,8 @@ async fn approval_makes_the_creator_coordinator_and_only_of_that_organisation() 
     assert!(written.grant.is_some(), "the administrator's edit carries her grant");
 
     // Alice revokes Bob's coordinator grant on its own. His coordinator link
-    // stays, so he is still listed, and holds no grant.
+    // stays, but he holds no grant, so he is no longer shown as a coordinator
+    // (only those who hold the role are, ruling 46).
     let _: ActionHash = conductors[0]
         .call(
             &alice.zome("administration"),
@@ -1106,7 +1107,10 @@ async fn approval_makes_the_creator_coordinator_and_only_of_that_organisation() 
         )
         .await;
     await_consistency_s(15, [alice, bob, &mallory]).await.unwrap();
-    assert!(is_coordinator(&conductors[1], bob, &org, &users[1]).await);
+    assert!(
+        !is_coordinator(&conductors[1], bob, &org, &users[1]).await,
+        "a coordinator whose grant was revoked is not shown as one"
+    );
     assert!(
         grant_over(&conductors[1], bob, bob.agent_pubkey(), "Dissolve", &org)
             .await
@@ -1128,6 +1132,10 @@ async fn approval_makes_the_creator_coordinator_and_only_of_that_organisation() 
             .await
             .is_some(),
         "a listed coordinator with no grant gets one back"
+    );
+    assert!(
+        is_coordinator(&conductors[1], bob, &org, &users[1]).await,
+        "and is shown as a coordinator again"
     );
     let again = reason(
         conductors[0]
@@ -3971,10 +3979,64 @@ async fn consent_is_checked_past_the_coordinator() {
     refused(&tombstone, "never tombstoned; write a removal", "a tombstone on a member link");
 
     let still: Vec<Link> = conductors[0]
-        .call(&alice.zome("users_organizations"), "get_organization_members_links", org)
+        .call(&alice.zome("users_organizations"), "get_organization_members_links", org.clone())
         .await;
     assert!(
         still.iter().any(|link| link.target == users[0].clone().into()),
         "Alice is still a member of her organisation"
+    );
+
+    // A seat nobody accepted: Mallory, now an administrator, writes herself a
+    // coordinator grant for Alice's organisation on her admin grant, and the link to
+    // go with it. Validation cannot tell this from an approval, so both are written;
+    // the read side counts a coordinator grant written by another only for the
+    // organisation's creator, so she is neither shown nor treated as a coordinator.
+    let her_admin = grant_for_role(&conductors[1], &mallory, mallory.agent_pubkey(), "admin").await;
+    let seat = forge_entry(
+        &conductors[1],
+        &mallory,
+        administration,
+        ROLE_GRANT,
+        RoleGrant {
+            role: "org_coordinator".to_string(),
+            holder: mallory.agent_pubkey().clone(),
+            scope: Some(org.clone()),
+            authority: Authority::Grant(her_admin),
+        },
+    )
+    .await
+    .expect("validation cannot tell a seat from an approval, so the grant is written");
+    forge_link(
+        &conductors[1],
+        &mallory,
+        mallory.agent_pubkey().clone().into(),
+        seat.clone().into(),
+        administration,
+        AGENT_GRANTS_LINK,
+        seat.get_raw_39().to_vec(),
+    )
+    .await
+    .expect("her index link carries a grant she wrote");
+    forge_link(
+        &conductors[1],
+        &mallory,
+        org.clone().into(),
+        users[1].clone().into(),
+        users_organizations,
+        ORGANIZATION_COORDINATORS_LINK,
+        seat.get_raw_39().to_vec(),
+    )
+    .await
+    .expect("the coordinator link carries a grant that may seat coordinators");
+    await_consistency_s(15, [alice, &mallory]).await.unwrap();
+    assert!(
+        grant_over(&conductors[0], alice, mallory.agent_pubkey(), "Dissolve", &org)
+            .await
+            .is_none(),
+        "a coordinator grant nobody consented to confers nothing"
+    );
+    assert!(
+        !is_coordinator(&conductors[0], alice, &org, &users[1]).await,
+        "and its holder is not shown as a coordinator"
     );
 }

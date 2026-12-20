@@ -195,7 +195,7 @@ pub fn register_approved_coordinator(input: ApprovedCoordinatorInput) -> ExternR
       )?;
     }
   }
-  if !is_organization_coordinator(pair)? {
+  if !is_linked_coordinator(&pair)? {
     create_link(
       input.organization_original_action_hash,
       input.user_original_action_hash,
@@ -493,7 +493,7 @@ pub fn link_accepted_coordinator(input: AcceptedInput) -> ExternResult<bool> {
     )?;
   }
   point_to_organization(&mine.user, &input.organization)?;
-  if !is_organization_coordinator(pair)? {
+  if !is_linked_coordinator(&pair)? {
     create_link(
       input.organization,
       mine.user,
@@ -508,7 +508,54 @@ pub fn link_accepted_coordinator(input: AcceptedInput) -> ExternResult<bool> {
 pub fn get_organization_coordinators_links(
   organization_original_action_hash: ActionHash,
 ) -> ExternResult<Vec<Link>> {
-  current_links(organization_original_action_hash, LinkTypes::OrganizationCoordinators)
+  // Shown as coordinators: those who hold the role, by an approval or by accepting
+  // an invitation (ruling 46). A link with no counted grant behind it (one a modified
+  // client wrote, or one whose grant was revoked on its own) is left out.
+  let mut held = Vec::new();
+  for link in coordinator_links(organization_original_action_hash.clone())? {
+    let Some(user) = link.target.clone().into_action_hash() else {
+      continue;
+    };
+    if holds_coordinator_grant(&user, &organization_original_action_hash)? {
+      held.push(link);
+    }
+  }
+  Ok(held)
+}
+
+/// An organisation's coordinator links that no removal names, whether or not a
+/// counted grant stands behind them: for deciding whether a link is already
+/// written, and for finding the one to remove.
+fn coordinator_links(organization: ActionHash) -> ExternResult<Vec<Link>> {
+  current_links(organization, LinkTypes::OrganizationCoordinators)
+}
+
+/// Whether a person has a coordinator link to the organisation, counted or not.
+fn is_linked_coordinator(input: &OrganizationUserInput) -> ExternResult<bool> {
+  Ok(coordinator_links(input.organization_original_action_hash.0.clone())?
+    .iter()
+    .any(|link| link.target.clone().into_action_hash() == Some(input.user_original_action_hash.0.clone())))
+}
+
+/// Whether any of a person's devices holds a counted coordinator grant for the
+/// organisation. `Dissolve` is covered by a coordinator grant for it and by no
+/// network role, so asking `can` for it asks exactly that.
+fn holds_coordinator_grant(user: &ActionHash, organization: &ActionHash) -> ExternResult<bool> {
+  for agent in get_user_agents(user.clone())? {
+    let holds: Option<ActionHash> = utils::external_local_call(
+      "can",
+      "administration",
+      utils::grants::CanInput {
+        agent,
+        ability: Ability::Dissolve,
+        scope: Some(organization.clone()),
+      },
+    )?;
+    if holds.is_some() {
+      return Ok(true);
+    }
+  }
+  Ok(false)
 }
 
 #[hdk_extern]
@@ -814,17 +861,22 @@ pub fn remove_organization_coordinator(input: OrganizationUserInput) -> ExternRe
     return Err(AdministrationError::EntityNotAccepted("organization".to_string()).into());
   }
 
-  if !is_organization_coordinator(input.clone())? {
+  if !is_linked_coordinator(&input)? {
     return Err(OrganizationsError::NotCoordinator.into());
   }
 
-  let coordinator_links =
+  // The last coordinator who holds the role is not removed. One listed with no
+  // counted grant behind them can be, since that leaves the holders as they are.
+  let held_coordinators =
     get_organization_coordinators_links(input.organization_original_action_hash.0.clone())?;
-  if coordinator_links.len() <= 1 {
+  let removing_a_holder = held_coordinators
+    .iter()
+    .any(|link| link.target.clone().into_action_hash() == Some(input.user_original_action_hash.0.clone()));
+  if removing_a_holder && held_coordinators.len() <= 1 {
     return Err(OrganizationsError::LastCoordinator.into());
   }
 
-  let link = get_organization_coordinators_links(input.organization_original_action_hash.0.clone())?
+  let link = coordinator_links(input.organization_original_action_hash.0.clone())?
     .into_iter()
     .find(|link| {
       link.target.clone().into_action_hash() == Some(input.user_original_action_hash.0.clone())
@@ -881,7 +933,7 @@ pub fn update_organization(input: UpdateOrganizationInput) -> ExternResult<Recor
     .clone();
   let mut updated_organization = input.updated_organization;
   updated_organization.grant = if creator == agent_info()?.agent_initial_pubkey
-    && get_organization_coordinators_links(original.0.clone())?.is_empty()
+    && coordinator_links(original.0.clone())?.is_empty()
   {
     None
   } else {
@@ -926,7 +978,7 @@ fn require_dissolve(organization: &ActionHash) -> ExternResult<()> {
     .author()
     .clone();
   if creator == agent_info()?.agent_initial_pubkey
-    && get_organization_coordinators_links(organization.clone())?.is_empty()
+    && coordinator_links(organization.clone())?.is_empty()
   {
     return Ok(());
   }
@@ -984,7 +1036,7 @@ pub fn delete_organization(
   // organisation with them. The caller's own agents go last: each revocation
   // rests on the caller's grant, which must still be live when it is written.
   let coordinator_links =
-    get_organization_coordinators_links(organization_original_action_hash.clone())?;
+    coordinator_links(organization_original_action_hash.clone())?;
   let me = agent_info()?.agent_initial_pubkey;
   let mut holders = Vec::new();
   for link in coordinator_links {

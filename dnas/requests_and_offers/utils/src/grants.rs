@@ -203,7 +203,8 @@ pub enum Ability {
   /// Post, show interest, agree: what an accepted member does.
   Participate,
   /// Edit an organisation's profile and name its contact person. The scope
-  /// names it, as for every organisation ability below.
+  /// names it, as for every organisation ability below. Each is held by the
+  /// organisation's coordinators and by every steward and administrator.
   ManageOrganisation,
   /// Add a member to an organisation.
   AddMembers,
@@ -231,13 +232,15 @@ pub fn roles_for(ability: &Ability) -> Vec<Role> {
     Ability::ChangeStatus => vec![Role::Admin, Role::Steward],
     Ability::Participate => vec![Role::Member],
     // An organisation's coordinators hold every organisation ability, and
-    // administrators hold them all too, for every organisation (ruling 21).
-    // Role bundles will carry subsets (ruling 25).
+    // the network roles hold them all too, for every organisation, so
+    // permissions cascade: administrator, steward (where the stewarding module
+    // is on), coordinator (rulings 21, 45). Role bundles will carry subsets
+    // (ruling 25).
     Ability::ManageOrganisation
     | Ability::AddMembers
     | Ability::RemoveMembers
     | Ability::PostForOrganisation
-    | Ability::ManageListings => vec![Role::OrgCoordinator, Role::Admin],
+    | Ability::ManageListings => vec![Role::OrgCoordinator, Role::Steward, Role::Admin],
     Ability::Dissolve => vec![Role::OrgCoordinator],
     Ability::Grant(_) => vec![Role::Admin, Role::Steward, Role::OrgCoordinator],
   }
@@ -550,7 +553,7 @@ mod tests {
       assert!(!grant_covers(Role::OrgCoordinator, &org(), &ability, &other_org), "{ability:?}");
       assert!(grant_covers(Role::Admin, &None, &ability, &org()), "{ability:?}");
       assert!(!grant_covers(Role::Member, &None, &ability, &org()), "{ability:?}");
-      assert!(!grant_covers(Role::Steward, &None, &ability, &org()), "{ability:?}");
+      assert!(grant_covers(Role::Steward, &None, &ability, &org()), "{ability:?}");
     }
     assert!(grant_covers(Role::Member, &None, &Ability::Participate, &None));
     assert!(!grant_covers(Role::Admin, &None, &Ability::Participate, &None));
@@ -567,9 +570,13 @@ mod tests {
   ];
 
   #[test]
-  fn a_coordinator_holds_every_organisation_ability_and_dissolve_and_an_admin_all_but_dissolve() {
+  fn organisation_abilities_cascade_from_admin_through_steward_and_dissolve_stays_with_coordinators() {
     for ability in ORGANISATION_ABILITIES {
-      assert_eq!(roles_for(&ability), vec![Role::OrgCoordinator, Role::Admin], "{ability:?}");
+      assert_eq!(
+        roles_for(&ability),
+        vec![Role::OrgCoordinator, Role::Steward, Role::Admin],
+        "{ability:?}"
+      );
     }
     assert_eq!(roles_for(&Ability::Dissolve), vec![Role::OrgCoordinator]);
   }

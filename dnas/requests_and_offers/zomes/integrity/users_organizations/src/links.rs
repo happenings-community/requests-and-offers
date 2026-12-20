@@ -81,7 +81,7 @@ fn spec(link_type: &LinkTypes) -> Option<Spec> {
 
 /// `OrganizationContacts` names an organisation's contact person. Its tag carries
 /// the ManageOrganisation grant its author holds for that organisation (a
-/// coordinator's or an administrator's), then the contact's role as text, which
+/// coordinator's, a steward's or an administrator's), then the contact's role as text, which
 /// the interface reads back ([`crate::contact_tag`]).
 ///
 /// That the contact is one of the organisation's coordinators (ruling 28) is

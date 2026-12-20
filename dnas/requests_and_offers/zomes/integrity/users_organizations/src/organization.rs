@@ -62,7 +62,7 @@ pub fn validate_organization_write(
 /// organisation to a user and carries, in its tag, the grant it rests on, held by the
 /// link's author: a grant that carries `ability` for this organisation (AddMembers for a
 /// member link, `Grant(OrgCoordinator)` for a coordinator link, both held by its
-/// coordinators and by administrators), or a network grant that may change a status (an
+/// coordinators, by stewards and by administrators), or a network grant that may change a status (an
 /// administrator's, or a steward's where the stewarding module is on).
 ///
 /// The second is there for approval, which is when an approver writes the creator's

@@ -19,8 +19,9 @@ use crate::{
   user::{get_agent_user, get_latest_user, get_user_agents},
 };
 
-/// The caller's grant for an organisation ability: a coordinator grant for it, or an
-/// admin grant (ruling 27). `NotCoordinator` otherwise, as before.
+/// The caller's grant for an organisation ability: a coordinator grant for it, or a
+/// steward's or an administrator's grant (rulings 27, 45). `NotCoordinator` otherwise,
+/// as before.
 fn require_on(ability: Ability, organization: &ActionHash) -> ExternResult<ActionHash> {
   can_i(ability, Some(organization.clone()))?
     .ok_or_else(|| OrganizationsError::NotCoordinator.into())

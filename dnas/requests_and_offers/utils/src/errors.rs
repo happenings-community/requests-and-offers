@@ -294,6 +294,106 @@ macro_rules! validation_reasons {
   };
 }
 
+/// What one link rule found wrong with a link (#234): an end, the tag, the writer
+/// or a tombstone. Not a reason on its own: [`LinkValidationError::Refused`] names
+/// the link type before it.
+#[derive(Debug, Error, Clone, PartialEq, Eq)]
+pub enum LinkProblem {
+  #[error("the link's {0} must be an agent key")]
+  NotAnAgent(String),
+
+  #[error("the link's {0} must be one of its named paths")]
+  NotANamedPath(String),
+
+  #[error("the link's {which} must be one of: {paths}")]
+  NotOneOfPaths { which: String, paths: String },
+
+  #[error("the link's {0} must be a record")]
+  NotARecord(String),
+
+  #[error("the link's {0} must be a create or an update")]
+  NotACreateOrUpdate(String),
+
+  #[error("the link's {which} must be a {kinds}")]
+  WrongKind { which: String, kinds: String },
+
+  #[error("this link's tag must be empty")]
+  TagNotEmpty,
+
+  #[error("only the author of the link's {0} may write this link")]
+  NotAuthorOfEnd(String),
+
+  #[error("the link's {0} must be its author's own key")]
+  NotOwnKey(String),
+
+  #[error("the link's {0} is a path, which has no author")]
+  PathHasNoAuthor(String),
+
+  #[error("this link is never tombstoned")]
+  NeverTombstoned,
+
+  #[error("only the link's author may tombstone it")]
+  OnlyAuthorTombstones,
+
+  #[error("a status link's tag names the decision: approved, rejected or retired")]
+  NotADecisionTag,
+
+  #[error("the status could not be read")]
+  StatusUnreadable,
+
+  #[error("the link's tag must name the status entry's decision")]
+  TagNotStatusDecision,
+
+  #[error("a status is linked only from the {0} it decides")]
+  StatusFromAnotherItem(String),
+
+  #[error("the contact role must be 1 to {0} bytes of text")]
+  ContactRoleLength(usize),
+
+  #[error("the contact role must be text")]
+  ContactRoleNotText,
+
+  /// The grant named in the tag does not carry the act: the chain of grants' own reason.
+  #[error("{0}")]
+  Grant(GrantValidationError),
+}
+
+/// A link the link rules refuse (#234).
+#[derive(Debug, Error, Clone, PartialEq, Eq)]
+pub enum LinkValidationError {
+  #[error("{link}: {problem}")]
+  Refused { link: String, problem: LinkProblem },
+
+  #[error("{0}: nothing writes this link type")]
+  NothingWrites(String),
+}
+
+/// The record rules the link rules bring for shared things and listings (#234):
+/// a catalogue decision is a status entry, and nothing shared is tombstoned.
+#[derive(Debug, Error, Clone, PartialEq, Eq)]
+pub enum RecordRuleValidationError {
+  #[error("a status entry records a decision, so it is never Pending")]
+  StatusIsPending,
+
+  #[error("a status names the original record of a {0}")]
+  StatusNotOfAnOriginal(String),
+
+  #[error("deciding a {item}'s status is a role act: {reason}")]
+  DecisionIsRoleAct { item: String, reason: GrantValidationError },
+
+  #[error("only a {0}'s creator tombstones it")]
+  OnlyCreatorTombstones(String),
+
+  #[error("a {0} is never tombstoned; a role holder retires it through its status")]
+  NeverTombstoned(String),
+
+  #[error("A status entry is never edited; a later decision is a new status entry")]
+  StatusEdited,
+
+  #[error("A {item} and its statuses are never tombstoned; a role holder retires it through its status ({op})")]
+  CatalogueTombstoned { item: String, op: String },
+}
+
 validation_reasons!(
   CommonValidationError,
   UserValidationError,
@@ -308,6 +408,8 @@ validation_reasons!(
   MessagingValidationError,
   TimeframeValidationError,
   ListingValidationError,
+  LinkValidationError,
+  RecordRuleValidationError,
 );
 
 /// Refuses an op with `reason` as the verdict's text.
@@ -1408,6 +1510,75 @@ mod validation_reason_tests {
     reads(
       StatusValidationError::EntityStatusLinkAuthor,
       "An EntityStatus link is written by the author of the status it points at",
+    );
+    // The link rules (#234): each problem as a refusal names its link type first.
+    let link = |problem: LinkProblem| LinkValidationError::Refused { link: "X".into(), problem };
+    reads(link(LinkProblem::NotAnAgent("base".into())), "X: the link's base must be an agent key");
+    reads(link(LinkProblem::NotANamedPath("base".into())), "X: the link's base must be one of its named paths");
+    reads(
+      link(LinkProblem::NotOneOfPaths { which: "base".into(), paths: "a, b".into() }),
+      "X: the link's base must be one of: a, b",
+    );
+    reads(link(LinkProblem::NotARecord("target".into())), "X: the link's target must be a record");
+    reads(
+      link(LinkProblem::NotACreateOrUpdate("target".into())),
+      "X: the link's target must be a create or an update",
+    );
+    reads(
+      link(LinkProblem::WrongKind { which: "target".into(), kinds: "user or organization".into() }),
+      "X: the link's target must be a user or organization",
+    );
+    reads(link(LinkProblem::TagNotEmpty), "X: this link's tag must be empty");
+    reads(
+      link(LinkProblem::NotAuthorOfEnd("base".into())),
+      "X: only the author of the link's base may write this link",
+    );
+    reads(link(LinkProblem::NotOwnKey("base".into())), "X: the link's base must be its author's own key");
+    reads(
+      link(LinkProblem::PathHasNoAuthor("base".into())),
+      "X: the link's base is a path, which has no author",
+    );
+    reads(link(LinkProblem::NeverTombstoned), "X: this link is never tombstoned");
+    reads(link(LinkProblem::OnlyAuthorTombstones), "X: only the link's author may tombstone it");
+    reads(
+      link(LinkProblem::NotADecisionTag),
+      "X: a status link's tag names the decision: approved, rejected or retired",
+    );
+    reads(link(LinkProblem::StatusUnreadable), "X: the status could not be read");
+    reads(
+      link(LinkProblem::TagNotStatusDecision),
+      "X: the link's tag must name the status entry's decision",
+    );
+    reads(
+      link(LinkProblem::StatusFromAnotherItem("service type".into())),
+      "X: a status is linked only from the service type it decides",
+    );
+    reads(link(LinkProblem::ContactRoleLength(64)), "X: the contact role must be 1 to 64 bytes of text");
+    reads(link(LinkProblem::ContactRoleNotText), "X: the contact role must be text");
+    reads(LinkValidationError::NothingWrites("X".into()), "X: nothing writes this link type");
+    reads(
+      RecordRuleValidationError::StatusIsPending,
+      "a status entry records a decision, so it is never Pending",
+    );
+    reads(
+      RecordRuleValidationError::StatusNotOfAnOriginal("service type".into()),
+      "a status names the original record of a service type",
+    );
+    reads(
+      RecordRuleValidationError::OnlyCreatorTombstones("request".into()),
+      "only a request's creator tombstones it",
+    );
+    reads(
+      RecordRuleValidationError::NeverTombstoned("service type".into()),
+      "a service type is never tombstoned; a role holder retires it through its status",
+    );
+    reads(
+      RecordRuleValidationError::StatusEdited,
+      "A status entry is never edited; a later decision is a new status entry",
+    );
+    reads(
+      RecordRuleValidationError::CatalogueTombstoned { item: "service type".into(), op: "Op".into() },
+      "A service type and its statuses are never tombstoned; a role holder retires it through its status (Op)",
     );
     reads(
       OrganizationValidationError::MembershipLinkBase("members".into()),

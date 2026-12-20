@@ -2,6 +2,7 @@
 //! rule; `utils::links` holds the parts. What stays open until #234 phase 2,
 //! and why, is stated beside each type.
 
+use utils::errors::LinkProblem;
 use hdi::prelude::*;
 use utils::grants::Ability;
 use utils::links::{SERVICE_TYPE_STATUS, 
@@ -175,19 +176,19 @@ fn validate_status_update_link(
     other => return Ok(other),
   }
   let Some(status_hash) = target.clone().into_action_hash() else {
-    return Ok(verdict(Err("the link's target must be a record".into()), spec.name));
+    return Ok(verdict(Err(LinkProblem::NotARecord("target".to_string())), spec.name));
   };
   let record = must_get_valid_record(status_hash)?;
   let status: crate::ServiceTypeStatus = match record.entry().to_app_option() {
     Ok(Some(status)) => status,
-    _ => return Ok(verdict(Err("the status could not be read".into()), spec.name)),
+    _ => return Ok(verdict(Err(LinkProblem::StatusUnreadable), spec.name)),
   };
   let names_base = base.clone().into_action_hash() == Some(status.service_type);
   if names_base && status.state != named {
-    return Ok(verdict(Err("the link's tag must name the status entry's decision".into()), spec.name));
+    return Ok(verdict(Err(LinkProblem::TagNotStatusDecision), spec.name));
   }
   Ok(verdict(
-    if names_base { Ok(()) } else { Err("a status is linked only from the service type it decides".into()) },
+    if names_base { Ok(()) } else { Err(LinkProblem::StatusFromAnotherItem("service type".to_string())) },
     spec.name,
   ))
 }

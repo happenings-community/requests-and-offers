@@ -22,6 +22,7 @@
 //! Every read here is `must_get_action` or `dna_info`, so every peer reaches
 //! the same verdict.
 
+use crate::errors::{verdict as verdict_of, LinkProblem, LinkValidationError, RecordRuleValidationError};
 use hdk::prelude::*;
 
 use crate::grants::{check_act, grant_from_tag, Ability};
@@ -89,15 +90,15 @@ pub fn check_catalogue_status(
   item: &EntryKind,
 ) -> ExternResult<ValidateCallbackResult> {
   if *state == CatalogueState::Pending {
-    return Ok(invalid("a status entry records a decision, so it is never Pending"));
+    return Ok(verdict_of(RecordRuleValidationError::StatusIsPending));
   }
   let action = must_get_action(subject.clone())?;
   if !matches!(action.action().data, ActionData::Create(_)) || !writes(action.action(), item)? {
-    return Ok(invalid(format!("a status names the original record of a {}", item.name)));
+    return Ok(verdict_of(RecordRuleValidationError::StatusNotOfAnOriginal(item.name.to_string())));
   }
   Ok(match check_act(grant, author, &Ability::Administer, &None)? {
     Ok(_) => ValidateCallbackResult::Valid,
-    Err(reason) => invalid(format!("deciding a {}'s status is a role act: {}", item.name, reason)),
+    Err(reason) => verdict_of(RecordRuleValidationError::DecisionIsRoleAct { item: item.name.to_string(), reason }),
   })
 }
 
@@ -116,12 +117,12 @@ pub fn catalogue_state_tag(state: &CatalogueState) -> LinkTag {
 }
 
 /// The decision a status-update link's tag names.
-pub fn catalogue_state_from_tag(tag: &LinkTag) -> Result<CatalogueState, String> {
+pub fn catalogue_state_from_tag(tag: &LinkTag) -> Result<CatalogueState, LinkProblem> {
   match tag.0.as_slice() {
     [1] => Ok(CatalogueState::Approved),
     [2] => Ok(CatalogueState::Rejected),
     [3] => Ok(CatalogueState::Retired),
-    _ => Err("a status link's tag names the decision: approved, rejected or retired".to_string()),
+    _ => Err(LinkProblem::NotADecisionTag),
   }
 }
 
@@ -160,10 +161,6 @@ pub enum End {
   Record(&'static [EntryKind]),
 }
 
-fn invalid(reason: impl Into<String>) -> ValidateCallbackResult {
-  ValidateCallbackResult::Invalid(reason.into())
-}
-
 /// The index of a named integrity zome in this DNA.
 pub fn zome_index_of(name: &str) -> ExternResult<ZomeIndex> {
   let position = dna_info()?
@@ -198,31 +195,31 @@ pub enum Checked {
 
 /// Checks one end of a link against what its type declares. `Ok(Err(reason))`
 /// is a refusal.
-pub fn check_end(hash: &AnyLinkableHash, end: &End, which: &str) -> ExternResult<Result<Checked, String>> {
+pub fn check_end(hash: &AnyLinkableHash, end: &End, which: &str) -> ExternResult<Result<Checked, LinkProblem>> {
   match end {
     End::Agent => match hash.clone().into_agent_pub_key() {
       Some(agent) => Ok(Ok(Checked::Agent(agent))),
-      None => Ok(Err(format!("the link's {} must be an agent key", which))),
+      None => Ok(Err(LinkProblem::NotAnAgent(which.to_string()))),
     },
     End::Path(paths) => {
       let Some(entry_hash) = hash.clone().into_entry_hash() else {
-        return Ok(Err(format!("the link's {} must be one of its named paths", which)));
+        return Ok(Err(LinkProblem::NotANamedPath(which.to_string())));
       };
       for (path, path_hash) in paths.iter().zip(path_hashes(paths)?) {
         if path_hash == entry_hash {
           return Ok(Ok(Checked::Path((*path).to_string())));
         }
       }
-      Ok(Err(format!("the link's {} must be one of: {}", which, paths.join(", "))))
+      Ok(Err(LinkProblem::NotOneOfPaths { which: which.to_string(), paths: paths.join(", ") }))
     }
     End::Record(kinds) => {
       let Some(action_hash) = hash.clone().into_action_hash() else {
-        return Ok(Err(format!("the link's {} must be a record", which)));
+        return Ok(Err(LinkProblem::NotARecord(which.to_string())));
       };
       let action = must_get_action(action_hash)?;
       let action = action.action();
       if !matches!(action.data, ActionData::Create(_) | ActionData::Update(_)) {
-        return Ok(Err(format!("the link's {} must be a create or an update", which)));
+        return Ok(Err(LinkProblem::NotACreateOrUpdate(which.to_string())));
       }
       for kind in kinds.iter() {
         if writes(action, kind)? {
@@ -230,28 +227,28 @@ pub fn check_end(hash: &AnyLinkableHash, end: &End, which: &str) -> ExternResult
         }
       }
       let names: Vec<&str> = kinds.iter().map(|k| k.name).collect();
-      Ok(Err(format!("the link's {} must be a {}", which, names.join(" or "))))
+      Ok(Err(LinkProblem::WrongKind { which: which.to_string(), kinds: names.join(" or ") }))
     }
   }
 }
 
 /// The tag rule for every link that carries no grant: empty.
-pub fn check_empty_tag(tag: &LinkTag) -> Result<(), String> {
+pub fn check_empty_tag(tag: &LinkTag) -> Result<(), LinkProblem> {
   if tag.0.is_empty() {
     Ok(())
   } else {
-    Err("this link's tag must be empty".to_string())
+    Err(LinkProblem::TagNotEmpty)
   }
 }
 
 /// The writer is the author of that end: the record's author, or the agent
 /// key itself.
-pub fn check_author_of(end: &Checked, author: &AgentPubKey, which: &str) -> Result<(), String> {
+pub fn check_author_of(end: &Checked, author: &AgentPubKey, which: &str) -> Result<(), LinkProblem> {
   match end {
     Checked::Record(record_author) | Checked::Agent(record_author) if record_author == author => Ok(()),
-    Checked::Record(_) => Err(format!("only the author of the link's {} may write this link", which)),
-    Checked::Agent(_) => Err(format!("the link's {} must be its author's own key", which)),
-    Checked::Path(_) => Err(format!("the link's {} is a path, which has no author", which)),
+    Checked::Record(_) => Err(LinkProblem::NotAuthorOfEnd(which.to_string())),
+    Checked::Agent(_) => Err(LinkProblem::NotOwnKey(which.to_string())),
+    Checked::Path(_) => Err(LinkProblem::PathHasNoAuthor(which.to_string())),
   }
 }
 
@@ -261,23 +258,23 @@ pub fn check_grant_tag(
   tag: &LinkTag,
   author: &AgentPubKey,
   ability: &Ability,
-) -> ExternResult<Result<(), String>> {
+) -> ExternResult<Result<(), LinkProblem>> {
   let grant = match grant_from_tag(tag) {
     Ok(grant) => grant,
-    Err(reason) => return Ok(Err(reason.to_string())),
+    Err(reason) => return Ok(Err(LinkProblem::Grant(reason))),
   };
   Ok(
     check_act(&Some(grant), author, ability, &None)?
       .map(|_| ())
-      .map_err(|reason| reason.to_string()),
+      .map_err(LinkProblem::Grant),
   )
 }
 
 /// Turns a refusal into the validation result, naming the link type.
-pub fn verdict(result: Result<(), String>, link: &str) -> ValidateCallbackResult {
+pub fn verdict(result: Result<(), LinkProblem>, link: &str) -> ValidateCallbackResult {
   match result {
     Ok(()) => ValidateCallbackResult::Valid,
-    Err(reason) => invalid(format!("{}: {}", link, reason)),
+    Err(problem) => verdict_of(LinkValidationError::Refused { link: link.to_string(), problem }),
   }
 }
 
@@ -296,18 +293,18 @@ pub enum Tombstone {
 }
 
 /// The tombstone rule, given the original link's author and the tombstoner.
-pub fn check_tombstone(rule: Tombstone, link_author: &AgentPubKey, author: &AgentPubKey) -> Result<(), String> {
+pub fn check_tombstone(rule: Tombstone, link_author: &AgentPubKey, author: &AgentPubKey) -> Result<(), LinkProblem> {
   match rule {
     Tombstone::Open => Ok(()),
-    Tombstone::Never => Err("this link is never tombstoned".to_string()),
+    Tombstone::Never => Err(LinkProblem::NeverTombstoned),
     Tombstone::Author if link_author == author => Ok(()),
-    Tombstone::Author => Err("only the link's author may tombstone it".to_string()),
+    Tombstone::Author => Err(LinkProblem::OnlyAuthorTombstones),
   }
 }
 
 /// A link type nothing writes refuses every create.
 pub fn unused(link: &str) -> ValidateCallbackResult {
-  invalid(format!("{}: nothing writes this link type", link))
+  verdict_of(LinkValidationError::NothingWrites(link.to_string()))
 }
 
 /// Who may write a link with an empty tag.
@@ -391,11 +388,8 @@ pub fn check_creator_tombstone(
   }
   Ok(match crate::grants::creator_of(deletes_address)? {
     Ok(creator) if &creator == author => ValidateCallbackResult::Valid,
-    Ok(_) => invalid(format!(
-      "only a {}'s creator tombstones it",
-      kind.name
-    )),
-    Err(reason) => invalid(reason.to_string()),
+    Ok(_) => verdict_of(RecordRuleValidationError::OnlyCreatorTombstones(kind.name.to_string())),
+    Err(reason) => verdict_of(reason),
   })
 }
 
@@ -406,10 +400,7 @@ pub fn refuse_tombstone(deletes_address: &ActionHash, kind: &EntryKind) -> Exter
   if !writes(record.action(), kind)? {
     return Ok(ValidateCallbackResult::Valid);
   }
-  Ok(invalid(format!(
-    "a {} is never tombstoned; a role holder retires it through its status",
-    kind.name
-  )))
+  Ok(verdict_of(RecordRuleValidationError::NeverTombstoned(kind.name.to_string())))
 }
 
 #[cfg(test)]

@@ -3,6 +3,7 @@
 //! parts in `utils::links`. `OrganizationMembers`, `OrganizationCoordinators`,
 //! `UserUpdates` and `OrganizationUpdates` keep their own rules in `lib.rs`.
 
+use utils::errors::LinkProblem;
 use hdi::prelude::*;
 use utils::links::{
   check_create, check_delete, check_end, verdict, End, Spec, Tombstone, Writer, ORGANIZATION, STATUS, USER,
@@ -96,16 +97,13 @@ fn validate_contact_link(
 }
 
 /// The contact role: UTF-8 text, from one byte to [`MAX_CONTACT_ROLE_BYTES`].
-pub fn check_contact_role(tag: &LinkTag) -> Result<(), String> {
+pub fn check_contact_role(tag: &LinkTag) -> Result<(), LinkProblem> {
   if tag.0.is_empty() || tag.0.len() > MAX_CONTACT_ROLE_BYTES {
-    return Err(format!(
-      "the contact role must be 1 to {} bytes of text",
-      MAX_CONTACT_ROLE_BYTES
-    ));
+    return Err(LinkProblem::ContactRoleLength(MAX_CONTACT_ROLE_BYTES));
   }
   std::str::from_utf8(&tag.0)
     .map(|_| ())
-    .map_err(|_| "the contact role must be text".to_string())
+    .map_err(|_| LinkProblem::ContactRoleNotText)
 }
 
 /// Routes a create for a type this module covers. `None` for the four types

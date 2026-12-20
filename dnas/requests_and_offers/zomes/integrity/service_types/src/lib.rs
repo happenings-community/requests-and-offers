@@ -64,9 +64,7 @@ fn validate_entry(
     }
     EntryTypes::ServiceTypeStatus(status) => {
       if is_update {
-        return Ok(ValidateCallbackResult::Invalid(
-          "A status entry is never edited; a later decision is a new status entry".to_string(),
-        ));
+        return utils::errors::invalid(utils::errors::RecordRuleValidationError::StatusEdited);
       }
       utils::links::check_catalogue_status(
         &status.service_type,
@@ -180,10 +178,10 @@ pub fn validate(op: Op) -> ExternResult<ValidateCallbackResult> {
         };
         match original_app_entry {
           EntryTypes::ServiceType(_) | EntryTypes::ServiceTypeStatus(_) => {
-            return Ok(ValidateCallbackResult::Invalid(format!(
-              "A service type and its statuses are never tombstoned; a role holder retires it through its status ({:?})",
-              action.deletes_address
-            )));
+            return utils::errors::invalid(utils::errors::RecordRuleValidationError::CatalogueTombstoned {
+              item: "service type".to_string(),
+              op: format!("{:?}", action.deletes_address),
+            });
           }
         }
       }
@@ -191,10 +189,9 @@ pub fn validate(op: Op) -> ExternResult<ValidateCallbackResult> {
     },
     FlatOp::Delete(OpDelete { action }) => {
       for kind in [&utils::links::SERVICE_TYPE, &utils::links::SERVICE_TYPE_STATUS] {
-        if let ValidateCallbackResult::Invalid(reason) =
-          utils::links::refuse_tombstone(&action.deletes_address, kind)?
-        {
-          return Ok(ValidateCallbackResult::Invalid(reason));
+        let refusal = utils::links::refuse_tombstone(&action.deletes_address, kind)?;
+        if matches!(refusal, ValidateCallbackResult::Invalid(_)) {
+          return Ok(refusal);
         }
       }
       return Ok(ValidateCallbackResult::Valid);

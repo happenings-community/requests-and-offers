@@ -502,6 +502,8 @@ const USER_UPDATES_LINK: u8 = 0;
 const ORGANIZATION_UPDATES_LINK: u8 = 6;
 /// `OrganizationMembers`, after `OrganizationCoordinators`.
 const ORGANIZATION_MEMBERS_LINK: u8 = 9;
+/// `OrganizationContacts`, the last of `users_organizations_integrity::LinkTypes`.
+const ORGANIZATION_CONTACTS_LINK: u8 = 11;
 const SERVICE_TYPE: u8 = 0;
 /// `ServiceTypeStatusUpdates` in `service_types_integrity::LinkTypes`.
 const SERVICE_TYPE_STATUS_UPDATES_LINK: u8 = 8;
@@ -883,7 +885,7 @@ async fn approval_makes_the_creator_coordinator_and_only_of_that_organisation() 
         .call(
             &bob.zome("administration"),
             "can",
-            serde_json::json!({ "agent": bob.agent_pubkey(), "ability": "Coordinate", "scope": org }),
+            serde_json::json!({ "agent": bob.agent_pubkey(), "ability": "ManageOrganisation", "scope": org }),
         )
         .await;
     assert!(can.is_some(), "`can` finds the coordinator grant");
@@ -943,7 +945,7 @@ async fn approval_makes_the_creator_coordinator_and_only_of_that_organisation() 
         },
     )
     .await;
-    refused(&forged_edit, "does not cover Coordinate here", "an edit with another organisation's coordinator grant");
+    refused(&forged_edit, "does not cover ManageOrganisation here", "an edit with another organisation's coordinator grant");
 
     let users_organizations = zome_index(&conductors[2], &mallory, "users_organizations_integrity").await;
     let forged_link = reason(
@@ -975,6 +977,60 @@ async fn approval_makes_the_creator_coordinator_and_only_of_that_organisation() 
     )
     .await;
     refused(&forged_member, "changing an organisation's members is a role act", "a member link with another organisation's grant");
+
+    // The contact person (ruling 43): a coordinator names one, on a ManageOrganisation
+    // grant the link carries, and the role reads back after the grant.
+    let named: bool = conductors[1]
+        .call(
+            &bob.zome("users_organizations"),
+            "set_organization_contact",
+            serde_json::json!({
+                "organization_original_action_hash": org,
+                "user_original_action_hash": users[1],
+                "role": "Treasurer",
+            }),
+        )
+        .await;
+    assert!(named, "a coordinator names the contact person");
+    let contact: Option<(User, String)> = conductors[1]
+        .call(&bob.zome("users_organizations"), "get_organization_contact", org.clone())
+        .await;
+    assert_eq!(contact.map(|(_, role)| role), Some("Treasurer".to_string()), "the role reads back");
+
+    // Another organisation's grant does not name Bob's contact person, nor does a role
+    // with no grant, as dev wrote the link.
+    let mut with_her_grant = her_grant.get_raw_39().to_vec();
+    with_her_grant.extend_from_slice(b"Treasurer");
+    let forged_contact = forge_link(
+        &conductors[2],
+        &mallory,
+        org.clone().into(),
+        users[2].clone().into(),
+        users_organizations,
+        ORGANIZATION_CONTACTS_LINK,
+        with_her_grant,
+    )
+    .await;
+    refused(
+        &forged_contact,
+        "naming an organisation's contact person is a role act",
+        "a contact link with another organisation's grant",
+    );
+    let bare_contact = forge_link(
+        &conductors[2],
+        &mallory,
+        org.clone().into(),
+        users[2].clone().into(),
+        users_organizations,
+        ORGANIZATION_CONTACTS_LINK,
+        b"Treasurer".to_vec(),
+    )
+    .await;
+    refused(
+        &bare_contact,
+        "naming an organisation's contact person is a role act",
+        "a contact link with no grant",
+    );
 
     // A coordinator link starts at an organisation.
     let from_a_user = forge_link(
@@ -1331,7 +1387,7 @@ async fn approval_makes_the_creator_coordinator_once() {
     assert!(added);
     await_consistency_s(15, [alice, bob, &mallory]).await.unwrap();
     assert!(
-        grant_over(&conductors[2], &mallory, mallory.agent_pubkey(), "Coordinate", &org)
+        grant_over(&conductors[2], &mallory, mallory.agent_pubkey(), "ManageOrganisation", &org)
             .await
             .is_some(),
         "a coordinator added by a coordinator holds a grant for the organisation"
@@ -1349,7 +1405,7 @@ async fn approval_makes_the_creator_coordinator_once() {
     await_consistency_s(15, [alice, bob, &mallory]).await.unwrap();
     assert!(!is_coordinator(&conductors[1], bob, &org, &users[1]).await);
     assert!(
-        grant_over(&conductors[1], bob, bob.agent_pubkey(), "Coordinate", &org)
+        grant_over(&conductors[1], bob, bob.agent_pubkey(), "ManageOrganisation", &org)
             .await
             .is_none(),
         "a removed coordinator holds no live grant for the organisation"
@@ -1405,7 +1461,7 @@ async fn approval_makes_the_creator_coordinator_once() {
         "a second approval must not make a removed creator coordinator again"
     );
     assert!(
-        grant_over(&conductors[1], bob, bob.agent_pubkey(), "Coordinate", &org)
+        grant_over(&conductors[1], bob, bob.agent_pubkey(), "ManageOrganisation", &org)
             .await
             .is_none(),
         "a second approval must not write the removed creator a new grant"
@@ -1415,7 +1471,7 @@ async fn approval_makes_the_creator_coordinator_once() {
         "the coordinator who stayed is still one"
     );
     assert!(
-        grant_over(&conductors[2], &mallory, mallory.agent_pubkey(), "Coordinate", &org)
+        grant_over(&conductors[2], &mallory, mallory.agent_pubkey(), "ManageOrganisation", &org)
             .await
             .is_some(),
         "and still holds her grant"
@@ -1508,7 +1564,7 @@ async fn an_organisation_is_deleted_by_a_coordinator_alone_and_by_nobody_outside
 
     for (conductor, cell, who) in [(&conductors[1], bob, "Bob"), (&conductors[2], &mallory, "Mallory")] {
         assert!(
-            grant_over(conductor, cell, cell.agent_pubkey(), "Coordinate", &org)
+            grant_over(conductor, cell, cell.agent_pubkey(), "ManageOrganisation", &org)
                 .await
                 .is_none(),
             "{who}'s coordinator grant should be revoked with the organisation"

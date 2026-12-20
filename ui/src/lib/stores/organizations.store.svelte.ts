@@ -76,6 +76,15 @@ const organizationCacheLookup = (
 // TYPE DEFINITIONS
 // ============================================================================
 
+/**
+ * The contact role in an `OrganizationContacts` tag. The tag starts with the
+ * 39-byte grant its author holds (validation checks it), then the role as text.
+ */
+export function contactRole(tag: Uint8Array | number[]): string {
+  const GRANT_BYTES = 39;
+  return new TextDecoder().decode(new Uint8Array(tag).slice(GRANT_BYTES));
+}
+
 export type OrganizationsStore = {
   readonly acceptedOrganizations: UIOrganization[];
   readonly currentOrganization: UIOrganization | null;
@@ -189,7 +198,7 @@ const createEnhancedUIOrganization = (
           const contact = contactLink
             ? {
                 user_hash: contactLink.target as ActionHash,
-                role: new TextDecoder().decode(new Uint8Array(contactLink.tag))
+                role: contactRole(contactLink.tag)
               }
             : undefined;
 
@@ -209,7 +218,7 @@ const createEnhancedUIOrganization = (
           const contact = contactLink
             ? {
                 user_hash: contactLink.target as ActionHash,
-                role: new TextDecoder().decode(new Uint8Array(contactLink.tag))
+                role: contactRole(contactLink.tag)
               }
             : undefined;
 

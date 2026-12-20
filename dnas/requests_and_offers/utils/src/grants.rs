@@ -202,8 +202,19 @@ pub enum Ability {
   ChangeStatus,
   /// Post, show interest, agree: what an accepted member does.
   Participate,
-  /// Edit an organisation and its membership. The scope names it.
-  Coordinate,
+  /// Edit an organisation's profile and name its contact person. The scope
+  /// names it, as for every organisation ability below.
+  ManageOrganisation,
+  /// Add a member to an organisation.
+  AddMembers,
+  /// Remove a member from an organisation.
+  RemoveMembers,
+  /// Post a listing in an organisation's name. Enforced on listings in
+  /// stewarding step 3 (ruling 29).
+  PostForOrganisation,
+  /// Edit or archive an organisation's listings, whoever wrote them. Enforced
+  /// on listings in stewarding step 3 (ruling 38).
+  ManageListings,
   /// Delete an organisation. The scope names it. A coordinator of that
   /// organisation only: a network role does not cover it, so nobody outside
   /// an organisation removes it on their own word.
@@ -219,7 +230,14 @@ pub fn roles_for(ability: &Ability) -> Vec<Role> {
     Ability::Administer => vec![Role::Admin],
     Ability::ChangeStatus => vec![Role::Admin, Role::Steward],
     Ability::Participate => vec![Role::Member],
-    Ability::Coordinate => vec![Role::OrgCoordinator, Role::Admin],
+    // An organisation's coordinators hold every organisation ability, and
+    // administrators hold them all too, for every organisation (ruling 21).
+    // Role bundles will carry subsets (ruling 25).
+    Ability::ManageOrganisation
+    | Ability::AddMembers
+    | Ability::RemoveMembers
+    | Ability::PostForOrganisation
+    | Ability::ManageListings => vec![Role::OrgCoordinator, Role::Admin],
     Ability::Dissolve => vec![Role::OrgCoordinator],
     Ability::Grant(_) => vec![Role::Admin, Role::Steward, Role::OrgCoordinator],
   }
@@ -526,18 +544,34 @@ mod tests {
 
   #[test]
   fn a_coordinator_covers_their_organisation_only_and_an_admin_covers_all() {
-    assert!(grant_covers(Role::OrgCoordinator, &org(), &Ability::Coordinate, &org()));
-    assert!(!grant_covers(
-      Role::OrgCoordinator,
-      &org(),
-      &Ability::Coordinate,
-      &Some(ActionHash::from_raw_36(vec![2; 36]))
-    ));
-    assert!(grant_covers(Role::Admin, &None, &Ability::Coordinate, &org()));
-    assert!(!grant_covers(Role::Member, &None, &Ability::Coordinate, &org()));
+    let other_org = Some(ActionHash::from_raw_36(vec![2; 36]));
+    for ability in ORGANISATION_ABILITIES {
+      assert!(grant_covers(Role::OrgCoordinator, &org(), &ability, &org()), "{ability:?}");
+      assert!(!grant_covers(Role::OrgCoordinator, &org(), &ability, &other_org), "{ability:?}");
+      assert!(grant_covers(Role::Admin, &None, &ability, &org()), "{ability:?}");
+      assert!(!grant_covers(Role::Member, &None, &ability, &org()), "{ability:?}");
+      assert!(!grant_covers(Role::Steward, &None, &ability, &org()), "{ability:?}");
+    }
     assert!(grant_covers(Role::Member, &None, &Ability::Participate, &None));
     assert!(!grant_covers(Role::Admin, &None, &Ability::Participate, &None));
     assert!(grant_covers(Role::Steward, &None, &Ability::ChangeStatus, &None));
+  }
+
+  /// The abilities `Coordinate` was split into (ruling 27).
+  const ORGANISATION_ABILITIES: [Ability; 5] = [
+    Ability::ManageOrganisation,
+    Ability::AddMembers,
+    Ability::RemoveMembers,
+    Ability::PostForOrganisation,
+    Ability::ManageListings,
+  ];
+
+  #[test]
+  fn a_coordinator_holds_every_organisation_ability_and_dissolve_and_an_admin_all_but_dissolve() {
+    for ability in ORGANISATION_ABILITIES {
+      assert_eq!(roles_for(&ability), vec![Role::OrgCoordinator, Role::Admin], "{ability:?}");
+    }
+    assert_eq!(roles_for(&Ability::Dissolve), vec![Role::OrgCoordinator]);
   }
 
   #[test]

@@ -577,6 +577,9 @@ pub enum OrganizationValidationError {
 
   #[error("changing an organisation's {what} is a role act: {reason}")]
   MembershipIsRoleAct { what: String, reason: String },
+
+  #[error("naming an organisation's contact person is a role act: {0}")]
+  ContactIsRoleAct(String),
 }
 
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
@@ -1640,6 +1643,10 @@ mod validation_reason_tests {
         reason: why(),
       },
       &format!("changing an organisation's members is a role act{tail}"),
+    );
+    reads(
+      OrganizationValidationError::ContactIsRoleAct(why()),
+      &format!("naming an organisation's contact person is a role act{tail}"),
     );
     reads(
       MessagingValidationError::SendIsMemberAct(why()),

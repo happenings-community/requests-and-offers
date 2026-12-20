@@ -19,10 +19,10 @@ use crate::{
   user::{get_agent_user, get_latest_user, get_user_agents},
 };
 
-/// The caller's grant to act on an organisation: a coordinator grant for it, or an admin
-/// grant. `NotCoordinator` otherwise, as before.
-fn require_coordinate(organization: &ActionHash) -> ExternResult<ActionHash> {
-  can_i(Ability::Coordinate, Some(organization.clone()))?
+/// The caller's grant for an organisation ability: a coordinator grant for it, or an
+/// admin grant (ruling 27). `NotCoordinator` otherwise, as before.
+fn require_on(ability: Ability, organization: &ActionHash) -> ExternResult<ActionHash> {
+  can_i(ability, Some(organization.clone()))?
     .ok_or_else(|| OrganizationsError::NotCoordinator.into())
 }
 
@@ -186,7 +186,7 @@ fn resolve_org_user_input(input: OrganizationUserInput) -> ExternResult<Organiza
 #[hdk_extern]
 pub fn add_member_to_organization(input: OrganizationUserInput) -> ExternResult<bool> {
   let input = resolve_org_user_input(input)?;
-  let grant = require_coordinate(&input.organization_original_action_hash.0)?;
+  let grant = require_on(Ability::AddMembers, &input.organization_original_action_hash.0)?;
 
   if !is_organization_accepted(&input.organization_original_action_hash.0)? {
     return Err(AdministrationError::EntityNotAccepted("organization".to_string()).into());
@@ -320,7 +320,7 @@ pub fn get_user_organizations(
 #[hdk_extern]
 pub fn add_coordinator_to_organization(input: OrganizationUserInput) -> ExternResult<bool> {
   let input = resolve_org_user_input(input)?;
-  let grant = require_coordinate(&input.organization_original_action_hash.0)?;
+  let grant = require_on(Ability::Grant(Role::OrgCoordinator), &input.organization_original_action_hash.0)?;
 
   if !is_organization_accepted(&input.organization_original_action_hash.0)? {
     return Err(AdministrationError::EntityNotAccepted("organization".to_string()).into());
@@ -357,7 +357,8 @@ pub fn add_coordinator_to_organization(input: OrganizationUserInput) -> ExternRe
   // and the link left as it is, so a sole coordinator who lost theirs can be restored.
   // `Dissolve` is the ability a coordinator grant for this organisation covers and no
   // network role does, so asking `can` for it asks exactly "a live coordinator grant
-  // for this organisation", where `Coordinate` would also answer for an administrator.
+  // for this organisation", where an organisation ability would also answer for an
+  // administrator.
   let linked = is_organization_coordinator(input.clone())?;
   let scope = Some(input.organization_original_action_hash.0.clone());
   let mut granted = false;
@@ -478,7 +479,8 @@ pub fn get_organization_contact(
       .ok_or(CommonError::ActionHashNotFound("contact user".to_string()))?;
 
     let user = get_latest_user(user_hash)?;
-    let role = String::from_utf8(link.tag.into_inner())
+    let (_, role) = contact_tag_parts(&link.tag);
+    let role = String::from_utf8(role.to_vec())
       .map_err(|e| wasm_error!(WasmErrorInner::Guest(format!("Invalid role tag: {}", e))))?;
 
     Ok(Some((user, role)))
@@ -496,7 +498,7 @@ pub fn set_organization_contact(input: OrganizationContactInput) -> ExternResult
     user_original_action_hash: find_original_action_hash(input.user_original_action_hash.0)?,
     role: input.role,
   };
-  require_coordinate(&input.organization_original_action_hash.0)?;
+  let grant = require_on(Ability::ManageOrganisation, &input.organization_original_action_hash.0)?;
 
   // Contact must be a coordinator
   if !is_organization_coordinator(OrganizationUserInput {
@@ -517,7 +519,7 @@ pub fn set_organization_contact(input: OrganizationContactInput) -> ExternResult
     input.organization_original_action_hash.0,
     input.user_original_action_hash.0,
     LinkTypes::OrganizationContacts,
-    LinkTag::new(input.role.as_bytes().to_vec()),
+    contact_tag(&grant, &input.role),
   )?;
 
   Ok(true)
@@ -527,7 +529,7 @@ pub fn set_organization_contact(input: OrganizationContactInput) -> ExternResult
 pub fn remove_organization_contact(
   organization_original_action_hash: ActionHash,
 ) -> ExternResult<bool> {
-  require_coordinate(&organization_original_action_hash)?;
+  require_on(Ability::ManageOrganisation, &organization_original_action_hash)?;
 
   let links = get_organization_contacts_links(organization_original_action_hash)?;
   if links.is_empty() {
@@ -656,7 +658,7 @@ pub fn leave_organization(original_action_hash: ActionHash) -> ExternResult<bool
 
 #[hdk_extern]
 pub fn remove_organization_member(input: OrganizationUserInput) -> ExternResult<ActionHash> {
-  require_coordinate(&input.organization_original_action_hash.0)?;
+  require_on(Ability::RemoveMembers, &input.organization_original_action_hash.0)?;
 
   if !is_organization_accepted(&input.organization_original_action_hash.0)? {
     return Err(AdministrationError::EntityNotAccepted("organization".to_string()).into());
@@ -712,7 +714,8 @@ pub fn remove_organization_member(input: OrganizationUserInput) -> ExternResult<
 
 #[hdk_extern]
 pub fn remove_organization_coordinator(input: OrganizationUserInput) -> ExternResult<bool> {
-  require_coordinate(&input.organization_original_action_hash.0)?;
+  // Removal stays with whoever could grant (ruling 37).
+  require_on(Ability::Grant(Role::OrgCoordinator), &input.organization_original_action_hash.0)?;
 
   if !is_organization_accepted(&input.organization_original_action_hash.0)? {
     return Err(AdministrationError::EntityNotAccepted("organization".to_string()).into());
@@ -789,7 +792,7 @@ pub fn update_organization(input: UpdateOrganizationInput) -> ExternResult<Recor
   {
     None
   } else {
-    Some(require_coordinate(&original.0)?)
+    Some(require_on(Ability::ManageOrganisation, &original.0)?)
   };
 
   let updated_organization_hash = update_entry(

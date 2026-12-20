@@ -3,7 +3,8 @@
 //! parts in `utils::links`. `OrganizationMembers`, `OrganizationCoordinators`,
 //! `UserUpdates` and `OrganizationUpdates` keep their own rules in `lib.rs`.
 
-use utils::errors::LinkProblem;
+use utils::errors::{invalid, LinkProblem, OrganizationValidationError};
+use utils::grants::{check_act, Ability};
 use hdi::prelude::*;
 use utils::links::{
   check_create, check_delete, check_end, verdict, End, Spec, Tombstone, Writer, ORGANIZATION, STATUS, USER,
@@ -78,30 +79,45 @@ fn spec(link_type: &LinkTypes) -> Option<Spec> {
   })
 }
 
-/// `OrganizationContacts` carries the contact's role as text in its tag, which
-/// the interface reads back. So its tag is bounded text rather than empty.
-/// Written and tombstoned by a coordinator, with no grant in the tag yet.
+/// `OrganizationContacts` names an organisation's contact person. Its tag carries
+/// the ManageOrganisation grant its author holds for that organisation (a
+/// coordinator's or an administrator's), then the contact's role as text, which
+/// the interface reads back ([`crate::contact_tag`]).
+///
+/// That the contact is one of the organisation's coordinators (ruling 28) is
+/// checked by the coordinator zome: validation reads no links. Tombstoning is
+/// still open to anyone; a removal record citing a grant closes it in stewarding
+/// step 2 (ruling 44).
 fn validate_contact_link(
+  author: &AgentPubKey,
   base: &AnyLinkableHash,
   target: &AnyLinkableHash,
   tag: &LinkTag,
 ) -> ExternResult<ValidateCallbackResult> {
   let name = "OrganizationContacts";
-  if let Err(reason) = check_end(base, &End::Record(&[ORGANIZATION]), "base")? {
-    return Ok(verdict(Err(reason), name));
-  }
+  let organization = match check_end(base, &End::Record(&[ORGANIZATION]), "base")? {
+    Ok(_) => base.clone().into_action_hash(),
+    Err(reason) => return Ok(verdict(Err(reason), name)),
+  };
   if let Err(reason) = check_end(target, &End::Record(&[USER]), "target")? {
     return Ok(verdict(Err(reason), name));
   }
-  Ok(verdict(check_contact_role(tag), name))
+  let (grant, role) = crate::contact_tag_parts(tag);
+  if let Err(reason) = check_contact_role(role) {
+    return Ok(verdict(Err(reason), name));
+  }
+  match check_act(&grant.ok(), author, &Ability::ManageOrganisation, &organization)? {
+    Ok(_) => Ok(ValidateCallbackResult::Valid),
+    Err(reason) => invalid(OrganizationValidationError::ContactIsRoleAct(reason.to_string())),
+  }
 }
 
 /// The contact role: UTF-8 text, from one byte to [`MAX_CONTACT_ROLE_BYTES`].
-pub fn check_contact_role(tag: &LinkTag) -> Result<(), LinkProblem> {
-  if tag.0.is_empty() || tag.0.len() > MAX_CONTACT_ROLE_BYTES {
+pub fn check_contact_role(role: &[u8]) -> Result<(), LinkProblem> {
+  if role.is_empty() || role.len() > MAX_CONTACT_ROLE_BYTES {
     return Err(LinkProblem::ContactRoleLength(MAX_CONTACT_ROLE_BYTES));
   }
-  std::str::from_utf8(&tag.0)
+  std::str::from_utf8(role)
     .map(|_| ())
     .map_err(|_| LinkProblem::ContactRoleNotText)
 }
@@ -116,7 +132,7 @@ pub fn validate_create_link(
   tag: &LinkTag,
 ) -> ExternResult<ValidateCallbackResult> {
   if matches!(link_type, LinkTypes::OrganizationContacts) {
-    return validate_contact_link(base, target, tag);
+    return validate_contact_link(author, base, target, tag);
   }
   match spec(link_type) {
     Some(spec) => check_create(&spec, author, base, target, tag),
@@ -143,9 +159,23 @@ mod tests {
 
   #[test]
   fn a_contact_role_is_bounded_text() {
-    assert_eq!(check_contact_role(&LinkTag::new(b"Treasurer".to_vec())), Ok(()));
-    assert!(check_contact_role(&LinkTag::new(vec![])).is_err());
-    assert!(check_contact_role(&LinkTag::new(vec![b'a'; MAX_CONTACT_ROLE_BYTES + 1])).is_err());
-    assert!(check_contact_role(&LinkTag::new(vec![0xff, 0xfe])).is_err());
+    assert_eq!(check_contact_role(b"Treasurer"), Ok(()));
+    assert!(check_contact_role(b"").is_err());
+    assert!(check_contact_role(&[b'a'; MAX_CONTACT_ROLE_BYTES + 1]).is_err());
+    assert!(check_contact_role(&[0xff, 0xfe]).is_err());
+  }
+
+  #[test]
+  fn a_contact_tag_carries_a_grant_then_the_role() {
+    let grant = ActionHash::from_raw_36(vec![7; 36]);
+    let tag = crate::contact_tag(&grant, "Treasurer");
+    let (found, role) = crate::contact_tag_parts(&tag);
+    assert_eq!(found, Ok(grant));
+    assert_eq!(role, b"Treasurer");
+    // A role alone, as dev wrote it, carries no grant.
+    let bare = LinkTag::new(b"Treasurer".to_vec());
+    let (found, role) = crate::contact_tag_parts(&bare);
+    assert!(found.is_err());
+    assert_eq!(role, b"Treasurer");
   }
 }

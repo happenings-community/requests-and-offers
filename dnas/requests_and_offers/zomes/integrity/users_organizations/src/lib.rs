@@ -8,6 +8,7 @@ pub use user::*;
 
 use hdi::prelude::*;
 use utils::errors::{invalid, CommonValidationError, UserValidationError};
+use utils::grants::{Ability, Role};
 
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "type")]
@@ -168,6 +169,7 @@ pub fn validate(op: Op) -> ExternResult<ValidateCallbackResult> {
           &action.target_address,
           &action.tag,
           "members",
+          Ability::AddMembers,
         );
       }
       LinkTypes::OrganizationCoordinators => {
@@ -177,6 +179,7 @@ pub fn validate(op: Op) -> ExternResult<ValidateCallbackResult> {
           &action.target_address,
           &action.tag,
           "coordinators",
+          Ability::Grant(Role::OrgCoordinator),
         );
       }
       // The update-chain rules (`validate_update_link`).

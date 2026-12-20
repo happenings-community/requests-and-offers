@@ -1,7 +1,7 @@
 use email_address::EmailAddress;
 use hdi::prelude::*;
 use utils::{
-  errors::{invalid, OrganizationValidationError},
+  errors::{invalid, GrantValidationError, OrganizationValidationError},
   grants::{chain_root, check_act, grant_from_tag, Ability},
   is_image,
 };
@@ -52,7 +52,7 @@ pub fn validate_organization_write(
   if &creator == author {
     return Ok(ValidateCallbackResult::Valid);
   }
-  match check_act(&grant, author, &Ability::Coordinate, &Some(root))? {
+  match check_act(&grant, author, &Ability::ManageOrganisation, &Some(root))? {
     Ok(_) => Ok(ValidateCallbackResult::Valid),
     Err(reason) => invalid(OrganizationValidationError::EditIsRoleAct(reason.to_string())),
   }
@@ -60,8 +60,10 @@ pub fn validate_organization_write(
 
 /// A membership link (`OrganizationMembers`, `OrganizationCoordinators`) runs from an
 /// organisation to a user and carries, in its tag, the grant it rests on, held by the
-/// link's author: a coordinator grant for this organisation, or a network grant that may
-/// change a status (an administrator's, or a steward's where the stewarding module is on).
+/// link's author: a grant that carries `ability` for this organisation (AddMembers for a
+/// member link, `Grant(OrgCoordinator)` for a coordinator link, both held by its
+/// coordinators and by administrators), or a network grant that may change a status (an
+/// administrator's, or a steward's where the stewarding module is on).
 ///
 /// The second is there for approval, which is when an approver writes the creator's
 /// first two links. The rule cannot tell an approval from any other moment, so what it
@@ -74,6 +76,7 @@ pub fn validate_create_link_organization_membership(
   target_address: &AnyLinkableHash,
   tag: &LinkTag,
   what: &str,
+  ability: Ability,
 ) -> ExternResult<ValidateCallbackResult> {
   let Some(organization) = base_address.clone().into_action_hash() else {
     return invalid(OrganizationValidationError::MembershipLinkBase(what.to_string()));
@@ -85,7 +88,7 @@ pub fn validate_create_link_organization_membership(
     return invalid(OrganizationValidationError::MembershipLinkTarget(what.to_string()));
   }
   let grant = grant_from_tag(tag).ok();
-  let as_coordinator = check_act(&grant, link_author, &Ability::Coordinate, &Some(organization))?;
+  let as_coordinator = check_act(&grant, link_author, &ability, &Some(organization))?;
   if as_coordinator.is_ok() {
     return Ok(ValidateCallbackResult::Valid);
   }
@@ -95,6 +98,29 @@ pub fn validate_create_link_organization_membership(
       what: what.to_string(),
       reason: as_coordinator.err().map(|r| r.to_string()).unwrap_or_default(),
     }),
+  }
+}
+
+/// The tag of an `OrganizationContacts` link: the ManageOrganisation grant its author
+/// holds (39 bytes, as [`utils::grants::grant_tag`] writes one), then the contact's role
+/// as text, which the interface shows.
+pub fn contact_tag(grant: &ActionHash, role: &str) -> LinkTag {
+  let mut bytes = grant.get_raw_39().to_vec();
+  bytes.extend_from_slice(role.as_bytes());
+  LinkTag::new(bytes)
+}
+
+/// The grant and the role text in an `OrganizationContacts` tag, as [`contact_tag`]
+/// writes them. The grant is `Err` when the tag does not start with one.
+pub fn contact_tag_parts(tag: &LinkTag) -> (Result<ActionHash, GrantValidationError>, &[u8]) {
+  const GRANT_BYTES: usize = 39;
+  if tag.0.len() < GRANT_BYTES {
+    return (Err(GrantValidationError::TagCarriesNoGrant), &tag.0);
+  }
+  let (grant, role) = tag.0.split_at(GRANT_BYTES);
+  match ActionHash::try_from_raw_39(grant.to_vec()) {
+    Ok(hash) => (Ok(hash), role),
+    Err(_) => (Err(GrantValidationError::TagCarriesNoGrant), &tag.0),
   }
 }
 

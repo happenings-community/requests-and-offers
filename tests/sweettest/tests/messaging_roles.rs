@@ -1577,20 +1577,9 @@ async fn a_member_put_on_the_roster_by_a_modified_client_is_sent_no_case() {
         .await
         .expect("Mallory administers the network");
 
-    let administration = zome_index(&conductors[3], &mallory, "administration_integrity").await;
-    let written = forge_entry(
-        &conductors[3],
-        &mallory,
-        administration,
-        ROLE_GRANT,
-        RoleGrant {
-            role: "admin".to_string(),
-            holder: mallory.agent_pubkey().clone(),
-            scope: None,
-            authority: Authority::Grant(hers),
-        },
-    )
-    .await;
+    // Her own admin grant, which she wrote herself on accepting the invitation (ruling 46),
+    // is what a roster link's tag must carry.
+    let written = hers;
 
     // The forged roster link: base, zome and type copied from a real roster link, the
     // target Bob's profile, the tag the grant Mallory just wrote.

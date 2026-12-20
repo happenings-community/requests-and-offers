@@ -513,6 +513,8 @@ const REQUEST_TO_MEDIUM_LINK: u8 = 3;
 const MEDIUM_STATUS_UPDATES_LINK: u8 = 6;
 /// After `Status`: `utils::grants::ROLE_GRANT_ENTRY_INDEX`.
 const ROLE_GRANT: u8 = 1;
+/// After `RoleRevocation`: `utils::grants::INVITATION_ENTRY_INDEX`.
+const INVITATION: u8 = 3;
 /// `OrganizationCoordinators` in `users_organizations_integrity::LinkTypes`.
 const ORGANIZATION_COORDINATORS_LINK: u8 = 8;
 /// `AgentAdministrators` in `administration_integrity::LinkTypes`.
@@ -2368,29 +2370,26 @@ async fn a_revocation_link_points_at_a_real_revocation() {
     );
 }
 
-/// A removed administrator with a modified client: what the roster cannot
-/// give her, and the limit that is stated and not closed.
+/// A removed administrator with a modified client: what her old grant can no
+/// longer give her (ruling 48).
 ///
 /// Mallory was an administrator and Alice removed her. Her old admin grant is
-/// still a valid record, as every grant is for ever, so validation accepts a
-/// new grant resting on it: validation can prove a grant exists and cannot
-/// prove that no revocation names it.
+/// still a valid record, as every grant is for ever, and validation cannot see
+/// its revocation. Before consent (step 2) that left a stated limit: a new admin
+/// grant resting on the old one was valid, and once indexed under her key `can`
+/// returned it. Now:
 ///
-/// First, the roster. A roster link is valid when its tag carries an admin
-/// grant its author wrote, and her fresh grant is one. Whether an agent
-/// administers is asked of the grants (`can`), never of the roster, so the
-/// link gives her nothing.
+/// - an admin grant written by a granter is refused outright: network roles
+///   come from the progenitor's root or an accepted invitation;
+/// - an invitation resting on the old grant is still valid (validation cannot
+///   see the revocation), and so is her own acceptance of it, but the read side
+///   counts a grant accepted from an invitation only if the inviter's grant was
+///   not revoked before it was written, so `can` returns nothing.
 ///
-/// Second, the limit. When she also indexes the fresh grant under her own
-/// key, `can` returns it: nobody has revoked *that* grant, and the reader
-/// does not ask whether the grant beneath it was revoked first. Revocation is
-/// a record of who was removed and when, not a wall against a modified
-/// client (the spec, *Not closed here*). The assertion is here so the limit
-/// is seen in a test, and so that closing it changes this line.
-///
-/// **To make it go red:** have `check_if_agent_is_administrator` read the
-/// `AgentAdministrators` roster link again: the first question then answers
-/// yes.
+/// **To make it go red:** in `administration_integrity/src/grants.rs`, remove
+/// the `Admin | Steward` refusal in the `Authority::Grant` arm (the first forged
+/// grant is written); or have `accepted_in_time` in the administration
+/// coordinator return `true` (the last assertion finds her grant).
 #[tokio::test(flavor = "multi_thread")]
 async fn a_removed_administrator_with_a_modified_client() {
     let (conductors, cells, mallory) = setup_agents_and_a_forger(1, true).await;
@@ -2423,8 +2422,46 @@ async fn a_removed_administrator_with_a_modified_client() {
         "a removed administrator's grant is revoked"
     );
 
-    // Validation accepts the write: the old grant is a valid record, held by
-    // the author, and an admin may grant admin.
+    // A grant resting on the old one, written by herself as granter: refused,
+    // whatever the old grant's state, because an administrator takes up the role
+    // by consent only.
+    let by_a_granter = forge_entry(
+        &conductors[1],
+        &mallory,
+        administration,
+        ROLE_GRANT,
+        RoleGrant {
+            role: "admin".to_string(),
+            holder: me.clone(),
+            scope: None,
+            authority: Authority::Grant(old_grant.clone()),
+        },
+    )
+    .await;
+    refused(
+        &by_a_granter,
+        "accepts the role from an invitation",
+        "an admin grant written by a granter",
+    );
+
+    // The door that is left: an invitation on the old grant, accepted by herself.
+    // Validation sees no revocation, so both are written.
+    let invitation = forge_entry(
+        &conductors[1],
+        &mallory,
+        administration,
+        INVITATION,
+        Invitation {
+            invitee: users[1].clone(),
+            offer: InvitationOffer::Role { role: "admin".to_string(), scope: None },
+            grant: old_grant,
+        },
+    )
+    .await
+    .expect("validation cannot see the revocation, so the invitation is written");
+    let mine: MyDevice = conductors[1]
+        .call(&mallory.zome("users_organizations"), "get_my_device", ())
+        .await;
     let fresh = forge_entry(
         &conductors[1],
         &mallory,
@@ -2434,14 +2471,14 @@ async fn a_removed_administrator_with_a_modified_client() {
             role: "admin".to_string(),
             holder: me.clone(),
             scope: None,
-            authority: Authority::Grant(old_grant),
+            authority: Authority::Invitation { invitation, device: mine.device },
         },
     )
     .await
-    .expect("validation cannot see the revocation, so the grant is written");
+    .expect("her acceptance of a valid invitation is valid");
 
     // The roster link: valid, because its tag carries an admin grant written
-    // by the link's author.
+    // by the link's author. It gives her nothing: `can` asks the grants.
     forge_link(
         &conductors[1],
         &mallory,
@@ -2466,7 +2503,8 @@ async fn a_removed_administrator_with_a_modified_client() {
         "a forged roster link does not make a removed administrator one again"
     );
 
-    // The stated limit: indexed under her key, the fresh grant is returned.
+    // Indexed under her key, the fresh grant is still not counted: the inviter's
+    // grant was revoked before she wrote it.
     forge_link(
         &conductors[1],
         &mallory,
@@ -2481,8 +2519,8 @@ async fn a_removed_administrator_with_a_modified_client() {
     await_consistency_s(15, [alice, &mallory]).await.unwrap();
     assert_eq!(
         admin_grant_of(&conductors[0], alice, &me).await,
-        Some(fresh),
-        "the stated limit: a grant resting on a revoked grant is valid, and `can` returns it"
+        None,
+        "a grant accepted from an invitation whose inviter was removed first is not counted"
     );
 }
 
@@ -3770,4 +3808,173 @@ async fn a_listing_is_linked_only_to_its_own_service_type() {
 
     let own = forge_a_link(&conductors[2], &mallory, service_types, REQUEST_TO_SERVICE_TYPE_LINK, &request, &gardening).await;
     own.unwrap_or_else(|e| panic!("a link from a request to its own service type should be written; got {e}"));
+}
+
+/// `Removal`, after `User` and `Organization` in `users_organizations_integrity`.
+const REMOVAL: u8 = 2;
+
+/// Consent, checked past the coordinator (rulings 46 and 47). Mallory, a member,
+/// runs the `forge` zome:
+///
+/// - she cannot invite anyone to a role her grant could not give;
+/// - offered a role by Alice, she cannot accept it from another person's device,
+///   nor as a role the invitation does not offer, nor twice from the same device;
+/// - she cannot end someone's membership with a removal her grant does not cover,
+///   nor by tombstoning the link.
+///
+/// **To make it go red:** in `administration_integrity/src/grants.rs`, remove the
+/// `may_grant` check in `validate_invitation`, or the device, offer or
+/// `accepted_before` checks in `validate_accepted`; in
+/// `users_organizations_integrity`, have `validate_removal` return `Valid`, or
+/// remove the membership arm of the `DeleteLink` match. The row the check covers
+/// is written.
+#[tokio::test(flavor = "multi_thread")]
+async fn consent_is_checked_past_the_coordinator() {
+    let (conductors, cells, mallory) = setup_agents_and_a_forger(1, true).await;
+    let alice = &cells[0];
+    let users = everyone_accepted(&conductors, &[alice, &mallory]).await;
+    let administration = zome_index(&conductors[1], &mallory, "administration_integrity").await;
+    let users_organizations = zome_index(&conductors[1], &mallory, "users_organizations_integrity").await;
+    let her_member_grant = grant_for_role(&conductors[1], &mallory, mallory.agent_pubkey(), "member").await;
+
+    // A member grant gives no administrator role, so it invites to none.
+    let overreach = forge_entry(
+        &conductors[1],
+        &mallory,
+        administration,
+        INVITATION,
+        Invitation {
+            invitee: users[1].clone(),
+            offer: InvitationOffer::Role { role: "admin".to_string(), scope: None },
+            grant: her_member_grant.clone(),
+        },
+    )
+    .await;
+    refused(&overreach, "may not grant admin", "an invitation beyond the inviter's grant");
+
+    // Alice invites Mallory to administer.
+    let invitation: ActionHash = conductors[0]
+        .call(
+            &alice.zome("administration"),
+            "invite",
+            serde_json::json!({ "invitee": users[1], "offer": { "Role": { "role": "admin", "scope": null } } }),
+        )
+        .await;
+    await_consistency_s(15, [alice, &mallory]).await.unwrap();
+    let alices: MyDevice = conductors[0]
+        .call(&alice.zome("users_organizations"), "get_my_device", ())
+        .await;
+    let hers: MyDevice = conductors[1]
+        .call(&mallory.zome("users_organizations"), "get_my_device", ())
+        .await;
+    let accepted_with = |device: ActionHash, role: &str, scope: Option<ActionHash>| RoleGrant {
+        role: role.to_string(),
+        holder: mallory.agent_pubkey().clone(),
+        scope,
+        authority: Authority::Invitation { invitation: invitation.clone(), device },
+    };
+
+    // Not with Alice's device proof.
+    let wrong_device = forge_entry(
+        &conductors[1],
+        &mallory,
+        administration,
+        ROLE_GRANT,
+        accepted_with(alices.device.clone(), "admin", None),
+    )
+    .await;
+    refused(&wrong_device, "not the invited person's", "an acceptance with another person's device");
+
+    // Not as a role the invitation does not offer.
+    let other_role = forge_entry(
+        &conductors[1],
+        &mallory,
+        administration,
+        ROLE_GRANT,
+        accepted_with(hers.device.clone(), "org_coordinator", Some(users[0].clone())),
+    )
+    .await;
+    refused(&other_role, "offers something else", "an acceptance of a role not offered");
+
+    // Accepted once, through the app; a second acceptance from the same device is refused.
+    let accepted: bool = conductors[1]
+        .call(&mallory.zome("administration"), "accept_invitation", invitation.clone())
+        .await;
+    assert!(accepted, "Mallory accepts the invitation");
+    let twice = forge_entry(
+        &conductors[1],
+        &mallory,
+        administration,
+        ROLE_GRANT,
+        accepted_with(hers.device.clone(), "admin", None),
+    )
+    .await;
+    refused(&twice, "already accepted this invitation", "a second acceptance from one device");
+    await_consistency_s(15, [alice, &mallory]).await.unwrap();
+    assert!(
+        admin_grant_of(&conductors[0], alice, mallory.agent_pubkey()).await.is_some(),
+        "the acceptance through the app counts"
+    );
+
+    // Alice's organisation, with Alice as its coordinator and member.
+    let org: Record = conductors[0]
+        .call(&alice.zome("users_organizations"), "create_organization", sample_organization("Alice's"))
+        .await;
+    let org = org.action_address().clone();
+    await_consistency_s(15, [alice, &mallory]).await.unwrap();
+    accept_entity(&conductors[0], alice, ENTITY_ORGANIZATIONS, org.clone()).await;
+    await_consistency_s(15, [alice, &mallory]).await.unwrap();
+    let members: Vec<Link> = conductors[1]
+        .call(&mallory.zome("users_organizations"), "get_organization_members_links", org.clone())
+        .await;
+    let alices_link = members
+        .iter()
+        .find(|link| link.target == users[0].clone().into())
+        .expect("Alice is a member of her organisation")
+        .create_link_hash
+        .clone();
+
+    // Mallory's member grant does not remove members of Alice's organisation...
+    let removal = forge_entry(
+        &conductors[1],
+        &mallory,
+        users_organizations,
+        REMOVAL,
+        Removal {
+            link: alices_link.clone(),
+            grant: Some(her_member_grant),
+            device: None,
+            reason: Some("gone".to_string()),
+        },
+    )
+    .await;
+    refused(&removal, "removing someone from an organisation is a role act", "a removal on a member grant");
+
+    // ...nor is leaving someone else's membership hers to write...
+    let leaving_for_alice = forge_entry(
+        &conductors[1],
+        &mallory,
+        users_organizations,
+        REMOVAL,
+        Removal {
+            link: alices_link.clone(),
+            grant: None,
+            device: Some(hers.device),
+            reason: None,
+        },
+    )
+    .await;
+    refused(&leaving_for_alice, "leaving names your own link", "a leaving written for someone else");
+
+    // ...and the link is never tombstoned.
+    let tombstone = forge_delete_link(&conductors[1], &mallory, alices_link).await;
+    refused(&tombstone, "never tombstoned; write a removal", "a tombstone on a member link");
+
+    let still: Vec<Link> = conductors[0]
+        .call(&alice.zome("users_organizations"), "get_organization_members_links", org)
+        .await;
+    assert!(
+        still.iter().any(|link| link.target == users[0].clone().into()),
+        "Alice is still a member of her organisation"
+    );
 }

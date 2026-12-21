@@ -73,7 +73,25 @@ fn inviting_grant(offer: &Offer) -> ExternResult<ActionHash> {
   found.ok_or_else(|| AdministrationError::Unauthorized.into())
 }
 
-/// Offers a role or a membership to a person, on the caller's grant.
+/// What one agent tells another directly, outside the DHT. Carries a hash and never
+/// content: the recipient reads its own invitations, under their own rules.
+#[derive(Serialize, Deserialize, Debug, Clone)]
+#[serde(tag = "type")]
+pub enum RemotePayload {
+  /// An invitation for you may be waiting at this hash.
+  InvitationWaiting { hash: ActionHash },
+}
+
+/// What `recv_remote_signal` shows this agent's own interface.
+#[derive(Serialize, Deserialize, Debug, Clone)]
+#[serde(tag = "type")]
+pub enum RemoteSignal {
+  InvitationWaiting { hash: ActionHash, from: AgentPubKey },
+}
+
+/// Offers a role or a membership to a person, on the caller's grant, and tells
+/// their devices it is waiting. The invitation on the DHT is the delivery: the
+/// signal only saves them from waiting until they next open or return to the app.
 #[hdk_extern]
 pub fn invite(input: InviteInput) -> ExternResult<ActionHash> {
   let grant = inviting_grant(&input.offer)?;
@@ -83,8 +101,28 @@ pub fn invite(input: InviteInput) -> ExternResult<ActionHash> {
     grant,
   };
   let hash = create_entry(&EntryTypes::Invitation(invitation))?;
-  create_link(input.invitee, hash.clone(), LinkTypes::InvitationsFor, ())?;
+  create_link(input.invitee.clone(), hash.clone(), LinkTypes::InvitationsFor, ())?;
+  // Best effort, as messaging's nudges: a device that is offline, or not yet in this
+  // agent's peer store, is skipped without an error, and finds the invitation itself.
+  if let Ok(agents) = crate::external_calls::get_user_agents(input.invitee) {
+    if !agents.is_empty() {
+      let _ = send_remote_signal(RemotePayload::InvitationWaiting { hash: hash.clone() }, agents);
+    }
+  }
   Ok(hash)
+}
+
+/// Called remotely by an inviter, permitted by the cap grant in `init`. The hash is
+/// a claim, not a fact: the interface only takes it as a cue to read this agent's own
+/// open invitations again, which is where it decides what is really addressed to it.
+#[hdk_extern]
+pub fn recv_remote_signal(payload: RemotePayload) -> ExternResult<()> {
+  let from = call_info()?.provenance;
+  match payload {
+    RemotePayload::InvitationWaiting { hash } => {
+      emit_signal(RemoteSignal::InvitationWaiting { hash, from })
+    }
+  }
 }
 
 /// Withdraws an invitation the caller made. A grant already accepted from it

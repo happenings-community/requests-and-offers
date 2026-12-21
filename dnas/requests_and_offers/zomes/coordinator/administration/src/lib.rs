@@ -8,8 +8,19 @@ use administration_integrity::*;
 use hdk::prelude::*;
 use utils::errors::CommonError;
 
+/// Lets any agent call `recv_remote_signal` here, so an inviter can tell the person
+/// they invited that an invitation is waiting (ruling 46), as `messaging`'s `init`
+/// does for its nudges: committed as a private entry, never gossiped, and run by the
+/// first inbound call itself, before authorisation is checked.
 #[hdk_extern]
 pub fn init(_: ()) -> ExternResult<InitCallbackResult> {
+  let mut fns = std::collections::HashSet::new();
+  fns.insert((zome_info()?.name, "recv_remote_signal".into()));
+  create_cap_grant(ZomeCallCapGrant {
+    tag: "".into(),
+    access: CapAccess::Unrestricted,
+    functions: GrantedFunctions::Listed(fns),
+  })?;
   Ok(InitCallbackResult::Pass)
 }
 

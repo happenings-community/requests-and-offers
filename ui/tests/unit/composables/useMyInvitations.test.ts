@@ -35,3 +35,14 @@ describe('unannounced', () => {
     expect(unannounced([a, b], new Set())).toEqual([a, b]);
   });
 });
+
+describe('isInvitationWaiting', () => {
+  it('knows the invitation signal and nothing else', async () => {
+    const { isInvitationWaiting } = await import(
+      '$lib/composables/domain/invitations/useMyInvitations.svelte'
+    );
+    expect(isInvitationWaiting({ type: 'InvitationWaiting', hash: [], from: [] })).toBe(true);
+    expect(isInvitationWaiting({ type: 'EntryCreated' })).toBe(false);
+    expect(isInvitationWaiting(null)).toBe(false);
+  });
+});

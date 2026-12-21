@@ -9,7 +9,9 @@ import {
   AdministrationServiceLive,
   type InvitationView
 } from '$lib/services/zomes/administration.service';
-import { HolochainClientServiceLive } from '$lib/services/HolochainClientService.svelte';
+import holochainClientService, {
+  HolochainClientServiceLive
+} from '$lib/services/HolochainClientService.svelte';
 import { runEffect } from '$lib/utils/effect';
 
 const withService = <A>(
@@ -85,14 +87,21 @@ export function useMyInvitations() {
   };
 }
 
-export const INVITATION_POLL_MS = 30_000;
-
 /** The invitations not yet announced, in the order they were made. */
 export function unannounced(
   invitations: readonly InvitationView[],
   announced: ReadonlySet<string>
 ): InvitationView[] {
   return invitations.filter((view) => !announced.has(view.hash.toString()));
+}
+
+/** Whether a signal from the administration zome says an invitation may be waiting. */
+export function isInvitationWaiting(payload: unknown): boolean {
+  return (
+    typeof payload === 'object' &&
+    payload !== null &&
+    (payload as { type?: unknown }).type === 'InvitationWaiting'
+  );
 }
 
 export interface UseInvitationWatchOptions {
@@ -103,9 +112,13 @@ export interface UseInvitationWatchOptions {
 }
 
 /**
- * Watches for invitations made to the member, as `useApprovalWatch` watches for an
- * approval (#329): a short poll and a read when the window regains focus. Each
- * invitation is announced once per page load; one put off stays on the profile page.
+ * Watches for invitations made to the member (ruling 46), without polling:
+ * invitations are rare. They are read when the app starts, when the window regains
+ * focus, and when the inviter's device signals that one is waiting (`invite` sends a
+ * remote signal to the invitee's devices). The signal is best effort, since a device
+ * that is offline or not yet known to the inviter's is skipped, so the reads on start
+ * and focus are what make sure nothing is missed. Each invitation is announced once
+ * per page load; one put off stays on the profile page.
  */
 export function useInvitationWatch({ hasProfile, onInvited }: UseInvitationWatchOptions) {
   const announced = new Set<string>();
@@ -122,7 +135,7 @@ export function useInvitationWatch({ hasProfile, onInvited }: UseInvitationWatch
         onInvited(view);
       }
     } catch {
-      // Network hiccup, or no profile yet: the next tick tries again.
+      // Network hiccup, or no profile yet: the next focus or signal tries again.
     } finally {
       checking = false;
     }
@@ -131,12 +144,15 @@ export function useInvitationWatch({ hasProfile, onInvited }: UseInvitationWatch
   /** Starts watching; returns the function that stops it. */
   function start(): () => void {
     if (stopWatching) return stop;
-    const interval = setInterval(check, INVITATION_POLL_MS);
     const onFocus = () => check();
     window.addEventListener('focus', onFocus);
+    const unsubscribe = holochainClientService.onZomeSignal('administration', (payload) => {
+      // The hash is the sender's claim; only the member's own read decides.
+      if (isInvitationWaiting(payload)) check();
+    });
     stopWatching = () => {
-      clearInterval(interval);
       window.removeEventListener('focus', onFocus);
+      unsubscribe();
     };
     check();
     return stop;

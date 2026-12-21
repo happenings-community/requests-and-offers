@@ -4,6 +4,7 @@ use utils::grants::{check_act, Ability};
 use utils::listing_rules::timeframe_problem;
 use utils::listings::{ListingMediums, MediumKind, OfferTitle};
 use utils::links::{writes, MEDIUM_OF_EXCHANGE, OFFER};
+use utils::listing_authority::ListingOrganisation;
 pub use utils::{Timeframe, TimeframePreset};
 
 /// Which kind of listing an exchange settles. Carried on entries so the
@@ -112,6 +113,13 @@ pub struct Agreement {
   /// The grant this write rests on: member held by the author.
   #[serde(default)]
   pub grant: Option<ActionHash>,
+  /// On an organisation's listing, the grant of whoever stands for the listing's
+  /// side without being its poster: their ManageListings grant for the
+  /// organisation (stewarding step 3, ruling 52). On a first agreement it is the
+  /// named listing-side party's; on every later entry, the author's when they
+  /// write for that side in someone else's place. `None` otherwise.
+  #[serde(default)]
+  pub listing_grant: Option<ActionHash>,
 }
 
 /// The other party accepting or declining an agreement.
@@ -121,6 +129,13 @@ pub struct Response {
   pub agreement: ActionHash,
   pub accepted: bool,
   pub note: String,
+  /// On an organisation's listing, the grant of whoever stands for the listing's
+  /// side without being its poster: their ManageListings grant for the
+  /// organisation (stewarding step 3, ruling 52). On a first agreement it is the
+  /// named listing-side party's; on every later entry, the author's when they
+  /// write for that side in someone else's place. `None` otherwise.
+  #[serde(default)]
+  pub listing_grant: Option<ActionHash>,
 }
 
 /// One party recording that their part is done.
@@ -128,6 +143,13 @@ pub struct Response {
 #[derive(Clone, PartialEq)]
 pub struct Completion {
   pub agreement: ActionHash,
+  /// On an organisation's listing, the grant of whoever stands for the listing's
+  /// side without being its poster: their ManageListings grant for the
+  /// organisation (stewarding step 3, ruling 52). On a first agreement it is the
+  /// named listing-side party's; on every later entry, the author's when they
+  /// write for that side in someone else's place. `None` otherwise.
+  #[serde(default)]
+  pub listing_grant: Option<ActionHash>,
 }
 
 /// One party's review of an exchange.
@@ -139,6 +161,13 @@ pub struct Review {
   pub on_time: bool,
   pub as_agreed: bool,
   pub comment: String,
+  /// On an organisation's listing, the grant of whoever stands for the listing's
+  /// side without being its poster: their ManageListings grant for the
+  /// organisation (stewarding step 3, ruling 52). On a first agreement it is the
+  /// named listing-side party's; on every later entry, the author's when they
+  /// write for that side in someone else's place. `None` otherwise.
+  #[serde(default)]
+  pub listing_grant: Option<ActionHash>,
 }
 
 /// Either party withdrawing from an agreement.
@@ -147,6 +176,13 @@ pub struct Review {
 pub struct Cancellation {
   pub agreement: ActionHash,
   pub note: String,
+  /// On an organisation's listing, the grant of whoever stands for the listing's
+  /// side without being its poster: their ManageListings grant for the
+  /// organisation (stewarding step 3, ruling 52). On a first agreement it is the
+  /// named listing-side party's; on every later entry, the author's when they
+  /// write for that side in someone else's place. `None` otherwise.
+  #[serde(default)]
+  pub listing_grant: Option<ActionHash>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -239,6 +275,34 @@ fn agreement_at(hash: &ActionHash) -> ExternResult<Result<(Record, Agreement), E
 /// The agent behind a user hash: the author of the user's Create.
 fn agent_for_user(user: &ActionHash) -> ExternResult<Result<AgentPubKey, ExchangeValidationError>> {
   Ok(create_record(user, "user")?.map(|r| author_of(&r)))
+}
+
+/// The organisation a listing names, if any, read from its original record.
+fn listing_organisation(listing: &Record) -> Option<ActionHash> {
+  let named: Option<ListingOrganisation> = listing.entry().to_app_option().ok().flatten();
+  named.and_then(|n| n.organization)
+}
+
+/// Whether `agent` may stand for a listing's side of an exchange: its poster, or,
+/// on an organisation's listing, a holder of ManageListings for that organisation,
+/// shown by `grant` (stewarding step 3, ruling 52). The listing is the
+/// organisation's, so its people carry on when the poster leaves.
+fn stands_for_listing(agent: &AgentPubKey, listing: &Record, grant: &Option<ActionHash>) -> ExternResult<bool> {
+  if *agent == author_of(listing) {
+    return Ok(true);
+  }
+  let Some(org) = listing_organisation(listing) else {
+    return Ok(false);
+  };
+  Ok(check_act(grant, agent, &Ability::ManageListings, &Some(org))?.is_ok())
+}
+
+/// The user an agreement names for its listing's side.
+fn listing_side_user(agreement: &Agreement) -> &ActionHash {
+  match agreement.listing_type {
+    ListingType::Offer => &agreement.provider,
+    ListingType::Request => &agreement.receiver,
+  }
 }
 
 fn validate_term(term: &ExchangeTerm, side: &str) -> Option<ExchangeValidationError> {
@@ -386,10 +450,27 @@ fn validate_agreement(action: &TypedAction<CreateData>, agreement: &Agreement) -
   if listing_author == interest_author {
     return invalid(ExchangeValidationError::SelfExchange);
   }
-  let other = if *author == listing_author {
+  // The listing's side is its poster or, on an organisation's listing, anyone
+  // holding ManageListings there (ruling 52). A counter keeps the parties of the
+  // proposal it answers, already checked, so only a first proposal is checked here.
+  let listing_side = match agent_for_user(listing_side_user(agreement))? {
+    Ok(a) => a,
+    Err(reason) => return invalid(reason),
+  };
+  if agreement.counters.is_none() && !stands_for_listing(&listing_side, &listing, &agreement.listing_grant)? {
+    return invalid(ExchangeValidationError::ListingSideCannotStand);
+  }
+  if listing_side == interest_author {
+    return invalid(ExchangeValidationError::SelfExchange);
+  }
+  let other = if *author == listing_side {
     interest_author.clone()
   } else if *author == interest_author {
-    listing_author.clone()
+    listing_side.clone()
+  } else if agreement.counters.is_some() && stands_for_listing(author, &listing, &agreement.listing_grant)? {
+    // A counter written for the listing's side in its named party's place;
+    // validate_counter checks the proposal was sent to that side.
+    interest_author.clone()
   } else {
     return invalid(ExchangeValidationError::AgreementAuthorNotParty);
   };
@@ -409,8 +490,8 @@ fn validate_agreement(action: &TypedAction<CreateData>, agreement: &Agreement) -
     Err(reason) => return invalid(reason),
   };
   let (expected_provider, expected_receiver) = match agreement.listing_type {
-    ListingType::Offer => (listing_author.clone(), interest_author.clone()),
-    ListingType::Request => (interest_author.clone(), listing_author.clone()),
+    ListingType::Offer => (listing_side.clone(), interest_author.clone()),
+    ListingType::Request => (interest_author.clone(), listing_side.clone()),
   };
   if provider_agent != expected_provider || receiver_agent != expected_receiver {
     return invalid(ExchangeValidationError::PartiesMismatch);
@@ -537,6 +618,16 @@ fn validate_counter(
   };
   match agent_for_user(&countered.counterparty)? {
     Ok(agent) if agent == *author => {}
+    Ok(_) if &countered.counterparty == listing_side_user(&countered) => {
+      // Sent to the listing's side: anyone who stands for it may counter.
+      let listing = match create_record(&countered.listing, "listing")? {
+        Ok(r) => r,
+        Err(reason) => return invalid(reason),
+      };
+      if !stands_for_listing(author, &listing, &counter.listing_grant)? {
+        return invalid(ExchangeValidationError::CounterByNonRecipient);
+      }
+    }
     Ok(_) => return invalid(ExchangeValidationError::CounterByNonRecipient),
     Err(reason) => return invalid(reason),
   }
@@ -642,17 +733,32 @@ fn validate_response(action: &TypedAction<CreateData>, response: &Response) -> E
     Ok(pair) => pair,
     Err(reason) => return invalid(reason),
   };
+  let listing = match create_record(&agreement.listing, "listing")? {
+    Ok(r) => r,
+    Err(reason) => return invalid(reason),
+  };
   match agent_for_user(&agreement.counterparty)? {
     Ok(agent) if agent == *author => {}
+    // Sent to the listing's side: anyone who stands for it may answer (ruling 52).
+    // Two of them answering within seconds is possible, since validation cannot
+    // see claims; the app asks for a claim first and readers take the first answer
+    // (ruling 67).
+    Ok(_)
+      if &agreement.counterparty == listing_side_user(&agreement)
+        && stands_for_listing(author, &listing, &response.listing_grant)? => {}
     Ok(_) => return invalid(ExchangeValidationError::ResponseByNonCounterparty),
     Err(reason) => return invalid(reason),
   }
-  // The responder wrote either the listing or the interest; that record is on
-  // their chain before any response to an agreement naming it can be.
-  let own_record = match create_record(&agreement.listing, "listing")? {
-    Ok(listing) if author_of(&listing) == *author => agreement.listing.clone(),
-    Ok(_) => agreement.interest.clone(),
-    Err(reason) => return invalid(reason),
+  // The responder wrote the listing or the interest, which is on their chain
+  // before any response to an agreement naming it can be, and bounds the read
+  // below. Someone answering for an organisation's listing wrote neither, so
+  // their whole chain is read: a cost paid only in that case.
+  let own_record = if author_of(&listing) == *author {
+    Some(agreement.listing.clone())
+  } else if author_of(&create_record(&agreement.interest, "interest")?.map_err(|e| wasm_error!(WasmErrorInner::Guest(e.to_string())))?) == *author {
+    Some(agreement.interest.clone())
+  } else {
+    None
   };
   if responded_before(action, &response.agreement, own_record)? {
     return invalid(ExchangeValidationError::AlreadyResponded);
@@ -672,7 +778,7 @@ fn validate_response(action: &TypedAction<CreateData>, response: &Response) -> E
 fn responded_before(
   action: &TypedAction<CreateData>,
   agreement: &ActionHash,
-  own_record: ActionHash,
+  own_record: Option<ActionHash>,
 ) -> ExternResult<bool> {
   let response_type = AppEntryDef::try_from(UnitEntryTypes::Response)?;
   // Only the genesis DNA action has no predecessor; a create always does.
@@ -683,7 +789,10 @@ fn responded_before(
   };
   let activity = must_get_agent_activity(
     action.author().clone(),
-    ChainFilter::until_hash(previous, own_record).include_cached_entries(),
+    match own_record {
+      Some(own) => ChainFilter::until_hash(previous, own).include_cached_entries(),
+      None => ChainFilter::new(previous).include_cached_entries(),
+    },
   )?;
   for item in activity {
     let ActionData::Create(create) = &item.action.hashed.content.data else {
@@ -714,6 +823,7 @@ fn responded_before(
 fn validate_party_entry(
   author: &AgentPubKey,
   agreement_hash: &ActionHash,
+  listing_grant: &Option<ActionHash>,
   what: &str,
 ) -> ExternResult<ValidateCallbackResult> {
   let (_, agreement) = match agreement_at(agreement_hash)? {
@@ -729,6 +839,14 @@ fn validate_party_entry(
     Err(reason) => return invalid(reason),
   };
   if *author == provider || *author == receiver {
+    return Ok(ValidateCallbackResult::Valid);
+  }
+  // Anyone who stands for an organisation's listing writes for its side.
+  let listing = match create_record(&agreement.listing, "listing")? {
+    Ok(r) => r,
+    Err(reason) => return invalid(reason),
+  };
+  if stands_for_listing(author, &listing, listing_grant)? {
     Ok(ValidateCallbackResult::Valid)
   } else {
     invalid(ExchangeValidationError::PartyEntryByNonParty(what.to_string()))
@@ -739,7 +857,7 @@ fn validate_review(author: &AgentPubKey, review: &Review) -> ExternResult<Valida
   if review.rating > 5 {
     return invalid(ExchangeValidationError::RatingOutOfRange);
   }
-  validate_party_entry(author, &review.agreement, "review")
+  validate_party_entry(author, &review.agreement, &review.listing_grant, "review")
 }
 
 // ---------------------------------------------------------------------------
@@ -834,9 +952,9 @@ fn validate_create(action: &TypedAction<CreateData>, entry: EntryTypes) -> Exter
     EntryTypes::Interest(i) => validate_interest(action, &i),
     EntryTypes::Agreement(a) => validate_agreement(action, &a),
     EntryTypes::Response(r) => validate_response(action, &r),
-    EntryTypes::Completion(c) => validate_party_entry(author, &c.agreement, "completion"),
+    EntryTypes::Completion(c) => validate_party_entry(author, &c.agreement, &c.listing_grant, "completion"),
     EntryTypes::Review(r) => validate_review(author, &r),
-    EntryTypes::Cancellation(c) => validate_party_entry(author, &c.agreement, "cancellation"),
+    EntryTypes::Cancellation(c) => validate_party_entry(author, &c.agreement, &c.listing_grant, "cancellation"),
   }
 }
 
@@ -936,6 +1054,7 @@ mod counter_tests {
       delivery_timeframe: Timeframe::Preset(TimeframePreset::WithinTwoWeeks),
       counters: None,
       grant: Some(hash(9)),
+      listing_grant: None,
     }
   }
 

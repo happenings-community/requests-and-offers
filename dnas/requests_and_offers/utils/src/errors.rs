@@ -722,6 +722,9 @@ pub enum OfferValidationError {
 /// rule is about ("listing", "agreement", "primary", ...).
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 pub enum ExchangeValidationError {
+  #[error("an agreement's listing side is its poster or holds ManageListings for the listing's organisation")]
+  ListingSideCannotStand,
+
   #[error("{0} must be referenced by its Create")]
   NotACreate(String),
 

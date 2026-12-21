@@ -2731,11 +2731,13 @@ async fn made_administrator(
 
 /// The rules for who may write a grant, each met by a forged grant.
 ///
-/// Mallory is an accepted member and nothing more. Four grants, one per rule
-/// in `validate_role_grant`: an admin grant resting on Alice's admin grant
-/// (borrowed authority), one resting on her own member grant (a member grants
-/// nothing), an admin grant with a scope, and a member grant that claims the
-/// progenitor's signature. Then the honest question: she administers nothing.
+/// Mallory is an accepted member and nothing more. Five grants, one per rule
+/// in `validate_role_grant`: an admin grant resting on any grant (network roles
+/// come only from the root or an accepted invitation, ruling 48); a member grant
+/// resting on Alice's admin grant (borrowed authority); a member grant resting on
+/// her own member grant (a member grants nothing); an admin grant with a scope;
+/// and a member grant that claims the progenitor's signature. Then the honest
+/// question: she administers nothing.
 ///
 /// **To make it go red:** in `administration_integrity/src/grants.rs`, remove
 /// the check a row names: that row is no longer refused for the reason it
@@ -2766,7 +2768,7 @@ async fn a_grant_is_refused_when_its_author_has_no_authority_for_it() {
         authority,
     };
 
-    let borrowed = forge_entry(
+    let granted_admin = forge_entry(
         &conductors[1],
         &mallory,
         administration,
@@ -2775,9 +2777,23 @@ async fn a_grant_is_refused_when_its_author_has_no_authority_for_it() {
     )
     .await;
     refused(
+        &granted_admin,
+        "an administrator or steward accepts the role from an invitation",
+        "an admin grant resting on a grant, not an invitation",
+    );
+
+    let borrowed = forge_entry(
+        &conductors[1],
+        &mallory,
+        administration,
+        ROLE_GRANT,
+        admin_resting_on(Authority::Grant(alices_grant.clone()), None, "member"),
+    )
+    .await;
+    refused(
         &borrowed,
         "a grant is written by the holder of the grant it rests on",
-        "an admin grant resting on somebody else's grant",
+        "a grant resting on somebody else's grant",
     );
 
     let from_a_member = forge_entry(
@@ -2785,13 +2801,13 @@ async fn a_grant_is_refused_when_its_author_has_no_authority_for_it() {
         &mallory,
         administration,
         ROLE_GRANT,
-        admin_resting_on(Authority::Grant(my_member_grant), None, "admin"),
+        admin_resting_on(Authority::Grant(my_member_grant), None, "member"),
     )
     .await;
     refused(
         &from_a_member,
-        "a member may not grant admin here",
-        "an admin grant resting on a member grant",
+        "a member may not grant member here",
+        "a grant resting on a member grant",
     );
 
     let scoped = forge_entry(
@@ -2827,7 +2843,7 @@ async fn a_grant_is_refused_when_its_author_has_no_authority_for_it() {
     assert_eq!(
         admin_grant_of(&conductors[0], alice, &me).await,
         None,
-        "after four refusals Mallory administers nothing"
+        "after five refusals Mallory administers nothing"
     );
 }
 

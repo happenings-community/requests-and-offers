@@ -111,7 +111,7 @@ async fn basic_offer_crud_operations() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn offer_archive_and_delete() {
+async fn offer_archive_remove_and_restore() {
     let (conductors, alice, bob) = setup_two_agents_with_alice_as_progenitor().await;
 
     // Create user. Alice (progenitor) is auto-registered as admin via init callback.
@@ -197,25 +197,42 @@ async fn offer_archive_and_delete() {
     let listed: Offer = archived_list[0].entry().to_app_option().unwrap().expect("entry");
     assert_eq!(listed.status, "Archived");
 
-    // Delete the offer.
-    let _: bool = conductors[0]
-        .call(&alice.zome("offers"), "delete_offer", offer_hash.clone())
+    // Remove the offer: a new revision, nothing erased (ruling 51).
+    let removed: Record = conductors[0]
+        .call(
+            &alice.zome("offers"),
+            "remove_offer",
+            serde_json::json!({ "original_action_hash": offer_hash, "reason": null }),
+        )
         .await;
+    let removed: Offer = removed.entry().to_app_option().unwrap().expect("entry");
+    assert_eq!(removed.status, "Removed");
 
     await_consistency_s(15, [&alice, &bob]).await.unwrap();
 
-    let after_delete: Option<Record> = conductors[1]
-        .call(&bob.zome("offers"), "get_latest_offer_record", offer_hash)
+    // Still readable, as removed, with who removed it on its record.
+    let after: Option<Record> = conductors[1]
+        .call(&bob.zome("offers"), "get_latest_offer_record", offer_hash.clone())
         .await;
-    assert!(after_delete.is_none(), "Deleted offer should not be found");
+    let after: Offer = after.expect("a removed offer is still read").entry().to_app_option().unwrap().expect("entry");
+    assert_eq!(after.status, "Removed");
 
-    // The delete leaves the offer's archived link in place, so only the tombstone
-    // keeps it off the archived list. The lists read the tombstones in one batch
-    // (#234 with #390); this is the check that would fail without that rule.
+    // Out of every public list, archived included.
     let archived_after: Vec<Record> = conductors[1]
         .call(&bob.zome("offers"), "get_archived_offers", ())
         .await;
-    assert!(archived_after.is_empty(), "a deleted offer is not in the archived list");
+    assert!(archived_after.is_empty(), "a removed offer is not in the archived list");
+
+    // Restored by its creator, who removed it: active again.
+    let restored: Record = conductors[0]
+        .call(
+            &alice.zome("offers"),
+            "restore_offer",
+            serde_json::json!({ "original_action_hash": offer_hash, "reason": "Posted again" }),
+        )
+        .await;
+    let restored: Offer = restored.entry().to_app_option().unwrap().expect("entry");
+    assert_eq!(restored.status, "Active");
 }
 
 /// Archiving through a revision hash, the hash a client holds once a listing has

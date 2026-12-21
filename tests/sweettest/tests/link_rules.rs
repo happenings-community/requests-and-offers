@@ -522,13 +522,14 @@ async fn a_shared_item_is_retired_never_tombstoned() {
     assert!(!pending.iter().any(|r| r.action_address() == &suggestion), "a retired service type leaves the pending list");
 }
 
-/// A request is tombstoned only by its creator. Mallory tries to tombstone
-/// Alice's: refused. Alice tombstones her own.
+/// A request is never tombstoned, by anyone: it is removed instead (ruling 51).
+/// Mallory tries to tombstone Alice's: refused. Alice removes her own, and it is
+/// still read, as removed.
 ///
 /// Red: in `requests_integrity/src/lib.rs`, return `Valid` instead of
-/// `check_creator_tombstone`.
+/// `refuse_listing_tombstone` for the delete ops.
 #[tokio::test(flavor = "multi_thread")]
-async fn only_a_listings_creator_tombstones_it() {
+async fn a_listing_is_removed_never_tombstoned() {
     let (conductors, cells, mallory) = setup_agents_and_a_forger(1, true).await;
     let alice = &cells[0];
     everyone_accepted(&conductors, &[alice, &mallory]).await;
@@ -541,14 +542,19 @@ async fn only_a_listings_creator_tombstones_it() {
     await_consistency_s(30, [alice, &mallory]).await.unwrap();
 
     let tombstone = forge_tombstone(&conductors[1], &mallory, request.clone()).await;
-    refused(&tombstone, "only a request's creator tombstones it", "Mallory tombstoning Alice's request");
+    refused(&tombstone, "A request is removed, never deleted", "Mallory tombstoning Alice's request");
 
-    let _: bool = conductors[0]
-        .call(&alice.zome("requests"), "delete_request", request.clone())
+    let _: Record = conductors[0]
+        .call(
+            &alice.zome("requests"),
+            "remove_request",
+            serde_json::json!({ "original_action_hash": request, "reason": null }),
+        )
         .await;
     await_consistency_s(30, [alice, &mallory]).await.unwrap();
-    let gone: Option<Record> = conductors[1]
+    let kept: Option<Record> = conductors[1]
         .call(&mallory.zome("requests"), "get_latest_request_record", request)
         .await;
-    assert!(gone.is_none(), "the creator's own tombstone is written");
+    let kept: Request = kept.expect("still read").entry().to_app_option().unwrap().expect("entry");
+    assert_eq!(kept.status, "Removed", "removed, not erased");
 }

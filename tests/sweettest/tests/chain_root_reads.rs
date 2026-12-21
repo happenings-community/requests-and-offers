@@ -101,8 +101,10 @@ async fn an_offer_read_through_its_first_revision_is_its_latest() {
     assert_eq!(latest.title, "Second edit", "read from a revision, the latest is the second edit");
 }
 
-/// Every surface that lists an offer, read once it has been deleted.
-async fn assert_offer_gone(
+/// Every surface that lists an offer, read once it has been removed: out of
+/// every public list, kept in its creator's own listings, and read from its root or
+/// any revision as removed (ruling 51).
+async fn assert_offer_removed(
     conductors: &SweetConductorBatch,
     alice: &SweetCell,
     bob: &SweetCell,
@@ -118,25 +120,24 @@ async fn assert_offer_gone(
         .call(&bob.zome("service_types"), "get_offers_for_service_type", st_hash.clone())
         .await;
     assert!(for_type.is_empty(), "not under its service type");
-    // Both read the author's own links, so they are asked as the author.
-    let users: Vec<Record> = conductors[0]
-        .call(&alice.zome("offers"), "get_user_offers", alice_user_hash.clone())
-        .await;
-    assert!(users.is_empty(), "not in the member's offers");
+    // Read from the author's own links, so asked as the author: still there, removed.
     let mine: Vec<Record> = conductors[0]
         .call(&alice.zome("offers"), "get_my_listings", alice_user_hash.clone())
         .await;
-    assert!(mine.is_empty(), "not in the member's own listings");
+    assert_eq!(mine.len(), 1, "kept in the member's own listings");
+    let mine: Offer = mine[0].entry().to_app_option().unwrap().expect("entry");
+    assert_eq!(mine.status, "Removed", "shown to its creator as removed");
     for hash in hashes {
         let latest: Option<Record> = conductors[1]
             .call(&bob.zome("offers"), "get_latest_offer_record", hash.clone())
             .await;
-        assert!(latest.is_none(), "not read from its root or any revision");
+        let latest: Offer = latest.expect("still read").entry().to_app_option().unwrap().expect("entry");
+        assert_eq!(latest.status, "Removed", "read as removed from its root or any revision");
     }
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn an_offer_deleted_through_its_first_revision_after_two_edits_leaves_every_list() {
+async fn an_offer_removed_through_its_first_revision_after_two_edits_leaves_every_public_list() {
     let (conductors, alice, bob, alice_user_hash, st_hash, pif) = alice_ready().await;
 
     let created: Record = conductors[0]
@@ -149,17 +150,21 @@ async fn an_offer_deleted_through_its_first_revision_after_two_edits_leaves_ever
         hash_of(&edit_offer(&conductors[0], &alice, &first, &first, "Second edit", &st_hash, &pif).await);
     await_consistency_s(15, [&alice, &bob]).await.unwrap();
 
-    let _: bool = conductors[0]
-        .call(&alice.zome("offers"), "delete_offer", first.clone())
+    let _: Record = conductors[0]
+        .call(
+            &alice.zome("offers"),
+            "remove_offer",
+            serde_json::json!({ "original_action_hash": first, "reason": null }),
+        )
         .await;
     await_consistency_s(15, [&alice, &bob]).await.unwrap();
 
-    assert_offer_gone(&conductors, &alice, &bob, &alice_user_hash, &st_hash, &[root, first, second])
+    assert_offer_removed(&conductors, &alice, &bob, &alice_user_hash, &st_hash, &[root, first, second])
         .await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn an_offer_deleted_through_its_root_after_an_edit_leaves_every_list() {
+async fn an_offer_removed_through_its_root_after_an_edit_leaves_every_public_list() {
     let (conductors, alice, bob, alice_user_hash, st_hash, pif) = alice_ready().await;
 
     let created: Record = conductors[0]
@@ -169,12 +174,16 @@ async fn an_offer_deleted_through_its_root_after_an_edit_leaves_every_list() {
     let revision = hash_of(&edit_offer(&conductors[0], &alice, &root, &root, "Edited", &st_hash, &pif).await);
     await_consistency_s(15, [&alice, &bob]).await.unwrap();
 
-    let _: bool = conductors[0]
-        .call(&alice.zome("offers"), "delete_offer", root.clone())
+    let _: Record = conductors[0]
+        .call(
+            &alice.zome("offers"),
+            "remove_offer",
+            serde_json::json!({ "original_action_hash": root, "reason": null }),
+        )
         .await;
     await_consistency_s(15, [&alice, &bob]).await.unwrap();
 
-    assert_offer_gone(&conductors, &alice, &bob, &alice_user_hash, &st_hash, &[root, revision]).await;
+    assert_offer_removed(&conductors, &alice, &bob, &alice_user_hash, &st_hash, &[root, revision]).await;
 }
 
 // ── Requests ─────────────────────────────────────────────────
@@ -224,8 +233,10 @@ async fn a_request_read_through_its_first_revision_is_its_latest() {
     assert_eq!(latest.title, "Second edit", "read from a revision, the latest is the second edit");
 }
 
-/// Every surface that lists a request, read once it has been deleted.
-async fn assert_request_gone(
+/// Every surface that lists a request, read once it has been removed: out of
+/// every public list, kept in its creator's own listings, and read from its root or
+/// any revision as removed (ruling 51).
+async fn assert_request_removed(
     conductors: &SweetConductorBatch,
     alice: &SweetCell,
     bob: &SweetCell,
@@ -241,25 +252,24 @@ async fn assert_request_gone(
         .call(&bob.zome("service_types"), "get_requests_for_service_type", st_hash.clone())
         .await;
     assert!(for_type.is_empty(), "not under its service type");
-    // Both read the author's own links, so they are asked as the author.
-    let users: Vec<Record> = conductors[0]
-        .call(&alice.zome("requests"), "get_user_requests", alice_user_hash.clone())
-        .await;
-    assert!(users.is_empty(), "not in the member's requests");
+    // Read from the author's own links, so asked as the author: still there, removed.
     let mine: Vec<Record> = conductors[0]
         .call(&alice.zome("requests"), "get_my_listings", alice_user_hash.clone())
         .await;
-    assert!(mine.is_empty(), "not in the member's own listings");
+    assert_eq!(mine.len(), 1, "kept in the member's own listings");
+    let mine: Request = mine[0].entry().to_app_option().unwrap().expect("entry");
+    assert_eq!(mine.status, "Removed", "shown to its creator as removed");
     for hash in hashes {
         let latest: Option<Record> = conductors[1]
             .call(&bob.zome("requests"), "get_latest_request_record", hash.clone())
             .await;
-        assert!(latest.is_none(), "not read from its root or any revision");
+        let latest: Request = latest.expect("still read").entry().to_app_option().unwrap().expect("entry");
+        assert_eq!(latest.status, "Removed", "read as removed from its root or any revision");
     }
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_request_deleted_through_its_first_revision_after_two_edits_leaves_every_list() {
+async fn a_request_removed_through_its_first_revision_after_two_edits_leaves_every_public_list() {
     let (conductors, alice, bob, alice_user_hash, st_hash, pif) = alice_ready().await;
 
     let created: Record = conductors[0]
@@ -273,17 +283,21 @@ async fn a_request_deleted_through_its_first_revision_after_two_edits_leaves_eve
         hash_of(&edit_request(&conductors[0], &alice, &first, &first, "Second edit", &st_hash, &pif).await);
     await_consistency_s(15, [&alice, &bob]).await.unwrap();
 
-    let _: bool = conductors[0]
-        .call(&alice.zome("requests"), "delete_request", first.clone())
+    let _: Record = conductors[0]
+        .call(
+            &alice.zome("requests"),
+            "remove_request",
+            serde_json::json!({ "original_action_hash": first, "reason": null }),
+        )
         .await;
     await_consistency_s(15, [&alice, &bob]).await.unwrap();
 
-    assert_request_gone(&conductors, &alice, &bob, &alice_user_hash, &st_hash, &[root, first, second])
+    assert_request_removed(&conductors, &alice, &bob, &alice_user_hash, &st_hash, &[root, first, second])
         .await;
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_request_deleted_through_its_root_after_an_edit_leaves_every_list() {
+async fn a_request_removed_through_its_root_after_an_edit_leaves_every_public_list() {
     let (conductors, alice, bob, alice_user_hash, st_hash, pif) = alice_ready().await;
 
     let created: Record = conductors[0]
@@ -294,12 +308,16 @@ async fn a_request_deleted_through_its_root_after_an_edit_leaves_every_list() {
         hash_of(&edit_request(&conductors[0], &alice, &root, &root, "Edited", &st_hash, &pif).await);
     await_consistency_s(15, [&alice, &bob]).await.unwrap();
 
-    let _: bool = conductors[0]
-        .call(&alice.zome("requests"), "delete_request", root.clone())
+    let _: Record = conductors[0]
+        .call(
+            &alice.zome("requests"),
+            "remove_request",
+            serde_json::json!({ "original_action_hash": root, "reason": null }),
+        )
         .await;
     await_consistency_s(15, [&alice, &bob]).await.unwrap();
 
-    assert_request_gone(&conductors, &alice, &bob, &alice_user_hash, &st_hash, &[root, revision])
+    assert_request_removed(&conductors, &alice, &bob, &alice_user_hash, &st_hash, &[root, revision])
         .await;
 }
 
@@ -547,7 +565,7 @@ async fn an_approved_medium(
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn an_archived_offer_deleted_leaves_the_archived_list() {
+async fn an_archived_offer_removed_leaves_the_archived_list() {
     let (conductors, alice, bob, _, st_hash, pif) = alice_ready().await;
 
     let created: Record = conductors[0]
@@ -562,10 +580,14 @@ async fn an_archived_offer_deleted_leaves_the_archived_list() {
     let archived: Vec<Record> = conductors[1]
         .call(&bob.zome("offers"), "get_archived_offers", ())
         .await;
-    assert_eq!(archived.len(), 1, "archived before the delete");
+    assert_eq!(archived.len(), 1, "archived before the removal");
 
-    let _: bool = conductors[0]
-        .call(&alice.zome("offers"), "delete_offer", root)
+    let _: Record = conductors[0]
+        .call(
+            &alice.zome("offers"),
+            "remove_offer",
+            serde_json::json!({ "original_action_hash": root, "reason": null }),
+        )
         .await;
     await_consistency_s(15, [&alice, &bob]).await.unwrap();
 
@@ -576,7 +598,7 @@ async fn an_archived_offer_deleted_leaves_the_archived_list() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn an_offer_edited_with_a_medium_and_deleted_leaves_the_medium_list() {
+async fn an_offer_edited_with_a_medium_and_removed_leaves_the_medium_list() {
     let (conductors, alice, bob, _, st_hash, pif) = alice_ready().await;
     let medium = an_approved_medium(&conductors, &alice, &bob, "HOURS").await;
 
@@ -603,8 +625,12 @@ async fn an_offer_edited_with_a_medium_and_deleted_leaves_the_medium_list() {
         .await;
     await_consistency_s(15, [&alice, &bob]).await.unwrap();
 
-    let _: bool = conductors[0]
-        .call(&alice.zome("offers"), "delete_offer", root)
+    let _: Record = conductors[0]
+        .call(
+            &alice.zome("offers"),
+            "remove_offer",
+            serde_json::json!({ "original_action_hash": root, "reason": null }),
+        )
         .await;
     await_consistency_s(15, [&alice, &bob]).await.unwrap();
 
@@ -612,20 +638,11 @@ async fn an_offer_edited_with_a_medium_and_deleted_leaves_the_medium_list() {
         .call(&bob.zome("mediums_of_exchange"), "get_offers_for_medium_of_exchange", medium)
         .await;
     assert!(for_medium.is_empty(), "not under its medium of exchange");
-    // The list skips a listing that reads nothing, so it cannot tell a removed link from
-    // one left pointing at a deleted revision. The revision's own links can.
-    let from_revision: Vec<ActionHash> = conductors[1]
-        .call(
-            &bob.zome("mediums_of_exchange"),
-            "get_mediums_of_exchange_for_entity",
-            serde_json::json!({ "original_action_hash": hash_of(&edited), "entity": "offer" }),
-        )
-        .await;
-    assert!(from_revision.is_empty(), "no medium link left from the revision");
+    let _ = edited;
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn a_service_type_list_skips_a_link_whose_listing_reads_nothing() {
+async fn a_service_type_list_skips_a_removed_listing_even_through_a_fresh_link() {
     let (conductors, alice, bob, _, st_hash, pif) = alice_ready().await;
 
     let kept: Record = conductors[0]
@@ -636,12 +653,16 @@ async fn a_service_type_list_skips_a_link_whose_listing_reads_nothing() {
         .await;
     let gone = hash_of(&gone);
     await_consistency_s(15, [&alice, &bob]).await.unwrap();
-    let _: bool = conductors[0]
-        .call(&alice.zome("offers"), "delete_offer", gone.clone())
+    let _: Record = conductors[0]
+        .call(
+            &alice.zome("offers"),
+            "remove_offer",
+            serde_json::json!({ "original_action_hash": gone, "reason": null }),
+        )
         .await;
     await_consistency_s(15, [&alice, &bob]).await.unwrap();
-    // A link that outlived its listing, as one does while the link's authority and the
-    // record's have not caught up with each other.
+    // A fresh link to the removed listing: the list still leaves it out, because it
+    // reads the listing's latest revision, not the link (ruling 51).
     let _: () = conductors[0]
         .call(
             &alice.zome("service_types"),
@@ -661,6 +682,6 @@ async fn a_service_type_list_skips_a_link_whose_listing_reads_nothing() {
     assert_eq!(
         for_type.iter().map(hash_of).collect::<Vec<_>>(),
         vec![hash_of(&kept)],
-        "the list holds the listing that reads, and skips the one that does not"
+        "the list holds the live listing and skips the removed one"
     );
 }

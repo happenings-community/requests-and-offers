@@ -530,6 +530,17 @@ fn coordinator_links(organization: ActionHash) -> ExternResult<Vec<Link>> {
   current_links(organization, LinkTypes::OrganizationCoordinators)
 }
 
+/// Whether the organisation has ever had a coordinator link, removed ones included.
+/// Approval writes the first, so this is "approved at least once": the creator's
+/// own powers over a proposal (editing it with no grant, withdrawing it) end there,
+/// and do not come back when the last coordinator is removed.
+fn ever_had_a_coordinator(organization: &ActionHash) -> ExternResult<bool> {
+  let filter = LinkTypes::OrganizationCoordinators
+    .try_into_filter()
+    .map_err(|e| wasm_error!(WasmErrorInner::Guest(e.to_string())))?;
+  Ok(!get_links(LinkQuery::new(organization.clone(), filter), GetStrategy::Network)?.is_empty())
+}
+
 /// Whether a person has a coordinator link to the organisation, counted or not.
 fn is_linked_coordinator(input: &OrganizationUserInput) -> ExternResult<bool> {
   Ok(coordinator_links(input.organization_original_action_hash.0.clone())?
@@ -865,14 +876,19 @@ pub fn remove_organization_coordinator(input: OrganizationUserInput) -> ExternRe
     return Err(OrganizationsError::NotCoordinator.into());
   }
 
-  // The last coordinator who holds the role is not removed. One listed with no
-  // counted grant behind them can be, since that leaves the holders as they are.
+  // A coordinator does not remove the last coordinator who holds the role: an
+  // organisation is not left without one by its own people. A steward or an
+  // administrator may (rulings 45, 47): they hold every organisation ability, so
+  // they steward it until a new coordinator accepts an invitation, or suspend it.
+  // The interface says so before they confirm. One listed with no counted grant
+  // behind them can always be removed, since that leaves the holders as they are.
   let held_coordinators =
     get_organization_coordinators_links(input.organization_original_action_hash.0.clone())?;
   let removing_a_holder = held_coordinators
     .iter()
     .any(|link| link.target.clone().into_action_hash() == Some(input.user_original_action_hash.0.clone()));
-  if removing_a_holder && held_coordinators.len() <= 1 {
+  let as_network_role = can_i(Ability::ChangeStatus, None)?.is_some();
+  if removing_a_holder && held_coordinators.len() <= 1 && !as_network_role {
     return Err(OrganizationsError::LastCoordinator.into());
   }
 
@@ -921,9 +937,10 @@ pub fn update_organization(input: UpdateOrganizationInput) -> ExternResult<Recor
   // both need the Create, and a write must not proceed on a guess.
   let original = find_original_action_hash(input.original_action_hash.0.clone())?;
 
-  // Its creator edits a proposal with no grant, while it has no coordinator: approval
-  // gives it its first and the last cannot be removed, so that is until it is first
-  // approved. From then on every edit, the creator's included, carries a coordinator
+  // Its creator edits a proposal with no grant until it is first approved, which
+  // writes its first coordinator link: removed links count, so a steward or an
+  // administrator removing the last coordinator does not hand it back. From then on
+  // every edit, the creator's included, carries a coordinator
   // grant for it or an admin grant, so a creator who has stood down or been removed
   // no longer edits it. The grant field is set here, never taken from the client.
   let creator = get(original.0.clone(), GetOptions::default())?
@@ -933,7 +950,7 @@ pub fn update_organization(input: UpdateOrganizationInput) -> ExternResult<Recor
     .clone();
   let mut updated_organization = input.updated_organization;
   updated_organization.grant = if creator == agent_info()?.agent_initial_pubkey
-    && coordinator_links(original.0.clone())?.is_empty()
+    && !ever_had_a_coordinator(&original.0)?
   {
     None
   } else {
@@ -963,9 +980,10 @@ pub fn update_organization(input: UpdateOrganizationInput) -> ExternResult<Recor
 /// - a coordinator of it, on their own grant. One is enough: an organisation may
 ///   run with a single coordinator, and the last one cannot leave, so this is their
 ///   way out;
-/// - its creator, while it has no coordinator. Approval is what gives it its first,
-///   and the last cannot be removed, so that means a proposal never approved:
-///   withdrawing it is its author's act and needs no grant.
+/// - its creator, while it has never had a coordinator, removed ones included: a
+///   proposal never approved. Withdrawing it is its author's act and needs no grant.
+///   An organisation left with no coordinator by a steward or an administrator is
+///   stewarded by them or suspended (ruling 47), never withdrawn by its creator.
 ///
 /// A network role does not cover it (`Ability::Dissolve`).
 fn require_dissolve(organization: &ActionHash) -> ExternResult<()> {
@@ -978,7 +996,7 @@ fn require_dissolve(organization: &ActionHash) -> ExternResult<()> {
     .author()
     .clone();
   if creator == agent_info()?.agent_initial_pubkey
-    && coordinator_links(organization.clone())?.is_empty()
+    && !ever_had_a_coordinator(organization)?
   {
     return Ok(());
   }

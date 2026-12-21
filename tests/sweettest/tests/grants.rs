@@ -4040,3 +4040,80 @@ async fn consent_is_checked_past_the_coordinator() {
         "and its holder is not shown as a coordinator"
     );
 }
+
+/// The last coordinator (rulings 45, 47): a coordinator does not remove the last one,
+/// an administrator does, and the organisation is then looked after by the network's
+/// roles. Its creator's powers over a proposal (editing with no grant, withdrawing it)
+/// do not come back: removed coordinator links still count as "approved once".
+///
+/// **To make it go red:** drop `!as_network_role` from the last-coordinator guard in
+/// `remove_organization_coordinator` (Alice is refused); or have
+/// `ever_had_a_coordinator` read the links less the removed ones (Mallory edits and
+/// withdraws it).
+#[tokio::test(flavor = "multi_thread")]
+async fn the_last_coordinator_is_removed_by_an_administrator_not_by_a_coordinator() {
+    let (conductors, cells, mallory) = setup_agents_and_a_forger(1, true).await;
+    let alice = &cells[0];
+    let users = everyone_accepted(&conductors, &[alice, &mallory]).await;
+
+    // Mallory proposes an organisation; Alice approves it, and Mallory is its coordinator.
+    let org: Record = conductors[1]
+        .call(&mallory.zome("users_organizations"), "create_organization", sample_organization("Mallory's"))
+        .await;
+    let org = org.action_address().clone();
+    await_consistency_s(15, [alice, &mallory]).await.unwrap();
+    accept_entity(&conductors[0], alice, ENTITY_ORGANIZATIONS, org.clone()).await;
+    await_consistency_s(15, [alice, &mallory]).await.unwrap();
+    assert!(is_coordinator(&conductors[0], alice, &org, &users[1]).await);
+
+    // As its only coordinator, she cannot remove herself.
+    let by_herself = reason(
+        conductors[1]
+            .call_fallible::<_, bool>(
+                &mallory.zome("users_organizations"),
+                "remove_organization_coordinator",
+                pair(&org, &users[1]),
+            )
+            .await,
+    );
+    match by_herself {
+        Ok(_) => panic!("the last coordinator should not remove herself"),
+        Err(text) => assert!(text.contains("Cannot remove last coordinator"), "got {text}"),
+    }
+
+    // An administrator can, and does.
+    let removed: bool = conductors[0]
+        .call(
+            &alice.zome("users_organizations"),
+            "remove_organization_coordinator",
+            pair(&org, &users[1]),
+        )
+        .await;
+    assert!(removed, "an administrator removes the last coordinator");
+    await_consistency_s(15, [alice, &mallory]).await.unwrap();
+    assert!(!is_coordinator(&conductors[0], alice, &org, &users[1]).await);
+    assert!(
+        grant_over(&conductors[0], alice, alice.agent_pubkey(), "ManageOrganisation", &org)
+            .await
+            .is_some(),
+        "the administrator still holds every organisation ability, so she looks after it"
+    );
+
+    // Its creator's proposal powers do not come back.
+    let edit = reason(
+        conductors[1]
+            .call_fallible::<_, Record>(
+                &mallory.zome("users_organizations"),
+                "update_organization",
+                serde_json::json!({
+                    "original_action_hash": org,
+                    "previous_action_hash": org,
+                    "updated_organization": sample_organization("Mallory's again"),
+                }),
+            )
+            .await,
+    );
+    assert!(edit.is_err(), "the creator does not edit it with no grant: {edit:?}");
+    let withdrawn = delete_organization(&conductors[1], &mallory, &org).await;
+    assert!(withdrawn.is_err(), "the creator does not withdraw it: {withdrawn:?}");
+}

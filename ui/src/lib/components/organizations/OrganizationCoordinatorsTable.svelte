@@ -8,6 +8,7 @@
   import type { ConfirmModalMeta, UIOrganization, UIUser } from '$lib/types/ui';
   import organizationsStore from '$lib/stores/organizations.store.svelte';
   import usersStore from '$lib/stores/users.store.svelte';
+  import administrationStore from '$lib/stores/administration.store.svelte';
   import { getUserPictureUrl } from '$lib/utils';
   import { Effect as E } from 'effect';
   import { runEffect } from '$lib/utils/effect';
@@ -98,6 +99,15 @@
 
   const displayCoordinators = $derived(getSortedAndFilteredCoordinators());
 
+  // Coordinators remove each other, but not the last one. Administrators (and
+  // stewards, where a network has them) may remove the last one too: they look after
+  // the organisation until a new coordinator accepts an invitation, or suspend it
+  // (rulings 45, 47).
+  const asAdministrator = $derived(administrationStore.agentIsAdministrator);
+  const canRemove = $derived(agentIsCoordinator || asAdministrator);
+  const isLast = $derived(coordinators.length <= 1);
+  const removeBlocked = $derived(isLast && !asAdministrator);
+
   async function handleRemoveCoordinator(coordinator: UIUser) {
     if (!coordinator.original_action_hash || !organization.original_action_hash) return;
 
@@ -109,7 +119,9 @@
           component: confirmModalComponent,
           meta: {
             id: 'remove-coordinator',
-            message: `Are you sure you want to remove ${escapeHtml(coordinator.name)} as a coordinator? This action cannot be undone.`,
+            message: isLast
+              ? `${escapeHtml(coordinator.name)} is this organisation's last coordinator. Once removed, it will have none: administrators and stewards look after it until a new coordinator accepts an invitation, or it can be suspended. Remove them?`
+              : `Are you sure you want to remove ${escapeHtml(coordinator.name)} as a coordinator? They can be invited back.`,
             confirmLabel: 'Remove',
             cancelLabel: 'Cancel'
           } as ConfirmModalMeta,
@@ -207,12 +219,12 @@
               </td>
               <td class="whitespace-nowrap">
                 <div class="flex gap-2">
-                  {#if agentIsCoordinator}
+                  {#if canRemove}
                     <button
                       class="variant-filled-error btn btn-sm"
                       onclick={() => handleRemoveCoordinator(coordinator)}
-                      disabled={loading || coordinators.length <= 1}
-                      title={coordinators.length <= 1 ? 'Cannot remove last coordinator' : ''}
+                      disabled={loading || removeBlocked}
+                      title={removeBlocked ? 'Cannot remove last coordinator' : ''}
                       aria-label={`Remove ${coordinator.name} as coordinator`}
                     >
                       Remove
@@ -247,13 +259,13 @@
               </p>
             </div>
           </button>
-          {#if agentIsCoordinator}
+          {#if canRemove}
             <div class="mt-4">
               <button
                 class="variant-filled-error btn w-full"
                 onclick={() => handleRemoveCoordinator(coordinator)}
-                disabled={loading || coordinators.length <= 1}
-                title={coordinators.length <= 1 ? 'Cannot remove last coordinator' : ''}
+                disabled={loading || removeBlocked}
+                title={removeBlocked ? 'Cannot remove last coordinator' : ''}
                 aria-label={`Remove ${coordinator.name} as coordinator`}
               >
                 Remove Coordinator

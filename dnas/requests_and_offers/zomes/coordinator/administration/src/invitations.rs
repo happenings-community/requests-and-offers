@@ -179,6 +179,19 @@ fn open_at(invitation_hash: &ActionHash, at: Timestamp) -> ExternResult<Option<I
   Ok(Some(invitation))
 }
 
+#[derive(Serialize, Deserialize, Debug, Clone)]
+pub struct InvitationOpenInput {
+  pub invitation: ActionHash,
+  pub at: Timestamp,
+}
+
+/// Whether an invitation was still open at a moment: for `users_organizations`,
+/// which counts a member link accepted from an invitation only if it was.
+#[hdk_extern]
+pub fn invitation_was_open(input: InvitationOpenInput) -> ExternResult<bool> {
+  Ok(open_at(&input.invitation, input.at)?.is_some())
+}
+
 /// For the grant readers: whether a grant counts as consented to (ruling 46).
 ///
 /// - A grant accepted from an invitation counts only if the invitation was open

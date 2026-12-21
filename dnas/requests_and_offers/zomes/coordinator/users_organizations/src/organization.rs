@@ -3,7 +3,10 @@ use users_organizations_integrity::*;
 use utils::{
   errors::{AdministrationError, CommonError, OrganizationsError, UsersError},
   find_original_action_hash,
-  grants::{can_i, grant_tag, invitation_tag, require_grant, Ability, RevokeRolesOfInput, Role},
+  grants::{
+    can_i, grant_from_tag, grant_tag, invitation_from_tag, invitation_tag, require_grant, Ability, RevokeRolesOfInput,
+    Role,
+  },
   resolve_chain_root, EntityActionHash, OriginalActionHash, OrganizationContactInput,
   OrganizationUserInput, PreviousActionHash,
 };
@@ -12,7 +15,7 @@ use crate::{
   administration::get_organization_status_link,
   external_calls::{
     check_if_entity_is_accepted, create_status, delete_status, get_accepted_entities, invite,
-    revoke_roles_of, AcceptedInput, InviteInput, MyDevice, Offer,
+    revoke_roles_of, AcceptedInput, InvitationOpenInput, InviteInput, MyDevice, Offer,
   },
   user::{get_agent_user, get_latest_user, get_user_agents},
 };
@@ -341,7 +344,67 @@ pub fn get_my_device(_: ()) -> ExternResult<MyDevice> {
 pub fn get_organization_members_links(
   organization_original_action_hash: ActionHash,
 ) -> ExternResult<Vec<Link>> {
-  current_links(organization_original_action_hash, LinkTypes::OrganizationMembers)
+  // Counted as members: those who consented (ruling 46). Validation lets anyone who
+  // may add members write a member link for anyone, since it cannot tell an approval
+  // from any other moment, so the read side decides, as for coordinators:
+  // - the organisation's creator, whose link an approval writes;
+  // - a link the member wrote themselves: from an invitation (counted if it was still
+  //   open when they accepted), or on accepting a coordinator invitation.
+  // A link someone else wrote for anyone but the creator shows no one.
+  let creator = creator_user(&organization_original_action_hash)?;
+  let mut counted = Vec::new();
+  for link in current_links(organization_original_action_hash.clone(), LinkTypes::OrganizationMembers)? {
+    let Some(member) = link.target.clone().into_action_hash() else {
+      continue;
+    };
+    if Some(&member) == creator.as_ref() {
+      counted.push(link);
+      continue;
+    }
+    let written_by_them = get_agent_user(link.author.clone())?
+      .first()
+      .and_then(|l| l.target.clone().into_action_hash())
+      == Some(member);
+    if !written_by_them {
+      continue;
+    }
+    let consented = if let Ok((invitation, _)) = invitation_from_tag(&link.tag) {
+      utils::external_local_call::<_, bool>(
+        "invitation_was_open",
+        "administration",
+        InvitationOpenInput {
+          invitation,
+          at: link.timestamp,
+        },
+      )?
+    } else {
+      // Self-written with a grant: only the coordinator grant for this organisation
+      // they gave themselves on accepting, not a network role used to join on their
+      // own word.
+      grant_from_tag(&link.tag)
+        .ok()
+        .and_then(|grant| get(grant, GetOptions::default()).ok().flatten())
+        .and_then(|record| record.entry().to_app_option::<utils::grants::RoleGrant>().ok().flatten())
+        .is_some_and(|grant| {
+          grant.parsed_role() == Ok(Role::OrgCoordinator)
+            && grant.scope.as_ref() == Some(&organization_original_action_hash)
+        })
+    };
+    if consented {
+      counted.push(link);
+    }
+  }
+  Ok(counted)
+}
+
+/// The User record of the person who created an organisation, if it can be read.
+fn creator_user(organization: &ActionHash) -> ExternResult<Option<ActionHash>> {
+  let Some(record) = get(organization.clone(), GetOptions::default())? else {
+    return Ok(None);
+  };
+  Ok(get_agent_user(record.action().author().clone())?
+    .first()
+    .and_then(|link| link.target.clone().into_action_hash()))
 }
 
 #[hdk_extern]

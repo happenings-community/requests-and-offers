@@ -135,3 +135,10 @@ pub struct MyDevice {
   pub user: ActionHash,
   pub device: ActionHash,
 }
+
+/// Input to `administration`'s `invitation_was_open`.
+#[derive(Serialize, Deserialize, Debug, Clone)]
+pub struct InvitationOpenInput {
+  pub invitation: ActionHash,
+  pub at: Timestamp,
+}

@@ -672,8 +672,8 @@ fn revoke_member_grants(user: &ActionHash, status_type: &str) -> ExternResult<()
 /// Once only. This runs on every move to accepted, so on the return from a suspension
 /// too, and a creator who has since stood down or been removed as coordinator is not
 /// made one again by it: a grant for this organisation in their history, live or
-/// revoked, means the first approval has already happened. Giving the role back is a
-/// coordinator's act, through `add_coordinator_to_organization`.
+/// revoked, means the first approval has already happened. Giving the role back is by
+/// invitation (`invite_coordinator_to_organization`), which the person accepts.
 fn approve_organization(organization: &ActionHash, authority: &ActionHash) -> ExternResult<()> {
   let record = get(organization.clone(), GetOptions::default())?
     .ok_or_else(|| CommonError::RecordNotFound("organization".to_string()))?;
@@ -686,8 +686,8 @@ fn approve_organization(organization: &ActionHash, authority: &ActionHash) -> Ex
     .first()
     .and_then(|link| link.target.clone().into_action_hash())
     .ok_or_else(|| CommonError::ActionHashNotFound("user".to_string()))?;
-  // The creating key, and any other agent of the same member, as
-  // `add_coordinator_to_organization` gives the role to every agent of a user.
+  // The creating key, and any other agent of the same member: the role is the
+  // person's, on every device they have.
   let mut holders = vec![creator.clone()];
   for agent in get_user_agents(user.clone())? {
     if agent != creator {

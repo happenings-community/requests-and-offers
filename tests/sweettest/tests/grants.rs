@@ -4039,6 +4039,31 @@ async fn consent_is_checked_past_the_coordinator() {
         !is_coordinator(&conductors[0], alice, &org, &users[1]).await,
         "and its holder is not shown as a coordinator"
     );
+
+    // Joining on her own word: a member link for herself on her admin grant, which
+    // validation accepts (an administrator may add members). Not counted: a member
+    // link someone writes for themselves counts only from an invitation, or with the
+    // coordinator grant for this organisation they accepted.
+    let her_admin = grant_for_role(&conductors[1], &mallory, mallory.agent_pubkey(), "admin").await;
+    forge_link(
+        &conductors[1],
+        &mallory,
+        org.clone().into(),
+        users[1].clone().into(),
+        users_organizations,
+        ORGANIZATION_MEMBERS_LINK,
+        her_admin.get_raw_39().to_vec(),
+    )
+    .await
+    .expect("validation lets an administrator write a member link");
+    await_consistency_s(15, [alice, &mallory]).await.unwrap();
+    let members: Vec<Link> = conductors[0]
+        .call(&alice.zome("users_organizations"), "get_organization_members_links", org.clone())
+        .await;
+    assert!(
+        !members.iter().any(|link| link.target == users[1].clone().into()),
+        "a member link nobody invited her to does not make her a member"
+    );
 }
 
 /// The last coordinator (rulings 45, 47): a coordinator does not remove the last one,

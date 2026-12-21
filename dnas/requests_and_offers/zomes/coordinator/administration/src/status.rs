@@ -452,6 +452,10 @@ pub fn update_entity_status(input: UpdateEntityActionHash) -> ExternResult<Recor
       } else {
         revoke_member_grants(&resolved_original_action_hash.0, &new_status.status_type)?;
       }
+      // Tell the member's devices their status changed, so a waiting applicant sees
+      // the decision at once rather than on their app's slow fallback check. Best
+      // effort, as for invitations.
+      crate::invitations::signal_status_changed(&resolved_original_action_hash.0, &action_hash);
     }
     "organizations" if accepted => {
       approve_organization(&resolved_original_action_hash.0, &authority)?;

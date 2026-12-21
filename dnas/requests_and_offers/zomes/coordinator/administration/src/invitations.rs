@@ -80,6 +80,8 @@ fn inviting_grant(offer: &Offer) -> ExternResult<ActionHash> {
 pub enum RemotePayload {
   /// An invitation for you may be waiting at this hash.
   InvitationWaiting { hash: ActionHash },
+  /// Your membership status may have changed: the new status is at this hash.
+  StatusChanged { hash: ActionHash },
 }
 
 /// What `recv_remote_signal` shows this agent's own interface.
@@ -87,6 +89,18 @@ pub enum RemotePayload {
 #[serde(tag = "type")]
 pub enum RemoteSignal {
   InvitationWaiting { hash: ActionHash, from: AgentPubKey },
+  StatusChanged { hash: ActionHash, from: AgentPubKey },
+}
+
+/// Signals a member's devices that their status changed, after an administrator or
+/// steward decided it. Best effort and never an error: the status on the DHT is the
+/// decision, and the member's app also reads it on start, on focus and on a slow poll.
+pub fn signal_status_changed(user: &ActionHash, status: &ActionHash) {
+  if let Ok(agents) = crate::external_calls::get_user_agents(user.clone()) {
+    if !agents.is_empty() {
+      let _ = send_remote_signal(RemotePayload::StatusChanged { hash: status.clone() }, agents);
+    }
+  }
 }
 
 /// Offers a role or a membership to a person, on the caller's grant, and tells
@@ -112,9 +126,10 @@ pub fn invite(input: InviteInput) -> ExternResult<ActionHash> {
   Ok(hash)
 }
 
-/// Called remotely by an inviter, permitted by the cap grant in `init`. The hash is
-/// a claim, not a fact: the interface only takes it as a cue to read this agent's own
-/// open invitations again, which is where it decides what is really addressed to it.
+/// Called remotely by an inviter, or by whoever decided this agent's status, permitted
+/// by the cap grant in `init`. The hash is a claim, not a fact: the interface only takes
+/// it as a cue to read this agent's own invitations or status again, which is where it
+/// decides what is really so.
 #[hdk_extern]
 pub fn recv_remote_signal(payload: RemotePayload) -> ExternResult<()> {
   let from = call_info()?.provenance;
@@ -122,6 +137,7 @@ pub fn recv_remote_signal(payload: RemotePayload) -> ExternResult<()> {
     RemotePayload::InvitationWaiting { hash } => {
       emit_signal(RemoteSignal::InvitationWaiting { hash, from })
     }
+    RemotePayload::StatusChanged { hash } => emit_signal(RemoteSignal::StatusChanged { hash, from }),
   }
 }
 

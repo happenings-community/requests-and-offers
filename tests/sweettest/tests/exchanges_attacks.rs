@@ -117,6 +117,10 @@ struct World {
     currency: ActionHash,
     /// Service Exchange, the shared offer's third medium.
     service_exchange: ActionHash,
+    /// "Pounds", a second currency the shared offer names, so a counter can move to
+    /// another medium the listing allows with a return that fits it, and only the
+    /// counter rule is left to refuse it.
+    pounds: ActionHash,
     offer: ActionHash,
     interest: ActionHash,
     /// Each member's grant, which a write through the probe must carry: an
@@ -246,11 +250,13 @@ async fn world() -> World {
     let fpf = a_medium(&conductors[0], &alice, "PIF", "Free/Pay it Forward").await;
     let currency = a_currency(&conductors[0], &alice, "TBH", "Time bank hours").await;
     let service_exchange = a_medium(&conductors[0], &alice, "EXCHANGE_SERVICES", "Service Exchange").await;
+    let pounds = a_currency(&conductors[0], &alice, "GBP", "Pounds").await;
     await_consistency_s(30, [&alice, &bob, &carol]).await.unwrap();
 
     let mut offer = sample_offer("Web design review", service_type.clone(), fpf.clone());
     offer.medium_of_exchange_hashes.push(currency.clone());
     offer.medium_of_exchange_hashes.push(service_exchange.clone());
+    offer.medium_of_exchange_hashes.push(pounds.clone());
     let offer: Record = conductors[0].call(&alice.zome("offers"), "create_offer", offer).await;
     let offer = offer.signed_action.hashed.hash.clone();
     await_consistency_s(30, [&alice, &bob, &carol]).await.unwrap();
@@ -265,7 +271,7 @@ async fn world() -> World {
     let bob_grant = member_grant(&conductors[1], &bob).await;
     let carol_grant = member_grant(&conductors[2], &carol).await;
 
-    World { conductors, alice, bob, carol, service_type, medium: fpf, currency, service_exchange, offer, interest, alice_grant, bob_grant, carol_grant }
+    World { conductors, alice, bob, carol, service_type, medium: fpf, currency, service_exchange, pounds, offer, interest, alice_grant, bob_grant, carol_grant }
 }
 
 /// A valid counter of `proposal`: the same terms with a new timeframe, naming
@@ -605,11 +611,24 @@ async fn a_counter_changes_only_quantities_and_timeframe() {
             Box::new(move |a| a.interest = i.clone())
         }),
         ("the provider", "", Box::new(|a| std::mem::swap(&mut a.provider, &mut a.receiver))),
-        ("the medium", "keeps the medium of exchange and the terms text", Box::new(|a| a.medium = "Pounds".into())),
+        // To another medium the listing names, with the return moved into it, so the
+        // medium rule (#234) passes and only the counter rule can refuse it.
+        ("the medium", "keeps the medium of exchange and the terms text", {
+            let pounds = w.pounds.clone();
+            Box::new(move |a| {
+                a.medium = "Pounds".into();
+                a.medium_hash = pounds.clone();
+                a.reciprocal.resource_conforms_to = "Pounds".into();
+                a.reciprocal.quantity = Some(Quantity { value: "2".into(), unit: "Pounds".into() });
+            })
+        }),
         ("the terms text", "keeps the medium of exchange and the terms text", Box::new(|a| a.terms = "Different words".into())),
         ("the primary service", "keeps both services", Box::new(|a| a.primary.resource_conforms_to = "Plumbing".into())),
-        ("the return currency", "keeps both services", Box::new(|a| a.reciprocal.resource_conforms_to = "Pounds".into())),
-        ("the return kind", "keeps both services", Box::new(|a| {
+        // A currency return must be in the agreement's medium (#234), so a counter
+        // that changes only the return's currency, kind or unit is refused by that
+        // rule before the counter rule is reached. Either way it never stands.
+        ("the return currency", "a currency return is in the agreement's medium of exchange", Box::new(|a| a.reciprocal.resource_conforms_to = "Pounds".into())),
+        ("the return kind", "a gift needs a base medium other than Service Exchange", Box::new(|a| {
             a.reciprocal.resource_kind = "Gift".into();
             a.reciprocal.resource_conforms_to = String::new();
             a.reciprocal.quantity = None;
@@ -617,7 +636,7 @@ async fn a_counter_changes_only_quantities_and_timeframe() {
         ("the primary unit", "keeps each quantity's unit", Box::new(|a| {
             a.primary.quantity = Some(Quantity { value: "2".into(), unit: "days".into() });
         })),
-        ("the return unit", "keeps each quantity's unit", Box::new(|a| {
+        ("the return unit", "a currency return is in the agreement's medium of exchange", Box::new(|a| {
             a.reciprocal.quantity = Some(Quantity { value: "2".into(), unit: "Pounds".into() });
         })),
         ("the primary direction", "", Box::new(|a| a.primary.direction = "Receive".into())),

@@ -1156,6 +1156,49 @@ pub enum ListingValidationError {
 
   #[error("A listing may be linked only to a medium of exchange its entry names")]
   LinkedToAnotherMedium,
+
+  // Who may post, change, remove and restore a listing (stewarding step 3).
+  #[error("{0}'s organisation grant needs an organisation")]
+  OrganisationGrantWithoutOrganisation(String),
+
+  #[error("{0}'s organisation must be the original record of an organisation")]
+  OrganisationNotAnOriginal(String),
+
+  #[error("Posting {what} for an organisation is a role act: {reason}")]
+  PostForOrganisationIsRoleAct { what: String, reason: String },
+
+  #[error("{0}'s organisation is set when it is posted and never changes")]
+  OrganisationChanged(String),
+
+  #[error("Changing {what} is a role act: {reason}")]
+  ChangeIsRoleAct { what: String, reason: String },
+
+  #[error("A new {0} cannot start removed")]
+  PostedRemoved(String),
+
+  #[error("A {0} is removed, never deleted")]
+  ListingTombstone(String),
+
+  #[error("Removing or restoring {what} someone else posted is a role act: {reason}")]
+  RemovalIsRoleAct { what: String, reason: String },
+
+  #[error("Removing or restoring a {0} someone else posted needs a reason")]
+  StatusReasonRequired(String),
+
+  #[error("A {0}'s status reason cannot exceed 500 bytes")]
+  StatusReasonTooLong(String),
+
+  #[error("Removing a {0} changes its status and nothing else")]
+  RemovalChangesContent(String),
+
+  #[error("A removed {0} takes no change but a restore to active")]
+  ChangeWhileRemoved(String),
+
+  #[error("A {0} removed by someone else is restored only by someone who could remove it")]
+  RestoreOfAnothersRemoval(String),
+
+  #[error("A listing may be linked only to the organisation its entry names")]
+  LinkedToAnotherOrganisation,
 }
 
 /// Every validation reason keeps the exact text it had when each zome built

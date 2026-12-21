@@ -1,0 +1,239 @@
+//! Who may post, change, remove and restore a listing (stewarding step 3, rulings 29,
+//! 38, 51, 52 and 53).
+//!
+//! One set of rules for requests and offers alike:
+//!
+//! - **Posting for an organisation.** A listing may name an organisation, by the
+//!   original record of its `Organization`, together with the poster's grant for
+//!   **PostForOrganisation** there (its coordinators, and every steward and
+//!   administrator). The organisation and that grant are set when the listing is
+//!   posted and never change, as the service type does not (#257).
+//! - **Changing a listing.** Its creator; an administrator (Administer); or, for a
+//!   listing that names an organisation, a holder of **ManageListings** for it. The
+//!   listing is the organisation's, so its people carry on when the poster leaves.
+//! - **Removing a listing.** Nothing on a chain is erased, so a listing is never
+//!   tombstoned: it moves to `Removed`, with a reason. Its creator removes it with or
+//!   without a reason. Anyone else needs ManageListings for its organisation, or the
+//!   network ability **ModerateListings** (administrators, and stewards where the
+//!   stewarding module is on), and must give a reason. A removal changes the status
+//!   and nothing else.
+//! - **Restoring.** `Removed` back to `Active`, changing nothing else. Whoever could
+//!   remove it restores it, with a reason; a creator restores only a removal they
+//!   made themselves, so a moderator's decision is not undone by the person it was
+//!   about. A removed listing takes no other change until it is restored.
+//!
+//! What this cannot see, stated: validation cannot tell whether a grant was revoked
+//! or its holder suspended since (ruling 59). Readers that show acts check that.
+
+use hdk::prelude::*;
+
+use crate::errors::{invalid, ListingValidationError};
+use crate::grants::{check_act, creator_of, Ability};
+use crate::links::{writes, ORGANIZATION};
+
+/// Longest reason a removal or restore may carry, in bytes.
+pub const MAX_STATUS_REASON: usize = 500;
+
+/// A listing's state. `Removed` was called `Deleted` before ruling 51; a listing
+/// written under the old name still reads.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, Default)]
+pub enum ListingStatus {
+  #[default]
+  Active,
+  Archived,
+  #[serde(alias = "Deleted")]
+  Removed,
+}
+
+/// What a listing's own words are called in a reason: "offer", "an offer".
+#[derive(Debug, Clone, Copy)]
+pub struct ListingNoun {
+  pub kind: &'static str,
+  pub with_article: &'static str,
+}
+
+pub const OFFER_NOUN: ListingNoun = ListingNoun { kind: "offer", with_article: "an offer" };
+pub const REQUEST_NOUN: ListingNoun = ListingNoun { kind: "request", with_article: "a request" };
+
+/// The fields of a listing these rules read.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ListingFacts {
+  pub organization: Option<ActionHash>,
+  pub organization_grant: Option<ActionHash>,
+  /// The grant the writer of this revision carries.
+  pub grant: Option<ActionHash>,
+  pub status: ListingStatus,
+  pub status_reason: Option<String>,
+}
+
+/// The revision an update replaces, as the zome read it.
+pub struct Replaced<'a> {
+  /// The action this update replaces.
+  pub action: &'a ActionHash,
+  pub facts: ListingFacts,
+  /// Whether this update leaves everything but the status, its reason and the
+  /// writer's grant as the replaced revision had them.
+  pub same_content: bool,
+}
+
+fn refuse(e: ListingValidationError) -> ExternResult<ValidateCallbackResult> {
+  invalid(e)
+}
+
+fn has_reason(facts: &ListingFacts) -> bool {
+  facts.status_reason.as_ref().is_some_and(|r| !r.trim().is_empty())
+}
+
+/// Whether `hash` is the original record of an organisation.
+fn is_organisation(hash: &ActionHash) -> ExternResult<bool> {
+  let record = must_get_valid_record(hash.clone())?;
+  Ok(matches!(record.action().data, ActionData::Create(_)) && writes(record.action(), &ORGANIZATION)?)
+}
+
+/// Whoever may remove or restore someone else's listing: ModerateListings anywhere,
+/// or ManageListings for the listing's organisation. `Err` carries the reason the
+/// last check gave.
+fn may_moderate(facts: &ListingFacts, author: &AgentPubKey) -> ExternResult<Result<(), String>> {
+  let moderate = check_act(&facts.grant, author, &Ability::ModerateListings, &None)?;
+  if moderate.is_ok() {
+    return Ok(Ok(()));
+  }
+  if let Some(org) = &facts.organization {
+    let manage = check_act(&facts.grant, author, &Ability::ManageListings, &Some(org.clone()))?;
+    return Ok(manage.map(|_| ()).map_err(|e| e.to_string()));
+  }
+  Ok(moderate.map(|_| ()).map_err(|e| e.to_string()))
+}
+
+/// Whoever may change someone else's listing: an administrator, or ManageListings
+/// for the listing's organisation.
+fn may_edit(facts: &ListingFacts, author: &AgentPubKey) -> ExternResult<Result<(), String>> {
+  let administer = check_act(&facts.grant, author, &Ability::Administer, &None)?;
+  if administer.is_ok() {
+    return Ok(Ok(()));
+  }
+  if let Some(org) = &facts.organization {
+    let manage = check_act(&facts.grant, author, &Ability::ManageListings, &Some(org.clone()))?;
+    return Ok(manage.map(|_| ()).map_err(|e| e.to_string()));
+  }
+  Ok(administer.map(|_| ()).map_err(|e| e.to_string()))
+}
+
+/// The rules above, for a create (`replaced` is `None`) or an update. The member
+/// grant a create needs, and the field rules, are checked by the zome first.
+pub fn check_listing_authority(
+  noun: ListingNoun,
+  new: &ListingFacts,
+  author: &AgentPubKey,
+  replaced: Option<Replaced>,
+) -> ExternResult<ValidateCallbackResult> {
+  let kind = noun.kind.to_string();
+  if new.status_reason.as_ref().is_some_and(|r| r.len() > MAX_STATUS_REASON) {
+    return refuse(ListingValidationError::StatusReasonTooLong(kind));
+  }
+
+  let Some(replaced) = replaced else {
+    if new.status == ListingStatus::Removed {
+      return refuse(ListingValidationError::PostedRemoved(kind));
+    }
+    return match (&new.organization, &new.organization_grant) {
+      (None, None) => Ok(ValidateCallbackResult::Valid),
+      (None, Some(_)) => refuse(ListingValidationError::OrganisationGrantWithoutOrganisation(kind)),
+      (Some(org), grant) => {
+        if !is_organisation(org)? {
+          return refuse(ListingValidationError::OrganisationNotAnOriginal(kind));
+        }
+        match check_act(grant, author, &Ability::PostForOrganisation, &Some(org.clone()))? {
+          Ok(_) => Ok(ValidateCallbackResult::Valid),
+          Err(reason) => refuse(ListingValidationError::PostForOrganisationIsRoleAct {
+            what: noun.with_article.to_string(),
+            reason: reason.to_string(),
+          }),
+        }
+      }
+    };
+  };
+
+  let before = &replaced.facts;
+  if new.organization != before.organization || new.organization_grant != before.organization_grant {
+    return refuse(ListingValidationError::OrganisationChanged(kind));
+  }
+  let is_creator = match creator_of(replaced.action)? {
+    Ok(creator) => &creator == author,
+    Err(reason) => return refuse(ListingValidationError::ChangeIsRoleAct {
+      what: noun.with_article.to_string(),
+      reason: reason.to_string(),
+    }),
+  };
+
+  // A removed listing: restore it, or nothing.
+  if before.status == ListingStatus::Removed {
+    if new.status != ListingStatus::Active || !replaced.same_content {
+      return refuse(ListingValidationError::ChangeWhileRemoved(kind));
+    }
+    if is_creator {
+      let removed_by = must_get_valid_record(replaced.action.clone())?.action().author().clone();
+      return if &removed_by == author {
+        Ok(ValidateCallbackResult::Valid)
+      } else {
+        refuse(ListingValidationError::RestoreOfAnothersRemoval(kind))
+      };
+    }
+    return match may_moderate(new, author)? {
+      Ok(()) if has_reason(new) => Ok(ValidateCallbackResult::Valid),
+      Ok(()) => refuse(ListingValidationError::StatusReasonRequired(kind)),
+      Err(reason) => refuse(ListingValidationError::RemovalIsRoleAct { what: noun.with_article.to_string(), reason }),
+    };
+  }
+
+  // Removing: the status and its reason, nothing else.
+  if new.status == ListingStatus::Removed {
+    if !replaced.same_content {
+      return refuse(ListingValidationError::RemovalChangesContent(kind));
+    }
+    if is_creator {
+      return Ok(ValidateCallbackResult::Valid);
+    }
+    return match may_moderate(new, author)? {
+      Ok(()) if has_reason(new) => Ok(ValidateCallbackResult::Valid),
+      Ok(()) => refuse(ListingValidationError::StatusReasonRequired(kind)),
+      Err(reason) => refuse(ListingValidationError::RemovalIsRoleAct { what: noun.with_article.to_string(), reason }),
+    };
+  }
+
+  // Any other change, archiving included.
+  if is_creator {
+    return Ok(ValidateCallbackResult::Valid);
+  }
+  match may_edit(new, author)? {
+    Ok(()) => Ok(ValidateCallbackResult::Valid),
+    Err(reason) => refuse(ListingValidationError::ChangeIsRoleAct { what: noun.with_article.to_string(), reason }),
+  }
+}
+
+/// A listing is removed, never tombstoned (ruling 51).
+pub fn refuse_listing_tombstone(noun: ListingNoun) -> ExternResult<ValidateCallbackResult> {
+  refuse(ListingValidationError::ListingTombstone(noun.kind.to_string()))
+}
+
+/// The one field a link rule needs: the organisation a listing names. Decoding into
+/// this rather than the listing type keeps the rule shared.
+#[derive(Serialize, Deserialize, Debug, Clone, SerializedBytes)]
+pub struct ListingOrganisation {
+  #[serde(default)]
+  pub organization: Option<ActionHash>,
+}
+
+/// A link between a listing and an organisation joins a listing to the organisation
+/// its own entry names.
+pub fn check_listing_organisation_link(listing: &AnyLinkableHash, organisation: &AnyLinkableHash) -> ExternResult<ValidateCallbackResult> {
+  let (Some(listing), Some(organisation)) = (listing.clone().into_action_hash(), organisation.clone().into_action_hash()) else {
+    return refuse(ListingValidationError::LinkedToAnotherOrganisation);
+  };
+  let record = must_get_valid_record(listing)?;
+  let named: Option<ListingOrganisation> = record.entry().to_app_option().ok().flatten();
+  match named.and_then(|n| n.organization) {
+    Some(org) if org == organisation => Ok(ValidateCallbackResult::Valid),
+    _ => refuse(ListingValidationError::LinkedToAnotherOrganisation),
+  }
+}

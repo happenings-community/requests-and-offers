@@ -1,5 +1,6 @@
 use hdi::prelude::*;
 use utils::errors::{invalid, CommonValidationError};
+use utils::listing_authority::{check_listing_authority, refuse_listing_tombstone, Replaced, REQUEST_NOUN};
 use utils::listings::{check_listing_mediums, check_listing_service_type, ListingMediums};
 
 mod links;
@@ -54,6 +55,8 @@ fn validate_entry(
 ) -> ExternResult<ValidateCallbackResult> {
   match app_entry {
     EntryTypes::Request(request) => {
+      let facts = request_facts(&request);
+      let written = request.clone();
       let grant = request.grant.clone();
       let timeframe = request.timeframe.clone();
       let service_type_hash = request.service_type_hash.clone();
@@ -71,6 +74,27 @@ fn validate_entry(
         other => return Ok(other),
       }
       match validate_request_grant(&grant, author, update)? {
+        ValidateCallbackResult::Valid => {}
+        other => return Ok(other),
+      }
+      // Read only now, after the field rules: an update they refuse is refused
+      // the same way on every op, whether or not the replaced record is held.
+      let replaced = match update {
+        None => None,
+        Some(action) => {
+          let record = must_get_valid_record(action.clone())?;
+          let previous: Option<Request> = record.entry().to_app_option().ok().flatten();
+          let Some(previous) = previous else {
+            return invalid(utils::errors::RequestValidationError::UpdateOfNonRequest);
+          };
+          Some(Replaced {
+            action,
+            facts: request_facts(&previous),
+            same_content: same_request_content(&previous, &written),
+          })
+        }
+      };
+      match check_listing_authority(REQUEST_NOUN, &facts, author, replaced)? {
         ValidateCallbackResult::Valid => {}
         other => return Ok(other),
       }
@@ -175,22 +199,16 @@ pub fn validate(op: Op) -> ExternResult<ValidateCallbackResult> {
         };
         match original_app_entry {
           EntryTypes::Request(_) => {
-            return utils::links::check_creator_tombstone(
-              &action.deletes_address,
-              action.author(),
-              &utils::links::REQUEST,
-            );
+            return refuse_listing_tombstone(REQUEST_NOUN);
           }
         }
       }
       _ => (),
     },
-    FlatOp::Delete(OpDelete { action }) => {
-      return utils::links::check_creator_tombstone(
-        &action.deletes_address,
-        action.author(),
-        &utils::links::REQUEST,
-      );
+    // A listing is removed, never tombstoned (ruling 51). This zome registers no
+    // other entry type, so every delete reaching it is of a listing.
+    FlatOp::Delete(OpDelete { action: _ }) => {
+      return refuse_listing_tombstone(REQUEST_NOUN);
     }
     FlatOp::Link(OpLink::CreateLink { link_type, action }) => {
       return links::validate_create_link(
@@ -243,6 +261,9 @@ mod record_op_tests {
       links: vec![],
       status: ListingStatus::Active,
       grant: None,
+      organization: None,
+      organization_grant: None,
+      status_reason: None,
       service_type_hash: None,
       service_type_approval: None,
       medium_of_exchange_hashes: vec![],
@@ -312,6 +333,9 @@ mod record_op_tests {
       amount,
       status: ListingStatus::Active,
       grant: None,
+      organization: None,
+      organization_grant: None,
+      status_reason: None,
       // Every listing names its one service type and its approval (#257); the update
       // cases keep both.
       service_type_hash: Some(ActionHash::from_raw_36(vec![7; 36])),

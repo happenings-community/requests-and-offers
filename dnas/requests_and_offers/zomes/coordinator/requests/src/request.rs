@@ -1,18 +1,14 @@
 use hdk::prelude::*;
 use requests_integrity::*;
 use utils::{
-  chain_hashes, delete_chain,
   errors::{AdministrationError, CommonError, UsersError},
-  find_original_action_hash, get_update_links,
-  grants::{require_grant, Ability},
-  resolve_chain_root, EntityActionHash, GetMediumOfExchangeForEntityInput,
-  GetServiceTypeForEntityInput, MediumOfExchangeLinkInput, OriginalActionHash, PreviousActionHash,
+  grants::{can_i, require_grant, Ability},
+  resolve_chain_root, EntityActionHash, MediumOfExchangeLinkInput, OriginalActionHash, PreviousActionHash,
   ServiceTypeLinkInput, UpdateMediumOfExchangeLinksInput, UpdateServiceTypeLinksInput,
 };
 
 use crate::external_calls::{
-  check_if_agent_is_administrator, check_if_entity_is_accepted,
-  delete_all_medium_of_exchange_links_for_entity, delete_all_service_type_links_for_entity,
+  check_if_entity_is_accepted,
   get_agent_user, get_medium_of_exchange_approval, get_service_type_approval, link_to_medium_of_exchange, link_to_service_type,
   update_medium_of_exchange_links, update_service_type_links,
 };
@@ -66,6 +62,49 @@ fn same_mediums(given: &[ActionHash], held: &[ActionHash]) -> bool {
   given == held
 }
 
+/// The creator of a request: the author of its chain's root.
+fn request_creator(any_revision: &ActionHash) -> ExternResult<AgentPubKey> {
+  let root = get(resolve_chain_root(any_revision.clone()), GetOptions::default())?.ok_or(
+    CommonError::EntryNotFound("Could not find the original request".to_string()),
+  )?;
+  Ok(root.action().author().clone())
+}
+
+/// The grant someone other than the creator carries to change a request: an
+/// administrator's, or ManageListings for its organisation (rulings 38, 52). The
+/// creator carries none. Validation holds the same rule.
+fn grant_to_change(is_creator: bool, organization: &Option<ActionHash>) -> ExternResult<Option<ActionHash>> {
+  if is_creator {
+    return Ok(None);
+  }
+  if let Some(grant) = can_i(Ability::Administer, None)? {
+    return Ok(Some(grant));
+  }
+  if let Some(org) = organization {
+    if let Some(grant) = can_i(Ability::ManageListings, Some(org.clone()))? {
+      return Ok(Some(grant));
+    }
+  }
+  Err(UsersError::NotAuthor.into())
+}
+
+/// The grant someone other than the creator carries to remove or restore a
+/// request: ModerateListings, or ManageListings for its organisation (ruling 53).
+fn grant_to_moderate(is_creator: bool, organization: &Option<ActionHash>) -> ExternResult<Option<ActionHash>> {
+  if is_creator {
+    return Ok(None);
+  }
+  if let Some(grant) = can_i(Ability::ModerateListings, None)? {
+    return Ok(Some(grant));
+  }
+  if let Some(org) = organization {
+    if let Some(grant) = can_i(Ability::ManageListings, Some(org.clone()))? {
+      return Ok(Some(grant));
+    }
+  }
+  Err(UsersError::NotAuthor.into())
+}
+
 #[hdk_extern]
 pub fn create_request(input: RequestInput) -> ExternResult<Record> {
   let user_links = get_agent_user(agent_info()?.agent_initial_pubkey)?;
@@ -92,6 +131,19 @@ pub fn create_request(input: RequestInput) -> ExternResult<Record> {
   let grant = require_grant(Ability::Participate, None)?;
   let mut request = input.request;
   request.grant = Some(grant);
+  // Posted for an organisation: the entry names it, by its original record, with
+  // the poster's grant to post there, and both stay for good (ruling 29).
+  let organization = input.organization.clone().map(resolve_chain_root);
+  request.organization_grant = match &organization {
+    Some(org) => Some(
+      can_i(Ability::PostForOrganisation, Some(org.clone()))?
+        .ok_or(AdministrationError::Unauthorized)?,
+    ),
+    None => None,
+  };
+  request.organization = organization.clone();
+  request.status = ListingStatus::Active;
+  request.status_reason = None;
   // The listing's one service type goes on the entry, where validation holds
   // it fixed (#257); the link below is an index of it. Validation accepts only
   // the type's original record, and a client may hold a revision (the list of
@@ -146,16 +198,16 @@ pub fn create_request(input: RequestInput) -> ExternResult<Record> {
     )?;
   }
 
-  if input.organization.is_some() {
+  if let Some(org) = organization {
     create_link(
-      input.organization.clone().unwrap(),
+      org.clone(),
       request_hash.clone(),
       LinkTypes::OrganizationRequests,
       (),
     )?;
     create_link(
       request_hash.clone(),
-      input.organization.clone().unwrap(),
+      org,
       LinkTypes::RequestOrganization,
       (),
     )?;
@@ -302,7 +354,16 @@ pub fn get_archived_requests(_: ()) -> ExternResult<Vec<Record>> {
     LinkQuery::new(path_hash.clone(), link_type_filter),
     GetStrategy::Network,
   )?;
-  get_latest_request_records(links)
+  // Archived only: a removed request leaves every public list (ruling 51).
+  Ok(
+    get_latest_request_records(links)?
+      .into_iter()
+      .filter(|record| {
+        let listing: Option<Request> = record.entry().to_app_option().ok().flatten();
+        listing.map(|l| l.status == ListingStatus::Archived).unwrap_or(false)
+      })
+      .collect(),
+  )
 }
 
 #[hdk_extern]
@@ -329,20 +390,17 @@ pub fn get_organization_requests(organization_hash: ActionHash) -> ExternResult<
     GetStrategy::Network,
   )?;
 
-  let get_input: Vec<GetInput> = links
-    .into_iter()
-    .map(|link| {
-      link
-        .target
-        .into_any_dht_hash()
-        .ok_or(CommonError::ActionHashNotFound("request".to_string()))
-        .map(|hash| GetInput::new(hash, GetOptions::default()))
-    })
-    .collect::<Result<Vec<GetInput>, CommonError>>()?;
-
-  let records = HDK.with(|hdk| hdk.borrow().get(get_input))?;
-  let records: Vec<Record> = records.into_iter().flatten().collect();
-  Ok(records)
+  // Each request's latest revision, as every other list reads it, leaving out a
+  // removed one (ruling 51).
+  Ok(
+    get_latest_request_records(links)?
+      .into_iter()
+      .filter(|record| {
+        let listing: Option<Request> = record.entry().to_app_option().ok().flatten();
+        listing.map(|l| l.status != ListingStatus::Removed).unwrap_or(false)
+      })
+      .collect(),
+  )
 }
 
 #[hdk_extern]
@@ -424,37 +482,30 @@ pub struct UpdateRequestInput {
 
 #[hdk_extern]
 pub fn update_request(input: UpdateRequestInput) -> ExternResult<Record> {
-  let original_record = get(input.original_action_hash.0.clone(), GetOptions::default())?.ok_or(
+  let _original_record = get(input.original_action_hash.0.clone(), GetOptions::default())?.ok_or(
     CommonError::EntryNotFound("Could not find the original request".to_string()),
   )?;
   let agent_pubkey = agent_info()?.agent_initial_pubkey;
+  // The creator is the chain root's author, as the validator reads it: the
+  // client's "original" may be a revision someone else wrote.
+  let is_author = request_creator(&input.original_action_hash.0)? == agent_pubkey;
 
-  // Check if the agent is the author or an administrator. The author is the
-  // request's creator, as the validator reads it: the client's "original" may be
-  // a revision an admin wrote, so read the chain's root.
-  let creator_record = get(
-    resolve_chain_root(input.original_action_hash.0.clone()),
-    GetOptions::default(),
-  )?
-  .ok_or(CommonError::EntryNotFound(
-    "Could not find the original request".to_string(),
-  ))?;
-  let author = creator_record.action().author().clone();
-  let is_author = author == agent_pubkey;
-  let is_admin = check_if_agent_is_administrator(agent_pubkey.clone())?;
-
-  if !is_author && !is_admin {
-    return Err(UsersError::NotAuthor.into());
-  }
-
-  // Check if request is archived (archived requests cannot be edited)
-  let current_request: Request = original_record
+  // The latest revision: what this update replaces and what its rules read.
+  let latest_record = get_latest_request_record(resolve_chain_root(input.original_action_hash.0.clone()))?
+    .ok_or(CommonError::EntryNotFound("Could not find the request".to_string()))?;
+  let current_request: Request = latest_record
     .entry()
     .to_app_option()
     .map_err(CommonError::Serialize)?
     .ok_or(CommonError::EntryNotFound(
       "Could not deserialize request entry".to_string(),
     ))?;
+  if current_request.status == ListingStatus::Removed {
+    return Err(CommonError::InvalidData(
+      "This request was removed; restore it before changing it".to_string(),
+    )
+    .into());
+  }
 
   // A listing's service type is its identity: an update keeps it, and
   // validation refuses one that does not (#257). Say so here, before writing.
@@ -496,11 +547,12 @@ pub fn update_request(input: UpdateRequestInput) -> ExternResult<Record> {
   }
   updated_request.medium_of_exchange_hashes = current_request.medium_of_exchange_hashes.clone();
   updated_request.medium_of_exchange_approvals = current_request.medium_of_exchange_approvals.clone();
-  updated_request.grant = if is_author {
-    None
-  } else {
-    Some(require_grant(Ability::Administer, None)?)
-  };
+  // The organisation, its grant and the status are not this call's to change.
+  updated_request.organization = current_request.organization.clone();
+  updated_request.organization_grant = current_request.organization_grant.clone();
+  updated_request.status = current_request.status.clone();
+  updated_request.status_reason = current_request.status_reason.clone();
+  updated_request.grant = grant_to_change(is_author, &current_request.organization)?;
   let updated_request_hash = update_entry(input.previous_action_hash.into(), &updated_request)?;
 
   // The active list links each request's original record once, at creation, and
@@ -539,176 +591,68 @@ pub fn update_request(input: UpdateRequestInput) -> ExternResult<Record> {
   Ok(record)
 }
 
+/// Input to `remove_request` and `restore_request`.
+#[derive(Serialize, Deserialize, Debug)]
+pub struct RequestStatusInput {
+  /// Any revision of the request; the chain root is worked out from it.
+  pub original_action_hash: ActionHash,
+  /// Why. Required when someone other than the creator removes or restores it.
+  #[serde(default)]
+  pub reason: Option<String>,
+}
+
+/// Moves a request to `to`, with a reason, changing nothing else, as a new
+/// revision. The status rules (who, and with what reason) are validation's.
+fn set_request_status(input: RequestStatusInput, from_removed: bool, to: ListingStatus) -> ExternResult<Record> {
+  let root = resolve_chain_root(input.original_action_hash);
+  let latest_record = get_latest_request_record(root.clone())?
+    .ok_or(CommonError::EntryNotFound("Could not find the request".to_string()))?;
+  let current: Request = latest_record
+    .entry()
+    .to_app_option()
+    .map_err(CommonError::Serialize)?
+    .ok_or(CommonError::EntryNotFound("Could not deserialize request entry".to_string()))?;
+  if (current.status == ListingStatus::Removed) != from_removed {
+    return Err(CommonError::InvalidData(if from_removed {
+      "Only a removed request can be restored".to_string()
+    } else {
+      "This request is already removed".to_string()
+    })
+    .into());
+  }
+  let is_author = request_creator(&root)? == agent_info()?.agent_initial_pubkey;
+  let reason = input.reason.map(|r| r.trim().to_string()).filter(|r| !r.is_empty());
+  if !is_author && reason.is_none() {
+    return Err(CommonError::InvalidData(
+      "Removing or restoring a request someone else posted needs a reason".to_string(),
+    )
+    .into());
+  }
+  let mut updated = current.clone();
+  updated.status = to;
+  updated.status_reason = reason;
+  updated.grant = grant_to_moderate(is_author, &current.organization)?;
+  let updated_hash = update_entry(latest_record.signed_action.hashed.hash.clone(), &updated)?;
+  // The lists keep their links; readers leave a removed request out (ruling 51).
+  create_link(root, updated_hash.clone(), LinkTypes::RequestUpdates, ())?;
+  get(updated_hash, GetOptions::default())?
+    .ok_or(CommonError::EntryNotFound("Could not find the updated request".to_string()).into())
+}
+
+/// Removes a request: hidden from every public list, kept with who removed it and
+/// why, and shown to its creator. Nothing is erased (ruling 51). Its creator removes
+/// it with or without a reason; anyone else needs ModerateListings, or
+/// ManageListings for its organisation, and a reason.
 #[hdk_extern]
-pub fn delete_request(original_action_hash: ActionHash) -> ExternResult<bool> {
-  // A client may hold a revision. Every link this removes points at the chain root, so
-  // from a revision none matched and the deleted request stayed listed.
-  // A delete does not go ahead on a guess: if the chain cannot be walked to its root, it
-  // fails.
-  let original_action_hash = find_original_action_hash(original_action_hash)?.0;
-  let original_record = get(original_action_hash.clone(), GetOptions::default())?.ok_or(
-    CommonError::EntryNotFound("Could not find the original request".to_string()),
-  )?;
-  let agent_pubkey = agent_info()?.agent_initial_pubkey;
+pub fn remove_request(input: RequestStatusInput) -> ExternResult<Record> {
+  set_request_status(input, false, ListingStatus::Removed)
+}
 
-  // Only the creator tombstones their request, and validation holds that too
-  // (#234). Removal by a role holder, which records who and why, comes with the
-  // organisation lists; until then an administrator archives it.
-  let author = original_record.action().author().clone();
-  if author != agent_pubkey {
-    return Err(UsersError::NotAuthor.into());
-  }
-
-  // The request's update links, and with them every revision of it. Read before anything
-  // is removed: each edit links its service type and mediums from the new revision and
-  // moves the active list to it, so all of them are cleaned up below, not only the root.
-  let update_links = get_update_links(original_action_hash.clone(), LinkTypes::RequestUpdates)?;
-  let revisions = chain_hashes(&original_action_hash, &update_links);
-
-  // Delete all requests links
-  let path = Path::from("requests");
-  let path_hash = path.path_entry_hash()?;
-  let link_type_filter = LinkTypes::AllRequests
-    .try_into_filter()
-    .map_err(|e| CommonError::LinkError(e.to_string()))?;
-  let requests_links = get_links(
-    LinkQuery::new(path_hash.clone(), link_type_filter),
-    GetStrategy::Network,
-  )?;
-
-  for link in requests_links {
-    if let Some(hash) = link.target.clone().into_action_hash() {
-      if hash == original_action_hash {
-        delete_link(link.create_link_hash, GetOptions::default())?;
-        break;
-      }
-    }
-  }
-
-  // Delete user links
-  let link_type_filter = LinkTypes::RequestCreator
-    .try_into_filter()
-    .map_err(|e| CommonError::LinkError(e.to_string()))?;
-  let user_links = get_links(
-    LinkQuery::new(original_action_hash.clone(), link_type_filter),
-    GetStrategy::Network,
-  )?;
-
-  for link in user_links {
-    // Get the user hash
-    if let Some(user_hash) = link.target.clone().into_action_hash() {
-      // Find and delete the UserRequests link
-      let link_type_filter = LinkTypes::UserRequests
-        .try_into_filter()
-        .map_err(|e| CommonError::LinkError(e.to_string()))?;
-      let user_requests_links = get_links(
-        LinkQuery::new(user_hash.clone(), link_type_filter),
-        GetStrategy::Network,
-      )?;
-
-      for user_link in user_requests_links {
-        if let Some(hash) = user_link.target.clone().into_action_hash() {
-          if hash == original_action_hash {
-            delete_link(user_link.create_link_hash, GetOptions::default())?;
-            break;
-          }
-        }
-      }
-
-      // Delete the RequestCreator link
-      delete_link(link.create_link_hash, GetOptions::default())?;
-    }
-  }
-
-  let link_type_filter = LinkTypes::RequestOrganization
-    .try_into_filter()
-    .map_err(|e| CommonError::LinkError(e.to_string()))?;
-  let org_links = get_links(
-    LinkQuery::new(original_action_hash.clone(), link_type_filter),
-    GetStrategy::Network,
-  )?;
-
-  // Delete RequestOrganization links
-  for link in org_links {
-    // Get the organization hash
-    if let Some(org_hash) = link.target.clone().into_action_hash() {
-      // Find and delete the OrganizationRequests link
-      let link_type_filter = LinkTypes::OrganizationRequests
-        .try_into_filter()
-        .map_err(|e| CommonError::LinkError(e.to_string()))?;
-      let org_requests_links = get_links(
-        LinkQuery::new(org_hash.clone(), link_type_filter),
-        GetStrategy::Network,
-      )?;
-
-      for org_link in org_requests_links {
-        if let Some(hash) = org_link.target.clone().into_action_hash() {
-          if hash == original_action_hash {
-            delete_link(org_link.create_link_hash, GetOptions::default())?;
-            break;
-          }
-        }
-      }
-
-      // Delete the RequestOrganization link
-      delete_link(link.create_link_hash, GetOptions::default())?;
-    }
-  }
-
-  // Delete service type and medium of exchange links, from the root and from each
-  // revision, which an edit links from.
-  for revision in &revisions {
-    delete_all_service_type_links_for_entity(GetServiceTypeForEntityInput {
-      original_action_hash: OriginalActionHash(revision.clone()),
-      entity: "request".to_string(),
-    })?;
-    delete_all_medium_of_exchange_links_for_entity(GetMediumOfExchangeForEntityInput {
-      original_action_hash: OriginalActionHash(revision.clone()),
-      entity: "request".to_string(),
-    })?;
-  }
-
-  // The update chain's links stay: the records they join stay on the DHT, and
-  // an administrator's edit wrote some of them. Only the creator's own active
-  // list link goes.
-  let active_path_hash = Path::from("requests.active").path_entry_hash()?;
-  let active_filter = LinkTypes::ActiveRequests
-    .try_into_filter()
-    .map_err(|e| wasm_error!(WasmErrorInner::Guest(e.to_string())))?;
-  for link in get_links(LinkQuery::new(active_path_hash, active_filter), GetStrategy::Network)? {
-    if link.target.clone().into_action_hash() == Some(original_action_hash.clone()) {
-      delete_link(link.create_link_hash, GetOptions::default())?;
-    }
-  }
-
-  // The active and archived lists. An edit moves the active link to the newest
-  // revision, so after one it points at no hash the links above are matched on, and
-  // the deleted request stayed in the active list.
-  for (path, link_type) in [
-    ("requests.active", LinkTypes::ActiveRequests),
-    ("requests.archived", LinkTypes::ArchivedRequests),
-  ] {
-    let link_type_filter = link_type
-      .try_into_filter()
-      .map_err(|e| CommonError::LinkError(e.to_string()))?;
-    let status_links = get_links(
-      LinkQuery::new(Path::from(path).path_entry_hash()?, link_type_filter),
-      GetStrategy::Network,
-    )?;
-    for link in status_links {
-      if let Some(hash) = link.target.clone().into_action_hash() {
-        if revisions.contains(&hash) {
-          delete_link(link.create_link_hash, GetOptions::default())?;
-        }
-      }
-    }
-  }
-
-  // Finally delete the request: each revision, so none is read on its own once the root
-  // is gone, then the root.
-  delete_chain(&revisions)?;
-
-  Ok(true)
+/// Restores a removed request to active. Whoever could remove it restores it, with a
+/// reason; a creator restores only a removal they made themselves.
+#[hdk_extern]
+pub fn restore_request(input: RequestStatusInput) -> ExternResult<Record> {
+  set_request_status(input, true, ListingStatus::Active)
 }
 
 #[hdk_extern]
@@ -721,24 +665,7 @@ pub fn archive_request(original_action_hash: ActionHash) -> ExternResult<bool> {
   let latest_record = get_latest_request_record(original_action_hash.clone())?.ok_or(
     CommonError::EntryNotFound("Could not find the request".to_string()),
   )?;
-  let agent_pubkey = agent_info()?.agent_initial_pubkey;
-
-  // Check if the agent is the author or an administrator. The author is the
-  // request's creator, as the validator reads it, not the latest revision's.
-  let creator_record = get(
-    resolve_chain_root(original_action_hash.clone()),
-    GetOptions::default(),
-  )?
-  .ok_or(CommonError::EntryNotFound(
-    "Could not find the original request".to_string(),
-  ))?;
-  let author = creator_record.action().author().clone();
-  let is_author = author == agent_pubkey;
-  let is_admin = check_if_agent_is_administrator(agent_pubkey.clone())?;
-
-  if !is_author && !is_admin {
-    return Err(UsersError::NotAuthor.into());
-  }
+  let is_author = request_creator(&original_action_hash)? == agent_info()?.agent_initial_pubkey;
 
   // Get the current request
   let current_request: Request = latest_record
@@ -750,14 +677,16 @@ pub fn archive_request(original_action_hash: ActionHash) -> ExternResult<bool> {
     ))?;
 
   // Update the request with archived status
+  if current_request.status == ListingStatus::Removed {
+    return Err(CommonError::InvalidData(
+      "This request was removed; restore it before archiving it".to_string(),
+    )
+    .into());
+  }
   let mut updated_request = current_request.clone();
   updated_request.status = ListingStatus::Archived;
   // The creator needs no grant; an admin carries theirs, not the last writer's.
-  updated_request.grant = if is_author {
-    None
-  } else {
-    Some(require_grant(Ability::Administer, None)?)
-  };
+  updated_request.grant = grant_to_change(is_author, &current_request.organization)?;
 
   // Create update entry - use the LATEST action hash as previous
   let latest_action_hash = latest_record.signed_action.hashed.hash.clone();

@@ -254,6 +254,9 @@ pub enum Ability {
   /// Edit or archive an organisation's listings, whoever wrote them. Enforced
   /// on listings in stewarding step 3 (ruling 38).
   ManageListings,
+  /// Remove or restore anyone's listing, with a reason (ruling 53). A network
+  /// ability: administrators, and stewards where the stewarding module is on.
+  ModerateListings,
   /// Delete an organisation. The scope names it. A coordinator of that
   /// organisation only: a network role does not cover it, so nobody outside
   /// an organisation removes it on their own word.
@@ -279,6 +282,7 @@ pub fn roles_for(ability: &Ability) -> Vec<Role> {
     | Ability::RemoveMembers
     | Ability::PostForOrganisation
     | Ability::ManageListings => vec![Role::OrgCoordinator, Role::Steward, Role::Admin],
+    Ability::ModerateListings => vec![Role::Admin, Role::Steward],
     Ability::Dissolve => vec![Role::OrgCoordinator],
     Ability::Grant(_) => vec![Role::Admin, Role::Steward, Role::OrgCoordinator],
   }

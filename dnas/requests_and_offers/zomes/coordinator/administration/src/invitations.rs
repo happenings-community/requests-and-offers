@@ -298,6 +298,14 @@ pub fn accept_invitation(invitation_hash: ActionHash) -> ExternResult<bool> {
   if mine.user != invitation.invitee {
     return Err(AdministrationError::Unauthorized.into());
   }
+  // A member who is not accepted now (pending, suspended, rejected) accepts no
+  // invitation, a role least of all.
+  if !crate::status::check_if_entity_is_accepted(utils::EntityActionHash {
+    entity_original_action_hash: utils::OriginalActionHash(mine.user.clone()),
+    entity: "users".to_string(),
+  })? {
+    return Err(AdministrationError::EntityNotAccepted("user".to_string()).into());
+  }
   let me = agent_info()?.agent_initial_pubkey;
   match invitation.offer {
     Offer::Role { role, scope } => {

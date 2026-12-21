@@ -132,6 +132,9 @@ async fn progenitor_can_be_removed_by_another_admin() {
     let bob_user_hash = bob_user_links[0].target.clone().into_action_hash().unwrap();
 
     // Alice invites Bob to administer, and he accepts.
+    // Only an accepted member takes up a role (ruling 50): Bob is accepted first.
+    accept_entity(&conductors[0], &alice, ENTITY_USERS, bob_user_hash.clone()).await;
+    await_consistency_s(15, [&alice, &bob]).await.unwrap();
     invite_administrator((&conductors[0], &alice), &bob_user_hash, (&conductors[1], &bob), &[&alice, &bob]).await;
 
     // Bob (now admin) removes Alice.
@@ -433,6 +436,9 @@ async fn add_administrator_is_idempotent_on_repeated_call() {
     let bob_user_hash = bob_user_links[0].target.clone().into_action_hash().unwrap();
 
     // First: Bob is invited to administer and accepts.
+    // Only an accepted member takes up a role (ruling 50): Bob is accepted first.
+    accept_entity(&conductors[0], &alice, ENTITY_USERS, bob_user_hash.clone()).await;
+    await_consistency_s(15, [&alice, &bob]).await.unwrap();
     invite_administrator((&conductors[0], &alice), &bob_user_hash, (&conductors[1], &bob), &[&alice, &bob]).await;
 
     let links_after_first: Vec<Link> = conductors[0]

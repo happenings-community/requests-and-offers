@@ -277,6 +277,13 @@ pub fn invite_member_to_organization(input: OrganizationUserInput) -> ExternResu
   if is_organization_member(input.clone())? {
     return Err(OrganizationsError::AlreadyMember.into());
   }
+  // Only people the network has accepted are invited, as for coordinators.
+  if !check_if_entity_is_accepted(EntityActionHash {
+    entity_original_action_hash: input.user_original_action_hash.clone(),
+    entity: "users".to_string(),
+  })? {
+    return Err(AdministrationError::EntityNotAccepted("user".to_string()).into());
+  }
   invite(InviteInput {
     invitee: input.user_original_action_hash.0,
     offer: Offer::Membership {

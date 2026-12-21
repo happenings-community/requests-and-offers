@@ -210,11 +210,12 @@ async fn time_estimates_and_amounts_must_be_decimals() {
 #[tokio::test(flavor = "multi_thread")]
 async fn an_expired_window_is_kept_on_archive_but_not_set_anew() {
     let (conductors, alice, bob, st, pif) = two_members().await;
-    // A window that ends a second from now: valid when written, expired by the
-    // time the updates below are made.
+    // A window that ends five seconds from now: valid when written, expired by
+    // the time the updates below are made. Five seconds leaves room for a slow
+    // or loaded machine to commit both listings before the window ends.
     let short = Timeframe::Dates {
         start: None,
-        end: now_micros() + 1_000_000,
+        end: now_micros() + 5_000_000,
     };
 
     let mut request = sample_request("Help with gardening", st.clone(), pif.clone());
@@ -233,7 +234,7 @@ async fn an_expired_window_is_kept_on_archive_but_not_set_anew() {
 
     await_consistency_s(15, [&alice, &bob]).await.unwrap();
     // Let the window expire: the case is about what happens after it has.
-    tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+    tokio::time::sleep(std::time::Duration::from_secs(6)).await;
 
     // The request.
     let update_request = |previous: &ActionHash, updated: &RequestData| {

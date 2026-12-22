@@ -7,8 +7,8 @@
   import { page } from '$app/state';
   import { goto } from '$app/navigation';
   import { getModalStore, getToastStore, type ModalComponent } from '@skeletonlabs/skeleton';
-  import ConfirmModal from '$lib/components/shared/dialogs/ConfirmModal.svelte';
-  import type { ConfirmModalMeta } from '$lib/types/ui';
+  import PromptModal from '$lib/components/shared/dialogs/PromptModal.svelte';
+  import { listingStatusPrompt, reasonFrom } from '$lib/utils/listing-removal';
   import ExternalLink from '$lib/components/shared/ExternalLink.svelte';
   import { decodeHashFromBase64, encodeHashToBase64 } from '@holochain/client';
   import { formatDate, getUserPictureUrl, getOrganizationLogoUrl } from '$lib/utils';
@@ -31,7 +31,7 @@
 
   const toastStore = getToastStore();
   const modalStore = getModalStore();
-  const confirmModal: ModalComponent = { ref: ConfirmModal };
+  const promptModal: ModalComponent = { ref: PromptModal };
 
   // Get request ID from route params
   const requestId = $derived(page.params.id);
@@ -56,54 +56,33 @@
   const agentIsAdministrator = $derived(adminStatusGuard.agentIsAdministrator);
 
   // Permission checks
-  const canEdit = $derived.by(() => {
-    if (!request || !currentUser?.original_action_hash) return false;
 
-    // Cannot edit archived requests
-    if (request.status === ListingStatus.Archived) return false;
+  /** Whether the current user posted this request: their removal needs no reason. */
+  const isCreator = $derived.by(() =>
+    Boolean(
+      request?.creator &&
+        currentUser?.original_action_hash &&
+        request.creator.toString() === currentUser.original_action_hash.toString()
+    )
+  );
 
-    // User can edit if they created the request
-    if (request.creator) {
-      return request.creator.toString() === currentUser.original_action_hash.toString();
-    }
-
-    // Admin can edit any request
-    if (agentIsAdministrator) {
-      return true;
-    }
-
-    // User can edit if they are an organization coordinator
-    if (request.organization && organization?.coordinators) {
-      return organization.coordinators.some(
-        (coord) => coord.toString() === currentUser.original_action_hash?.toString()
-      );
-    }
-
-    return false;
-  });
-
+  /**
+   * Who may remove it (ruling 51): its creator; an administrator; or, for an
+   * organisation's request, its coordinators. Validation holds the same rule.
+   */
   const canDelete = $derived.by(() => {
     if (!request || !currentUser?.original_action_hash) return false;
-
-    // User can delete if they created the request
-    if (request.creator) {
-      return request.creator.toString() === currentUser.original_action_hash.toString();
-    }
-
-    // Admin can delete any request
-    if (agentIsAdministrator) {
-      return true;
-    }
-
-    // User can delete if they are an organization coordinator
+    if (isCreator || agentIsAdministrator) return true;
     if (request.organization && organization?.coordinators) {
       return organization.coordinators.some(
         (coord) => coord.toString() === currentUser.original_action_hash?.toString()
       );
     }
-
     return false;
   });
+
+  /** Who may edit it: the same people as may remove it (ruling 51's may_edit). */
+  const canEdit = $derived(canDelete);
 
   // Image URLs
   const creatorPictureUrl = $derived.by(() => (creator ? getUserPictureUrl(creator) : null));
@@ -141,41 +120,37 @@
   }
 
   /**
-   * A delete cannot be undone, so it asks first through the app's ConfirmModal, as My
-   * Listings does and as the exchange page's final steps do. The browser's own confirm()
-   * blocked the tab and looked like no other dialog in the app (final alpha 2 dogfooding).
+   * Removing asks first, with a reason box, through the app's own prompt: a reason is
+   * required from anyone but the creator (ruling 51). Nothing is erased; the request
+   * leaves the public lists and can be restored.
    */
   function handleDelete() {
     if (!request?.original_action_hash) return;
     modalStore.trigger({
       type: 'component',
-      component: confirmModal,
-      meta: {
-        message: 'Are you sure you want to delete this request? This action cannot be undone.',
-        confirmLabel: 'Delete',
-        cancelLabel: 'Cancel'
-      } as ConfirmModalMeta,
-      response: (confirmed: boolean) => {
-        if (confirmed) void deleteNow();
+      component: promptModal,
+      meta: listingStatusPrompt('request', 'remove', isCreator),
+      response: (response: { data: FormData } | undefined) => {
+        if (response) void deleteNow(reasonFrom(response.data));
       }
     });
   }
 
-  async function deleteNow() {
+  async function deleteNow(reason: string | null) {
     if (!request?.original_action_hash) return;
     try {
-      await runEffect(requestsStore.deleteRequest(request.original_action_hash));
+      await runEffect(requestsStore.removeRequest(request.original_action_hash, reason));
 
       toastStore.trigger({
-        message: 'Request deleted successfully!',
+        message: 'Request removed',
         background: 'variant-filled-success'
       });
 
       goto(paths.requests());
     } catch (err) {
-      console.error('Failed to delete request:', err);
+      console.error('Failed to remove request:', err);
       toastStore.trigger({
-        message: `Failed to delete request: ${err instanceof Error ? err.message : String(err)}`,
+        message: `Couldn't remove this request: ${err instanceof Error ? err.message : String(err)}`,
         background: 'variant-filled-error'
       });
     }
@@ -302,7 +277,7 @@
         {/if}
 
         {#if canDelete || agentIsAdministrator}
-          <button class="variant-filled-error btn" onclick={handleDelete}> Delete </button>
+          <button class="variant-filled-error btn" onclick={handleDelete}> Remove </button>
         {/if}
       </div>
     {/if}

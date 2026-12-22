@@ -27,7 +27,7 @@ export interface OffersManagementState extends BaseComposableState {
 export interface OffersManagementActions {
   initialize: () => Promise<void>;
   loadOffers: () => Promise<void>;
-  deleteOffer: (offerHash: ActionHash) => Promise<void>;
+  removeOffer: (offerHash: ActionHash) => Promise<void>;
   setFilterType: (filterType: FilterType) => void;
   setListingTab: (tab: ListingTab) => void;
   getUserDisplayName: (user: UIUser | null) => string;
@@ -197,12 +197,12 @@ export function useOffersManagement(): UseOffersManagement {
     }
   }
 
-  // Delete an offer with confirmation
-  async function deleteOffer(offerHash: ActionHash): Promise<void> {
+  // Remove an offer, with confirmation (ruling 51: removed, never deleted)
+  async function removeOffer(offerHash: ActionHash): Promise<void> {
     try {
       const confirmed = await modal.confirm(
-        'Are you sure you want to delete this offer?<br/>This action cannot be undone.',
-        { confirmLabel: 'Delete', cancelLabel: 'Cancel' }
+        'Remove this offer?<br/>It is hidden from everyone else and kept in My Listings, where you can restore it.',
+        { confirmLabel: 'Remove', cancelLabel: 'Cancel' }
       );
 
       if (!confirmed) {
@@ -210,16 +210,16 @@ export function useOffersManagement(): UseOffersManagement {
       }
 
       const deleteEffect = pipe(
-        offersStore.deleteOffer(offerHash),
+        offersStore.removeOffer(offerHash),
         E.flatMap(() => loadOffersEffect()),
-        E.mapError((error) => OfferError.fromError(error, 'deleteOffer'))
+        E.mapError((error) => OfferError.fromError(error, 'removeOffer'))
       );
 
       await runEffect(deleteEffect);
 
-      showToast('Offer deleted successfully!', 'success');
+      showToast('Offer removed', 'success');
     } catch (error) {
-      const deleteError = OfferError.fromError(error, 'deleteOffer');
+      const deleteError = OfferError.fromError(error, 'removeOffer');
       showToast(deleteError.message, 'error');
       state.error = deleteError.message;
     }
@@ -303,7 +303,7 @@ export function useOffersManagement(): UseOffersManagement {
     // actions
     initialize,
     loadOffers,
-    deleteOffer,
+    removeOffer,
     setFilterType,
     setListingTab,
     getUserDisplayName

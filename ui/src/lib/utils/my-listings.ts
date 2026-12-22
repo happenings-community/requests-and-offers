@@ -2,15 +2,17 @@ import type { ListingType } from '$lib/types/holochain';
 import type { UIOffer, UIRequest } from '$lib/types/ui';
 
 /**
- * My Listings (#344): the three views the count cards choose between, and the
- * listings each one shows. Archived holds both kinds together.
+ * My Listings (#344): the views the count cards choose between, and the listings
+ * each one shows. Archived holds both kinds together, and so does Removed: listings
+ * taken out of every public list (ruling 51), by you or by someone who may, kept here
+ * with the reason so they can be restored.
  */
 
-export type ListingView = 'requests' | 'offers' | 'archived';
+export type ListingView = 'requests' | 'offers' | 'archived' | 'removed';
 
 /** The view a link asks for with `?view=`; anything else opens Requests. */
 export function viewFromQuery(asked: string | null): ListingView {
-  return asked === 'offers' || asked === 'archived' ? asked : 'requests';
+  return asked === 'offers' || asked === 'archived' || asked === 'removed' ? asked : 'requests';
 }
 
 /**
@@ -29,23 +31,30 @@ export interface MyListingSets {
   activeOffers: UIOffer[];
   archivedRequests: UIRequest[];
   archivedOffers: UIOffer[];
+  removedRequests: UIRequest[];
+  removedOffers: UIOffer[];
 }
 
 export interface MyListing {
   kind: ListingType;
   listing: UIRequest | UIOffer;
   archived: boolean;
+  /** Removed (ruling 51): hidden from everyone else, restorable. */
+  removed?: boolean;
 }
 
 const lastTouched = (l: UIRequest | UIOffer) => l.updated_at ?? l.created_at ?? 0;
 
 const newestFirst = (a: MyListing, b: MyListing) => lastTouched(b.listing) - lastTouched(a.listing);
 
-const as = (kind: ListingType, archived: boolean) => (listing: UIRequest | UIOffer) => ({
-  kind,
-  listing,
-  archived
-});
+const as =
+  (kind: ListingType, archived: boolean, removed = false) =>
+  (listing: UIRequest | UIOffer): MyListing => ({
+    kind,
+    listing,
+    archived,
+    removed
+  });
 
 export function listingsFor(view: ListingView, sets: MyListingSets): MyListing[] {
   switch (view) {
@@ -58,6 +67,11 @@ export function listingsFor(view: ListingView, sets: MyListingSets): MyListing[]
         ...sets.archivedRequests.map(as('Request', true)),
         ...sets.archivedOffers.map(as('Offer', true))
       ].sort(newestFirst);
+    case 'removed':
+      return [
+        ...sets.removedRequests.map(as('Request', false, true)),
+        ...sets.removedOffers.map(as('Offer', false, true))
+      ].sort(newestFirst);
   }
 }
 
@@ -65,6 +79,7 @@ export function listingCounts(sets: MyListingSets): Record<ListingView, number> 
   return {
     requests: sets.activeRequests.length,
     offers: sets.activeOffers.length,
-    archived: sets.archivedRequests.length + sets.archivedOffers.length
+    archived: sets.archivedRequests.length + sets.archivedOffers.length,
+    removed: sets.removedRequests.length + sets.removedOffers.length
   };
 }

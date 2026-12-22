@@ -47,7 +47,7 @@ export interface RequestsManagementState extends BaseComposableState {
 export interface RequestsManagementActions {
   initialize: () => Promise<void>;
   loadRequests: () => Promise<void>;
-  deleteRequest: (requestHash: ActionHash) => Promise<void>;
+  removeRequest: (requestHash: ActionHash) => Promise<void>;
   setFilterType: (filterType: FilterType) => void;
   setListingTab: (tab: ListingTab) => void;
   getUserDisplayName: (user: UIUser | null) => string;
@@ -223,12 +223,12 @@ export function useRequestsManagement(): UseRequestsManagement {
     }
   }
 
-  // Delete a request with confirmation
-  async function deleteRequest(requestHash: ActionHash): Promise<void> {
+  // Remove a request, with confirmation (ruling 51: removed, never deleted)
+  async function removeRequest(requestHash: ActionHash): Promise<void> {
     try {
       const confirmed = await modal.confirm(
-        'Are you sure you want to delete this request?<br/>This action cannot be undone.',
-        { confirmLabel: 'Delete', cancelLabel: 'Cancel' }
+        'Remove this request?<br/>It is hidden from everyone else and kept in My Listings, where you can restore it.',
+        { confirmLabel: 'Remove', cancelLabel: 'Cancel' }
       );
 
       if (!confirmed) {
@@ -236,16 +236,16 @@ export function useRequestsManagement(): UseRequestsManagement {
       }
 
       const deleteEffect = pipe(
-        requestsStore.deleteRequest(requestHash),
+        requestsStore.removeRequest(requestHash),
         E.flatMap(() => loadRequestsEffect()),
-        E.mapError((error) => RequestsManagementError.fromError(error, 'deleteRequest'))
+        E.mapError((error) => RequestsManagementError.fromError(error, 'removeRequest'))
       );
 
       await runEffect(deleteEffect);
 
-      showToast('Request deleted successfully!', 'success');
+      showToast('Request removed', 'success');
     } catch (error) {
-      const deleteError = RequestsManagementError.fromError(error, 'deleteRequest');
+      const deleteError = RequestsManagementError.fromError(error, 'removeRequest');
       showToast(deleteError.message, 'error');
       state.error = deleteError.message;
     }
@@ -329,7 +329,7 @@ export function useRequestsManagement(): UseRequestsManagement {
     // actions
     initialize,
     loadRequests,
-    deleteRequest,
+    removeRequest,
     setFilterType,
     setListingTab,
     getUserDisplayName

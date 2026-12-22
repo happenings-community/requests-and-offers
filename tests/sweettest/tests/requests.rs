@@ -159,7 +159,8 @@ async fn request_archive_remove_and_restore() {
         .await;
     let req_hash = req_record.signed_action.hashed.hash.clone();
 
-    // Archive the request (set status to Archived).
+    // An edit that names another status leaves the status alone: archiving and
+    // removing have their own calls and rules (stewarding step 3).
     let archived_request = RequestData {
         title: "Request to archive".to_string(),
         status: "Archived".to_string(),
@@ -186,7 +187,10 @@ async fn request_archive_remove_and_restore() {
         .await;
     let archived_req: Request =
         archived.unwrap().entry().to_app_option().unwrap().expect("entry");
-    assert_eq!(archived_req.status, "Archived");
+    assert_eq!(
+        archived_req.status, "Active",
+        "update_request does not change the status"
+    );
 
     // archive_request moves the listing onto the archived path, and the archived
     // list resolves it to its latest revision like every other list.

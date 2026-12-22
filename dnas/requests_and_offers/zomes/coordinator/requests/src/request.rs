@@ -354,6 +354,18 @@ pub fn get_archived_requests(_: ()) -> ExternResult<Vec<Record>> {
     LinkQuery::new(path_hash.clone(), link_type_filter),
     GetStrategy::Network,
   )?;
+  // This list alone links to the archived revision, not the chain root. Update
+  // links hang off the root, so from the revision none were found and it came back
+  // as the latest: an archived listing removed afterwards stayed listed as archived.
+  let links: Vec<Link> = links
+    .into_iter()
+    .map(|mut link| {
+      if let Some(revision) = link.target.clone().into_action_hash() {
+        link.target = resolve_chain_root(revision).into();
+      }
+      link
+    })
+    .collect();
   // Archived only: a removed request leaves every public list (ruling 51).
   Ok(
     get_latest_request_records(links)?

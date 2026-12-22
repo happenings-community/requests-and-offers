@@ -100,13 +100,24 @@ export type RequestsStore = {
     previousActionHash: ActionHash,
     updatedRequest: RequestInput
   ) => E.Effect<Record, RequestError, never>;
-  deleteRequest: (requestHash: ActionHash) => E.Effect<void, RequestError, never>;
+  /** Removes a request (ruling 51); `reason` is required from anyone but its creator. */
+  removeRequest: (
+    requestHash: ActionHash,
+    reason?: string | null
+  ) => E.Effect<void, RequestError, never>;
+  /** Restores a removed request to active. */
+  restoreRequest: (
+    requestHash: ActionHash,
+    reason?: string | null
+  ) => E.Effect<void, RequestError, never>;
   archiveRequest: (requestHash: ActionHash) => E.Effect<void, RequestError, never>;
   getMyListings: (userHash: ActionHash) => E.Effect<UIRequest[], RequestError, never>;
   hasActiveRequests: () => E.Effect<boolean, RequestError, never>;
   getUserRequests: (userHash: ActionHash) => E.Effect<UIRequest[], RequestError, never>;
   getUserActiveRequests: (userHash: ActionHash) => E.Effect<UIRequest[], RequestError, never>;
   getUserArchivedRequests: (userHash: ActionHash) => E.Effect<UIRequest[], RequestError, never>;
+  /** A member's own removed requests, read fresh each time, for My Listings. */
+  getUserRemovedRequests: (userHash: ActionHash) => E.Effect<UIRequest[], RequestError, never>;
   getOrganizationRequests: (
     organizationHash: ActionHash
   ) => E.Effect<UIRequest[], RequestError, never>;
@@ -568,11 +579,14 @@ export const createRequestsStore = (): E.Effect<
         )
       )(setters);
 
-    const deleteRequest = (requestHash: ActionHash): E.Effect<void, RequestError, never> =>
+    const removeRequest = (
+      requestHash: ActionHash,
+      reason?: string | null
+    ): E.Effect<void, RequestError, never> =>
       withLoadingState(() =>
         pipe(
-          // The chain is read first: once deleted, no revision of it can be read, and the
-          // hREA store needs it to find the proposals an edit noted under another hash.
+          // The chain is read first: the hREA store needs it to find the proposals an
+          // edit noted under another hash, and a removed listing's proposal goes with it.
           E.promise(() =>
             listingChain(
               requestHash,
@@ -580,7 +594,7 @@ export const createRequestsStore = (): E.Effect<
               (h) => E.runPromise(requestsService.getRequestRecord(h))
             )
           ),
-          E.tap(() => requestsService.deleteRequest(requestHash)),
+          E.tap(() => requestsService.removeRequest(requestHash, reason)),
           E.tap(() =>
             E.sync(() => {
               E.runSync(cache.invalidate(requestHash.toString()));
@@ -590,6 +604,30 @@ export const createRequestsStore = (): E.Effect<
           ),
           E.tap((chainHashes) =>
             E.sync(() => eventEmitters.emitDeleted(requestHash, { chainHashes }))
+          ),
+          E.asVoid,
+          E.catchAll((error) =>
+            E.fail(RequestError.fromError(error, REQUEST_CONTEXTS.DELETE_REQUEST))
+          )
+        )
+      )(setters);
+
+    const restoreRequest = (
+      requestHash: ActionHash,
+      reason?: string | null
+    ): E.Effect<void, RequestError, never> =>
+      withLoadingState(() =>
+        pipe(
+          requestsService.restoreRequest(requestHash, reason),
+          E.flatMap((record) => createEnhancedUIRequest(record, requestsService)),
+          E.tap((uiRequest) =>
+            E.sync(() => {
+              // Keyed by the original, as every list is, not by the restoring revision.
+              uiRequest.original_action_hash = requestHash;
+              E.runSync(cache.invalidate(requestHash.toString()));
+              // Back on the public lists, and its proposal back in the hREA mirror.
+              eventEmitters.emitCreated(uiRequest);
+            })
           ),
           E.asVoid,
           E.catchAll((error) =>
@@ -694,6 +732,19 @@ export const createRequestsStore = (): E.Effect<
           errorContext: REQUEST_CONTEXTS.GET_USER_ACTIVE_REQUESTS,
           setters
         }
+      );
+
+    const getUserRemovedRequests = (
+      userHash: ActionHash
+    ): E.Effect<UIRequest[], RequestError, never> =>
+      pipe(
+        requestsService.getUserRemovedRequestsRecords(userHash),
+        E.flatMap((records) =>
+          E.all(records.map((record) => createEnhancedUIRequest(record, requestsService)))
+        ),
+        E.catchAll((error) =>
+          E.fail(RequestError.fromError(error, REQUEST_CONTEXTS.GET_USER_ARCHIVED_REQUESTS))
+        )
       );
 
     const getUserArchivedRequests = (
@@ -892,13 +943,15 @@ export const createRequestsStore = (): E.Effect<
       getArchivedRequests,
       createRequest,
       updateRequest,
-      deleteRequest,
+      removeRequest,
+      restoreRequest,
       archiveRequest,
       getMyListings,
       hasActiveRequests,
       getUserRequests,
       getUserActiveRequests,
       getUserArchivedRequests,
+      getUserRemovedRequests,
       getOrganizationRequests,
       getLatestRequest,
       getRequestsByTag,

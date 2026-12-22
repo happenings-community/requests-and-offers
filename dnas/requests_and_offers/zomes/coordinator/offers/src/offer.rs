@@ -473,6 +473,24 @@ pub fn get_user_archived_offers(user_hash: ActionHash) -> ExternResult<Vec<Recor
   Ok(filtered)
 }
 
+/// A member's own removed offers, for their My Listings, where they can restore
+/// one they removed themselves (ruling 51). The records are public, as every
+/// listing is; public lists leave them out.
+#[hdk_extern]
+pub fn get_user_removed_offers(user_hash: ActionHash) -> ExternResult<Vec<Record>> {
+  let all_offers = get_user_offers(user_hash)?;
+  let filtered = all_offers
+    .into_iter()
+    .filter(|record| {
+      // get_user_offers returns each offer's latest revision already. Reading it again
+      // walked each chain back to its root, once per offer.
+      let offer: Result<Offer, _> = record.clone().try_into();
+      matches!(offer, Ok(offer) if offer.status == ListingStatus::Removed)
+    })
+    .collect();
+  Ok(filtered)
+}
+
 #[derive(Serialize, Deserialize, Debug)]
 pub struct UpdateOfferInput {
   pub original_action_hash: OriginalActionHash,

@@ -286,7 +286,7 @@ describe('Offers-Requests Store Interaction', () => {
     expect(result.requestsLoading).toBe(false);
   });
 
-  it('should handle delete operations across both stores', async () => {
+  it('should handle remove operations across both stores', async () => {
     const testEffect = pipe(
       E.all([createOffersStore(), createRequestsStore()]),
       E.flatMap(([offersStore, requestsStore]) =>
@@ -300,8 +300,8 @@ describe('Offers-Requests Store Interaction', () => {
 
             // Then delete them
             return E.all([
-              offersStore.deleteOffer(mockOfferHash),
-              requestsStore.deleteRequest(mockRequestHash)
+              offersStore.removeOffer(mockOfferHash),
+              requestsStore.removeRequest(mockRequestHash)
             ]);
           }),
           // Wait for delete operations to complete

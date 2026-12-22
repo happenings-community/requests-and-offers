@@ -70,6 +70,8 @@ export type OffersStore = {
   getUserOffers: (userHash: ActionHash) => E.Effect<UIOffer[], OfferError>;
   getUserActiveOffers: (userHash: ActionHash) => E.Effect<UIOffer[], OfferError>;
   getUserArchivedOffers: (userHash: ActionHash) => E.Effect<UIOffer[], OfferError>;
+  /** A member's own removed offers, read fresh each time, for My Listings. */
+  getUserRemovedOffers: (userHash: ActionHash) => E.Effect<UIOffer[], OfferError>;
   getOrganizationOffers: (organizationHash: ActionHash) => E.Effect<UIOffer[], OfferError>;
   createOffer: (offer: OfferInput, organizationHash?: ActionHash) => E.Effect<Record, OfferError>;
   updateOffer: (
@@ -77,7 +79,10 @@ export type OffersStore = {
     previousActionHash: ActionHash,
     updatedOffer: OfferInput
   ) => E.Effect<Record, OfferError>;
-  deleteOffer: (offerHash: ActionHash) => E.Effect<void, OfferError>;
+  /** Removes an offer (ruling 51); `reason` is required from anyone but its creator. */
+  removeOffer: (offerHash: ActionHash, reason?: string | null) => E.Effect<void, OfferError>;
+  /** Restores a removed offer to active. */
+  restoreOffer: (offerHash: ActionHash, reason?: string | null) => E.Effect<void, OfferError>;
   archiveOffer: (offerHash: ActionHash) => E.Effect<void, OfferError>;
   getMyListings: (userHash: ActionHash) => E.Effect<UIOffer[], OfferError>;
   getOffersByTag: (tag: string) => E.Effect<UIOffer[], OfferError>;
@@ -557,11 +562,14 @@ export const createOffersStore = (): E.Effect<
         )
       )(setters);
 
-    const deleteOffer = (offerHash: ActionHash): E.Effect<void, OfferError> =>
+    const removeOffer = (
+      offerHash: ActionHash,
+      reason?: string | null
+    ): E.Effect<void, OfferError> =>
       withLoadingState(() =>
         pipe(
-          // The chain is read first: once deleted, no revision of it can be read, and the
-          // hREA store needs it to find the proposals an edit noted under another hash.
+          // The chain is read first: the hREA store needs it to find the proposals an
+          // edit noted under another hash, and a removed listing's proposal goes with it.
           E.promise(() =>
             listingChain(
               offerHash,
@@ -569,7 +577,7 @@ export const createOffersStore = (): E.Effect<
               (h) => E.runPromise(offersService.getOfferRecord(h))
             )
           ),
-          E.tap(() => offersService.deleteOffer(offerHash)),
+          E.tap(() => offersService.removeOffer(offerHash, reason)),
           E.tap(() => {
             E.runSync(cache.invalidate(offerHash.toString()));
             const existing = offers.find(
@@ -582,6 +590,28 @@ export const createOffersStore = (): E.Effect<
           }),
           E.tap((chainHashes) =>
             E.sync(() => eventEmitters.emitDeleted(offerHash, { chainHashes }))
+          ),
+          E.asVoid,
+          E.catchAll((error) => E.fail(OfferError.fromError(error, OFFER_CONTEXTS.DELETE_OFFER)))
+        )
+      )(setters);
+
+    const restoreOffer = (
+      offerHash: ActionHash,
+      reason?: string | null
+    ): E.Effect<void, OfferError> =>
+      withLoadingState(() =>
+        pipe(
+          offersService.restoreOffer(offerHash, reason),
+          E.flatMap((record) => createEnhancedUIOffer(record, offersService)),
+          E.tap((uiOffer) =>
+            E.sync(() => {
+              // Keyed by the original, as every list is, not by the restoring revision.
+              uiOffer.original_action_hash = offerHash;
+              E.runSync(cache.invalidate(offerHash.toString()));
+              // Back on the public lists, and its proposal back in the hREA mirror.
+              eventEmitters.emitCreated(uiOffer);
+            })
           ),
           E.asVoid,
           E.catchAll((error) => E.fail(OfferError.fromError(error, OFFER_CONTEXTS.DELETE_OFFER)))
@@ -686,6 +716,17 @@ export const createOffersStore = (): E.Effect<
           errorContext: OFFER_CONTEXTS.GET_USER_ACTIVE_OFFERS,
           setters
         }
+      );
+
+    const getUserRemovedOffers = (userHash: ActionHash): E.Effect<UIOffer[], OfferError> =>
+      pipe(
+        offersService.getUserRemovedOffersRecords(userHash),
+        E.flatMap((records) =>
+          E.all(records.map((record) => createEnhancedUIOffer(record, offersService)))
+        ),
+        E.catchAll((error) =>
+          E.fail(OfferError.fromError(error, OFFER_CONTEXTS.GET_USER_ARCHIVED_OFFERS))
+        )
       );
 
     const getUserArchivedOffers = (userHash: ActionHash): E.Effect<UIOffer[], OfferError> =>
@@ -877,11 +918,13 @@ export const createOffersStore = (): E.Effect<
       getUserOffers,
       getUserActiveOffers,
       getUserArchivedOffers,
+      getUserRemovedOffers,
       getOrganizationOffers,
       getMyListings,
       createOffer,
       updateOffer,
-      deleteOffer,
+      removeOffer,
+      restoreOffer,
       archiveOffer,
       getOffersByTag,
       hasActiveOffers,

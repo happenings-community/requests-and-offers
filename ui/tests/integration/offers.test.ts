@@ -270,7 +270,7 @@ describe('Offers Store-Service Integration', () => {
     expect(result.offers.length).toBeGreaterThanOrEqual(1);
   });
 
-  it('should delete an offer and update store state', async () => {
+  it('should remove an offer and update store state', async () => {
     const testEffect = pipe(
       createOffersStore(),
       E.flatMap((store) =>
@@ -282,7 +282,7 @@ describe('Offers Store-Service Integration', () => {
             expect(store.offers.length).toBeGreaterThanOrEqual(1);
 
             // Delete the offer
-            return store.deleteOffer(mockHash);
+            return store.removeOffer(mockHash);
           }),
           // Wait a bit for the delete operation to complete
           E.flatMap(() => E.sleep('10 millis')),
@@ -308,7 +308,7 @@ describe('Offers Store-Service Integration', () => {
     expect(result.error).toBe(null);
     expect(result.deleteCompleted).toBe(true);
     // Note: We don't assert the offers array length because in the mock environment,
-    // the deleteOffer service call doesn't actually affect the mock data that getAllOffers returns
+    // the removeOffer service call doesn't actually affect the mock data that getAllOffers returns
   });
 
   it('should handle cache operations correctly', async () => {

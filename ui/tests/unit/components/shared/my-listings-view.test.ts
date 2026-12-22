@@ -15,7 +15,8 @@ vi.mock('$lib/stores/requests.store.svelte', async () => {
   return {
     default: {
       getUserActiveRequests: () => E.succeed([]),
-      getUserArchivedRequests: () => E.succeed([])
+      getUserArchivedRequests: () => E.succeed([]),
+      getUserRemovedRequests: () => E.succeed([])
     }
   };
 });
@@ -24,7 +25,8 @@ vi.mock('$lib/stores/offers.store.svelte', async () => {
   return {
     default: {
       getUserActiveOffers: () => E.succeed([]),
-      getUserArchivedOffers: () => E.succeed([])
+      getUserArchivedOffers: () => E.succeed([]),
+      getUserRemovedOffers: () => E.succeed([])
     }
   };
 });

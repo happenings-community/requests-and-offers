@@ -91,11 +91,27 @@ export enum InteractionType {
   InPerson = 'InPerson'
 }
 
+/**
+ * A listing's state. Nothing on a chain is erased, so a listing is removed, never
+ * deleted (ruling 51): Removed hides it from every public list and keeps it, with who
+ * removed it and why, for its creator. Entries written before the rename read as Removed.
+ */
 export enum ListingStatus {
   Active = 'Active',
   Archived = 'Archived',
-  Deleted = 'Deleted'
+  Removed = 'Removed'
 }
+
+/**
+ * The fields every listing carries for posting in an organisation's name and for
+ * removal (stewarding step 3). The organisation and its grant are set when the listing
+ * is posted and never change; `status_reason` says why it was removed or restored.
+ */
+type ListingAuthority = {
+  organization?: ActionHash | null;
+  organization_grant?: ActionHash | null;
+  status_reason?: string | null;
+};
 
 /** How soon, as a preset (#380). A preset's due date is counted from acceptance. */
 export type TimeframePreset = 'WithinAFewDays' | 'WithinTwoWeeks' | 'WithinAMonth' | 'Flexible';
@@ -123,26 +139,28 @@ type ListingFigures = {
   amount?: ExchangeQuantity | null;
 };
 
-export type RequestInDHT = ListingFigures & {
-  title: string;
-  description: string;
-  contact_preference: ContactPreference;
-  time_preference: TimePreference;
-  time_zone?: string;
-  interaction_type: InteractionType;
-  links: string[];
-  status: ListingStatus;
-};
+export type RequestInDHT = ListingFigures &
+  ListingAuthority & {
+    title: string;
+    description: string;
+    contact_preference: ContactPreference;
+    time_preference: TimePreference;
+    time_zone?: string;
+    interaction_type: InteractionType;
+    links: string[];
+    status: ListingStatus;
+  };
 
-export type OfferInDHT = ListingFigures & {
-  title: string;
-  description: string;
-  time_preference: TimePreference;
-  time_zone?: string;
-  interaction_type: InteractionType;
-  links: string[];
-  status: ListingStatus;
-};
+export type OfferInDHT = ListingFigures &
+  ListingAuthority & {
+    title: string;
+    description: string;
+    time_preference: TimePreference;
+    time_zone?: string;
+    interaction_type: InteractionType;
+    links: string[];
+    status: ListingStatus;
+  };
 
 export type ServiceTypeInDHT = {
   name: string;

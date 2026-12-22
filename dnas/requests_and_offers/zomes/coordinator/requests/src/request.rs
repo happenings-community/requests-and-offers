@@ -471,6 +471,24 @@ pub fn get_user_archived_requests(user_hash: ActionHash) -> ExternResult<Vec<Rec
   Ok(filtered)
 }
 
+/// A member's own removed requests, for their My Listings, where they can restore
+/// one they removed themselves (ruling 51). The records are public, as every
+/// listing is; public lists leave them out.
+#[hdk_extern]
+pub fn get_user_removed_requests(user_hash: ActionHash) -> ExternResult<Vec<Record>> {
+  let all_requests = get_user_requests(user_hash)?;
+  let filtered = all_requests
+    .into_iter()
+    .filter(|record| {
+      // get_user_requests returns each request's latest revision already. Reading it again
+      // walked each chain back to its root, once per request.
+      let request: Result<Request, _> = record.clone().try_into();
+      matches!(request, Ok(request) if request.status == ListingStatus::Removed)
+    })
+    .collect();
+  Ok(filtered)
+}
+
 #[derive(Serialize, Deserialize, Debug)]
 pub struct UpdateRequestInput {
   pub original_action_hash: OriginalActionHash,

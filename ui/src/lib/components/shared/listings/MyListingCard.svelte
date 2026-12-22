@@ -2,6 +2,13 @@
   import { encodeHashToBase64 } from '@holochain/client';
   import { getModalStore, getToastStore, type ModalComponent } from '@skeletonlabs/skeleton';
   import ConfirmModal from '$lib/components/shared/dialogs/ConfirmModal.svelte';
+  import PromptModal from '$lib/components/shared/dialogs/PromptModal.svelte';
+  import {
+    changeListingStatus,
+    listingStatusPrompt,
+    reasonFrom,
+    type ListingStatusAction
+  } from '$lib/utils/listing-removal';
   import ServiceTypeTag from '$lib/components/service-types/ServiceTypeTag.svelte';
   import exchangesStore from '$lib/stores/exchanges.store.svelte';
   import offersStore from '$lib/stores/offers.store.svelte';
@@ -28,6 +35,7 @@
   const modalStore = getModalStore();
   const toastStore = getToastStore();
   const confirmModal: ModalComponent = { ref: ConfirmModal };
+  const promptModal: ModalComponent = { ref: PromptModal };
 
   const listing = $derived(item.listing);
   const hash = $derived(listing.original_action_hash);
@@ -98,20 +106,36 @@
       )
     );
 
-  const remove = () =>
-    confirm(
-      `Are you sure you want to delete this ${noun}? This action cannot be undone.`,
-      'Delete',
-      () =>
-        act(
-          () =>
-            isOffer
-              ? runEffect(offersStore.deleteOffer(hash))
-              : runEffect(requestsStore.deleteRequest(hash)),
-          `${isOffer ? 'Offer' : 'Request'} deleted`,
-          `Couldn't delete this ${noun}`
-        )
+  /**
+   * Remove or restore, with a reason box (ruling 51). These are your own listings, so
+   * the reason is yours to give or leave out. A removal by someone else (a coordinator,
+   * a moderator) shows here with their reason too; restoring that one is theirs, and
+   * validation refuses yours with a message saying so, which the toast shows. The card
+   * cannot yet tell who removed it without reading the removal's author.
+   */
+  function changeStatus(action: ListingStatusAction) {
+    queueAndReverseModal(
+      {
+        type: 'component',
+        component: promptModal,
+        meta: listingStatusPrompt(noun, action, true),
+        response: (response: { data: FormData } | undefined) => {
+          if (!response) return;
+          modalStore.close();
+          const reason = reasonFrom(response.data);
+          act(
+            () => runEffect(changeListingStatus(item.kind, action, hash, reason)),
+            `${isOffer ? 'Offer' : 'Request'} ${action === 'remove' ? 'removed' : 'restored'}`,
+            `Couldn't ${action} this ${noun}`
+          );
+        }
+      },
+      modalStore
     );
+  }
+
+  const remove = () => changeStatus('remove');
+  const restore = () => changeStatus('restore');
 </script>
 
 <div class="card flex flex-col gap-3 p-4" data-testid="my-listing-card">
@@ -119,7 +143,9 @@
     <span class="badge {isOffer ? 'variant-filled-warning' : 'variant-filled-secondary'}"
       >{isOffer ? '💡 Offer' : '📝 Request'}</span
     >
-    {#if item.archived}
+    {#if item.removed}
+      <span class="variant-soft-error badge" data-testid="removed-badge">Removed</span>
+    {:else if item.archived}
       <span class="variant-soft-warning badge">Archived</span>
     {:else}
       <span class="variant-soft-success badge">Active</span>
@@ -137,6 +163,12 @@
       >
     {/if}
   </div>
+
+  {#if item.removed && listing.status_reason}
+    <p class="text-sm text-surface-600 dark:text-surface-300" data-testid="removed-reason">
+      Reason: {listing.status_reason}
+    </p>
+  {/if}
 
   <h3 class="h4"><a class="hover:underline" href={base}>{listing.title}</a></h3>
   {#if listing.description}
@@ -200,12 +232,19 @@
 
   <div class="mt-auto flex flex-wrap gap-2">
     <a class="variant-ghost-surface btn btn-sm" href={base}>View</a>
-    {#if !item.archived}
+    {#if item.removed}
+      <button class="variant-ghost-success btn btn-sm" onclick={restore} disabled={busy}
+        >Restore</button
+      >
+    {:else if !item.archived}
       <a class="variant-ghost-surface btn btn-sm" href={editHref}>Edit</a>
       <button class="variant-ghost-warning btn btn-sm" onclick={archive} disabled={busy}
         >Archive</button
       >
     {/if}
-    <button class="variant-ghost-error btn btn-sm" onclick={remove} disabled={busy}>Delete</button>
+    {#if !item.removed}
+      <button class="variant-ghost-error btn btn-sm" onclick={remove} disabled={busy}>Remove</button
+      >
+    {/if}
   </div>
 </div>

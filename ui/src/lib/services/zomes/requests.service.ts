@@ -39,10 +39,26 @@ export interface RequestsService {
   readonly getUserArchivedRequestsRecords: (
     userHash: ActionHash
   ) => E.Effect<Record[], RequestError>;
+  /** A member's own removed requests, for their My Listings (ruling 51). */
+  readonly getUserRemovedRequestsRecords: (
+    userHash: ActionHash
+  ) => E.Effect<Record[], RequestError>;
   readonly getOrganizationRequestsRecords: (
     organizationHash: ActionHash
   ) => E.Effect<Record[], RequestError>;
-  readonly deleteRequest: (requestHash: ActionHash) => E.Effect<boolean, RequestError>;
+  /**
+   * Removes a request: hidden from every public list, kept for its creator, nothing
+   * erased (ruling 51). `reason` is required when someone other than the creator removes it.
+   */
+  readonly removeRequest: (
+    requestHash: ActionHash,
+    reason?: string | null
+  ) => E.Effect<Record, RequestError>;
+  /** Restores a removed request to active, with the same reason rule. */
+  readonly restoreRequest: (
+    requestHash: ActionHash,
+    reason?: string | null
+  ) => E.Effect<Record, RequestError>;
   readonly archiveRequest: (requestHash: ActionHash) => E.Effect<boolean, RequestError>;
   readonly getMyListings: (userHash: ActionHash) => E.Effect<Record[], RequestError>;
   readonly getRequestsByTag: (tag: string) => E.Effect<Record[], RequestError>;
@@ -167,13 +183,33 @@ export const RequestsServiceLive: Layer.Layer<
     ): E.Effect<Record[], RequestError> =>
       wrapZomeCall('requests', 'get_user_archived_requests', userHash);
 
+    const getUserRemovedRequestsRecords = (
+      userHash: ActionHash
+    ): E.Effect<Record[], RequestError> =>
+      wrapZomeCall('requests', 'get_user_removed_requests', userHash);
+
     const getOrganizationRequestsRecords = (
       organizationHash: ActionHash
     ): E.Effect<Record[], RequestError> =>
       wrapZomeCall('requests', 'get_organization_requests', organizationHash);
 
-    const deleteRequest = (requestHash: ActionHash): E.Effect<boolean, RequestError> =>
-      wrapZomeCall('requests', 'delete_request', requestHash);
+    const removeRequest = (
+      requestHash: ActionHash,
+      reason?: string | null
+    ): E.Effect<Record, RequestError> =>
+      wrapZomeCall('requests', 'remove_request', {
+        original_action_hash: requestHash,
+        reason: reason ?? null
+      });
+
+    const restoreRequest = (
+      requestHash: ActionHash,
+      reason?: string | null
+    ): E.Effect<Record, RequestError> =>
+      wrapZomeCall('requests', 'restore_request', {
+        original_action_hash: requestHash,
+        reason: reason ?? null
+      });
 
     const archiveRequest = (requestHash: ActionHash): E.Effect<boolean, RequestError> =>
       wrapZomeCall('requests', 'archive_request', requestHash);
@@ -216,8 +252,10 @@ export const RequestsServiceLive: Layer.Layer<
       getUserRequestsRecords,
       getUserActiveRequestsRecords,
       getUserArchivedRequestsRecords,
+      getUserRemovedRequestsRecords,
       getOrganizationRequestsRecords,
-      deleteRequest,
+      removeRequest,
+      restoreRequest,
       archiveRequest,
       getMyListings,
       getRequestsByTag,

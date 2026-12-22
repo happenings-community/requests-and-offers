@@ -153,7 +153,8 @@ async fn offer_archive_remove_and_restore() {
         .await;
     let offer_hash = offer_record.signed_action.hashed.hash.clone();
 
-    // Archive the offer (set status to Archived).
+    // An edit that names another status leaves the status alone: archiving and
+    // removing have their own calls and rules (stewarding step 3).
     let archived_offer = OfferData {
         title: "Offer to archive".to_string(),
         status: "Archived".to_string(),
@@ -180,7 +181,10 @@ async fn offer_archive_remove_and_restore() {
         .await;
     let archived_offer: Offer =
         archived.unwrap().entry().to_app_option().unwrap().expect("entry");
-    assert_eq!(archived_offer.status, "Archived");
+    assert_eq!(
+        archived_offer.status, "Active",
+        "update_offer does not change the status"
+    );
 
     // archive_offer moves the listing onto the archived path, and the archived
     // list resolves it to its latest revision like every other list.

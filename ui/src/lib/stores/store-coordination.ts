@@ -36,6 +36,8 @@ let dispose: Unsubscribe | null = null;
  * at the top level of its script so routes are subscribed before any child initialises. Any
  * later caller gets the running disposer back, and its `bus` and `routes` arguments are
  * ignored; the arguments exist for tests, which dispose first.
+ * The disposer is shared too: whoever calls it stops coordination for every caller, which is why
+ * there is one owner.
  *
  * Idempotent: a second call while coordination is running subscribes nothing and returns the
  * same disposer, so a remounted layout or a second caller cannot double a reaction. The

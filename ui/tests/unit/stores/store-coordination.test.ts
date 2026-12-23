@@ -76,7 +76,9 @@ describe('store coordination', () => {
 
   it('a route runs once per emit, however many times coordination is initialised', () => {
     const handler = vi.fn();
-    const userAccepted: CoordinationRoute = (bus) => bus.on('user:accepted', handler);
+    // A fresh closure per subscription: the bus keeps handlers in a Set, so passing `handler`
+    // itself would hide a double subscription.
+    const userAccepted: CoordinationRoute = (bus) => bus.on('user:accepted', () => handler());
     init(storeEventBus, [userAccepted]);
     init(storeEventBus, [userAccepted]);
     storeEventBus.emit('user:accepted', { user: {} as never });

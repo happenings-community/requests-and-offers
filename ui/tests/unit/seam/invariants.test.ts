@@ -37,7 +37,7 @@ const CEILINGS = {
   /** INV1: store-to-store imports. One cycle, administration and organizations (#628, PR 1.6 broke users). */
   storeToStoreImports: 12,
   /** INV2, direct: `runPromise`, `runSync` and `runFork` in `.svelte` files. */
-  directRunsInComponents: 23,
+  directRunsInComponents: 11,
   /** INV2, widened: `runEffect(` in `.svelte` files. `runEffect` is `E.runPromise` under another name. */
   runEffectInComponents: 222,
   /** INV3, imports: production component and route files that mention `storeEvents`. */

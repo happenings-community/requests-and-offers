@@ -426,13 +426,13 @@ describe('the conversation page', () => {
   });
 
   /**
-   * Make a proposal and Share a listing open a panel below them, and say whether it is
+   * Create a proposal and Share a listing open a panel below them, and say whether it is
    * open. **To make it go red:** drop `aria-expanded` from either button.
    */
   it('says whether the proposal and share panels are open', async () => {
     render(ConversationPage);
     await screen.findByRole('heading', { name: 'Anita Rossi' });
-    const propose = screen.getByRole('button', { name: 'Make a proposal' });
+    const propose = screen.getByRole('button', { name: 'Create a proposal' });
     const share = screen.getByRole('button', { name: 'Share a listing' });
     expect(propose.getAttribute('aria-expanded')).toBe('false');
     expect(share.getAttribute('aria-expanded')).toBe('false');
@@ -809,7 +809,7 @@ describe('the conversation page', () => {
   it('does not carry an open proposal picker from one person to the next', async () => {
     render(ConversationPage);
     await composerFor('Anita Rossi');
-    await fireEvent.click(screen.getByRole('button', { name: 'Make a proposal' }));
+    await fireEvent.click(screen.getByRole('button', { name: 'Create a proposal' }));
     expect(screen.getByTestId('proposal-picker')).toBeTruthy();
 
     setPage({ user: bela });

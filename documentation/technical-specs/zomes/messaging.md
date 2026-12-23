@@ -283,7 +283,7 @@ Whether a network has messaging is read from the DNA: it does when `messaging_in
 | `unread-count.ts` | the number of conversations with something unopened (and `unreadCountLabel`, what a screen reader is told it counts) | the nav bar and the menu drawer | no badge |
 | `share-listing.ts` | `ShareListing`: send the listing just published into the conversation, and go back to it | `AfterPublish` on the publish pages | only the page's own links |
 | `back-to-chat.ts` | "Back to your conversation with …" and its address | an exchange page reached from a conversation | the page's own Back |
-| `first-contact.ts` | the notice before a member's first proposal | `ListingInterest`, before Make a proposal | a plain link |
+| `first-contact.ts` | the notice before a member's first proposal | `ListingInterest`, before Create a proposal | a plain link |
 
 The root layout is the one place that sees both sides, so it plugs each one in, except where the DNA has been read and has no messaging (until then they are plugged in, so a page that renders early still offers them). A page that asks gets nothing back otherwise, and shows what it owns itself. The rule this keeps: the import walk from any page that is not messaging stops at `extensions/`, a folder that belongs to no feature.
 

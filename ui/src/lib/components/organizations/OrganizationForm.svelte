@@ -353,6 +353,16 @@
     <input class="input" type="text" name="location" bind:value={formLocation} required />
   </label>
 
+  {#if mode === 'create'}
+    <p
+      class="text-sm text-surface-600 dark:text-surface-300"
+      data-testid="organization-review-note"
+    >
+      Administrators review each new organization before it appears in the Organizations list. Until
+      then, its page shows it as pending.
+    </p>
+  {/if}
+
   <div class="flex gap-4">
     <button type="submit" class="variant-filled-primary btn" disabled={!isChanged || isLoading}>
       {#if isLoading}

@@ -1,4 +1,19 @@
+import { encodeHashToBase64 } from '@holochain/client';
 import type { UIServiceType } from '$lib/types/ui';
+
+/**
+ * A to Z as a reader expects it: case and accents ignored, and numbers read as numbers, so
+ * "Developer - 2" comes before "Developer - 10". Two equal names fall back to the hash, so
+ * the order does not change between loads with the order the network answered in.
+ */
+export function byName(a: UIServiceType, b: UIServiceType): number {
+  return (
+    a.name.localeCompare(b.name, undefined, { sensitivity: 'base', numeric: true }) ||
+    encodeHashToBase64(a.original_action_hash).localeCompare(
+      encodeHashToBase64(b.original_action_hash)
+    )
+  );
+}
 
 // Sorting criteria
 export type ServiceTypeSortField = 'name' | 'type' | 'created_at' | 'updated_at';
@@ -19,10 +34,10 @@ export interface ServiceTypeSortReturn {
 }
 
 export function useServiceTypeSorting(
-  initialField: ServiceTypeSortField = 'type',
+  initialField: ServiceTypeSortField = 'name',
   initialDirection: ServiceTypeSortDirection = 'asc'
 ): ServiceTypeSortReturn {
-  // Initialize sort state with default: non-technical first (type ascending)
+  // Default: A to Z by name, as the service types lists open (#665)
   const state = $state<ServiceTypeSortState>({
     field: initialField,
     direction: initialDirection
@@ -35,13 +50,13 @@ export function useServiceTypeSorting(
 
       switch (state.field) {
         case 'name':
-          result = a.name.localeCompare(b.name);
+          result = byName(a, b);
           break;
         case 'type':
           // Non-technical first (false before true)
           if (a.technical === b.technical) {
             // If same type, sort by name as secondary
-            result = a.name.localeCompare(b.name);
+            result = byName(a, b);
           } else {
             result = a.technical === b.technical ? 0 : a.technical ? 1 : -1;
           }

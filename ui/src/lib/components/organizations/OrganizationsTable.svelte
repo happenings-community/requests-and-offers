@@ -11,9 +11,11 @@
   type Props = {
     organizations: UIOrganization[];
     title?: string;
+    /** Names of each organization's coordinators, to say under it who coordinates it. */
+    coordinatorsOf?: (organization: UIOrganization) => string[];
   };
 
-  const { organizations, title }: Props = $props();
+  const { organizations, title, coordinatorsOf }: Props = $props();
 
   const modalStore = getModalStore();
   const modalComponent: ModalComponent = { ref: OrganizationDetailsModal };
@@ -30,6 +32,13 @@
     }
   }
 </script>
+
+{#snippet coordinatedBy(organization: UIOrganization, classes: string)}
+  {@const names = coordinatorsOf?.(organization) ?? []}
+  {#if names.length > 0}
+    <div class={classes} data-testid="coordinated-by">Coordinated by {names.join(', ')}</div>
+  {/if}
+{/snippet}
 
 <div class="flex flex-col gap-4">
   {#if title}
@@ -68,6 +77,7 @@
                 <div class="line-clamp-1 text-xs text-surface-400">
                   {stripMarkdown(organization.description)}
                 </div>
+                {@render coordinatedBy(organization, 'text-xs text-surface-400')}
                 <!-- Show members and email inline on smaller screens where those columns are hidden -->
                 <div class="flex gap-2 text-xs text-surface-400 xl:hidden">
                   <span>{organization.members.length} members</span>
@@ -111,6 +121,7 @@
               <p class="line-clamp-1 text-xs opacity-80">
                 {stripMarkdown(organization.description)}
               </p>
+              {@render coordinatedBy(organization, 'text-xs opacity-80')}
               <div class="mt-1 flex gap-3 text-xs">
                 <span>{organization.members.length} members</span>
                 {#if organization.email}

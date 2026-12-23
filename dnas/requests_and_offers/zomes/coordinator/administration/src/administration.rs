@@ -7,7 +7,8 @@ use utils::{
 };
 
 use crate::grants::{
-  authority_for, can_local, refuse_to_leave_no_administrator, require, revoke_all, write_grant,
+  authority_for, can_local, can_local_strict, refuse_to_leave_no_administrator, require,
+  revoke_all, write_grant,
 };
 
 /// Returns `true` if the calling agent is the network progenitor.
@@ -45,7 +46,7 @@ pub fn add_administrator(input: EntityActionHashAgents) -> ExternResult<bool> {
   let path = Path::from(format!("{}.administrators", input.entity));
   let mut first_grant = None;
   for agent_pubkey in input.agent_pubkeys.clone() {
-    if can_local(&agent_pubkey, &Ability::Administer, &None)?.is_some() {
+    if can_local_strict(&agent_pubkey, &Ability::Administer, &None)?.is_some() {
       continue;
     }
     let authority = authority_for(Role::Admin, &None, &agent_pubkey)?;

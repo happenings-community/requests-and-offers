@@ -27,6 +27,10 @@ export type StatusInDHT = {
   reason?: string;
   /** When a temporary suspension ends: a Holochain timestamp, in microseconds. */
   suspended_until?: number | null;
+  /** The grant the change rests on; set by the coordinator, read only here. */
+  grant?: ActionHash;
+  /** The entity (user, organisation) the status is for; set by the coordinator. */
+  entity?: ActionHash;
 };
 
 export type OrganizationInDHT = {

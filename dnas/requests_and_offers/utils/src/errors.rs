@@ -550,6 +550,24 @@ pub enum StatusValidationError {
 
   #[error("the accepted index is written with an admin or steward grant: {0}")]
   AcceptedIndexWithoutGrant(String),
+
+  #[error("a status names the entity it is for")]
+  EntityMissing,
+
+  #[error("a status names its entity by the entity's original action")]
+  EntityNotOriginal,
+
+  #[error("a status keeps its entity")]
+  EntityChanged,
+
+  #[error("An EntityStatus link hangs from the entity its status names")]
+  EntityStatusLinkBase,
+
+  #[error("A StatusUpdates link points at a revision of its base")]
+  UpdatesLinkTarget,
+
+  #[error("A StatusUpdates link is written by the author of the revision it points at")]
+  UpdatesLinkAuthor,
 }
 
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
@@ -1580,6 +1598,12 @@ mod validation_reason_tests {
       RecordRuleValidationError::CatalogueTombstoned { item: "service type".into(), op: "Op".into() },
       "A service type and its statuses are never tombstoned; a role holder retires it through its status (Op)",
     );
+    reads(StatusValidationError::EntityMissing, "a status names the entity it is for");
+    reads(StatusValidationError::EntityNotOriginal, "a status names its entity by the entity's original action");
+    reads(StatusValidationError::EntityChanged, "a status keeps its entity");
+    reads(StatusValidationError::EntityStatusLinkBase, "An EntityStatus link hangs from the entity its status names");
+    reads(StatusValidationError::UpdatesLinkTarget, "A StatusUpdates link points at a revision of its base");
+    reads(StatusValidationError::UpdatesLinkAuthor, "A StatusUpdates link is written by the author of the revision it points at");
     reads(
       OrganizationValidationError::MembershipLinkBase("members".into()),
       "a link to an organisation's members starts at the organisation",

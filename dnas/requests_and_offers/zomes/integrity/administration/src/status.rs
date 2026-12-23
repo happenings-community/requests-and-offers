@@ -4,7 +4,7 @@ use chrono::Duration;
 use hdi::prelude::*;
 use utils::{
   errors::{invalid, CommonError, StatusValidationError},
-  grants::{check_act, Ability},
+  grants::{chain_root, check_act, Ability},
 };
 
 /// Canonical set of status type discriminants used to validate `Status.status_type` strings.
@@ -52,6 +52,11 @@ impl FromStr for StatusType {
 ///   `"suspended temporarily"`, and it must be after the moment the status is written.
 /// - `grant` — the admin or steward grant the change rests on. Absent
 ///   only on the `"pending"` status an entity's own author writes at creation.
+/// - `entity` — the original action hash of the entity (a user, an organisation)
+///   this status is for. A status names its entity so that the links that hang
+///   from it can be checked against it: an `EntityStatus` link's base must be
+///   this entity, and a revision keeps it. Written by the coordinator; the
+///   interface never sets it, hence the serde default on the way in.
 #[hdk_entry_helper]
 #[derive(Clone, PartialEq)]
 pub struct Status {
@@ -60,6 +65,8 @@ pub struct Status {
   pub suspended_until: Option<Timestamp>,
   #[serde(default)]
   pub grant: Option<ActionHash>,
+  #[serde(default)]
+  pub entity: Option<ActionHash>,
 }
 
 impl Status {
@@ -70,6 +77,7 @@ impl Status {
       reason: None,
       suspended_until: None,
       grant: None,
+      entity: None,
     }
   }
 
@@ -80,6 +88,7 @@ impl Status {
       reason: None,
       suspended_until: None,
       grant: None,
+      entity: None,
     }
   }
 
@@ -90,6 +99,7 @@ impl Status {
       reason: None,
       suspended_until: None,
       grant: None,
+      entity: None,
     }
   }
 
@@ -100,6 +110,7 @@ impl Status {
       reason: None,
       suspended_until: None,
       grant: None,
+      entity: None,
     }
   }
 
@@ -120,6 +131,7 @@ impl Status {
         reason: Some(reason.to_string()),
         suspended_until: Some(Timestamp::from_micros(now.saturating_add(duration))),
         grant: None,
+      entity: None,
       };
     }
 
@@ -128,6 +140,7 @@ impl Status {
       reason: Some(reason.to_string()),
       suspended_until: None,
       grant: None,
+      entity: None,
     }
   }
 
@@ -190,6 +203,12 @@ impl Status {
     }
     false
   }
+
+  /// The same status, naming the entity it is for.
+  pub fn for_entity(mut self, entity: ActionHash) -> Self {
+    self.entity = Some(entity);
+    self
+  }
 }
 
 /// Validates that a `Status` entry conforms to the zome's business rules.
@@ -203,11 +222,14 @@ impl Status {
 /// 6. A status change is a role act: every update, and any created status other than
 ///    `"pending"`, carries an admin or steward grant held by its author. The `"pending"`
 ///    status an entity's author writes at creation is the one write without a grant.
+/// 6. A status names its entity: an existing record, and on a revision the same one
+///    the chain's root names. `updates` is the action a revision updates.
 pub fn validate_status(
   status: Status,
   author: &AgentPubKey,
   is_update: bool,
   at: Timestamp,
+  updates: Option<&ActionHash>,
 ) -> ExternResult<ValidateCallbackResult> {
   if StatusType::from_str(&status.status_type).is_err() {
     return invalid(StatusValidationError::InvalidStatusType(
@@ -235,6 +257,28 @@ pub fn validate_status(
     }
   }
 
+  let Some(entity) = &status.entity else {
+    return invalid(StatusValidationError::EntityMissing);
+  };
+  let entity_record = must_get_valid_record(entity.clone())?;
+  if !matches!(entity_record.action().data, ActionData::Create(_)) {
+    return invalid(StatusValidationError::EntityNotOriginal);
+  }
+  if let Some(updated) = updates {
+    let root = match chain_root(updated)? {
+      Ok((root, _)) => root,
+      Err(reason) => return invalid(reason),
+    };
+    let first: Status = must_get_valid_record(root)?
+      .entry()
+      .to_app_option()
+      .map_err(CommonError::Serialize)?
+      .ok_or(CommonError::EntryNotFound("status".to_string()))?;
+    if first.entity.as_ref() != Some(entity) {
+      return invalid(StatusValidationError::EntityChanged);
+    }
+  }
+
   if is_update || status.status_type != "pending" {
     if let Err(reason) = check_act(&status.grant, author, &Ability::ChangeStatus, &None)? {
       return invalid(StatusValidationError::ChangeIsRoleAct(reason.to_string()));
@@ -244,22 +288,27 @@ pub fn validate_status(
   Ok(ValidateCallbackResult::Valid)
 }
 
-/// An `EntityStatus` link is written by the author of the status it points at: an
-/// entity's own author linking their `"pending"` status, or the administrator or steward
-/// linking the change they made. Nobody links an entity to someone else's status.
+/// An `EntityStatus` link hangs from the entity its status names, and is written by the
+/// author of that status: an entity's own author linking their `"pending"` status, or the
+/// administrator or steward linking the change they made. Nobody links an entity to
+/// someone else's status, and nobody links a status to an entity it was not written for.
 pub fn validate_create_link_entity_status(
   link_author: &AgentPubKey,
+  base_address: &AnyLinkableHash,
   target_address: &AnyLinkableHash,
 ) -> ExternResult<ValidateCallbackResult> {
   let Some(status_hash) = target_address.clone().into_action_hash() else {
     return invalid(StatusValidationError::EntityStatusLinkTarget);
   };
   let record = must_get_valid_record(status_hash)?;
-  if record.entry().to_app_option::<Status>().ok().flatten().is_none() {
+  let Some(status) = record.entry().to_app_option::<Status>().ok().flatten() else {
     return invalid(StatusValidationError::EntityStatusLinkTarget);
-  }
+  };
   if record.action().author() != link_author {
     return invalid(StatusValidationError::EntityStatusLinkAuthor);
+  }
+  if base_address.clone().into_action_hash().as_ref() != status.entity.as_ref() {
+    return invalid(StatusValidationError::EntityStatusLinkBase);
   }
   Ok(ValidateCallbackResult::Valid)
 }
@@ -289,35 +338,48 @@ pub fn validate_delete_status(
   invalid(StatusValidationError::DeleteRefused)
 }
 
-/// Validates a `StatusUpdates` link creation by asserting both base and target resolve to
-/// valid `Status` entries. This ensures the update chain only links status-to-status.
+/// A `StatusUpdates` link runs from the root of a status chain to one of its revisions:
+/// the target is an `Update` whose chain reaches the base, written by the link's author.
+/// Readers follow these links to the latest status, so a link to a status outside the
+/// chain — someone else's accepted status, say — would be a forged approval.
 pub fn validate_create_link_status_updates(
-  _action: TypedAction<CreateLinkData>,
+  action: TypedAction<CreateLinkData>,
   base_address: AnyLinkableHash,
   target_address: AnyLinkableHash,
   _tag: LinkTag,
 ) -> ExternResult<ValidateCallbackResult> {
-  let action_hash = base_address
+  let base = base_address
     .into_action_hash()
     .ok_or(CommonError::ActionHashNotFound("status".to_string()))?;
-  let record = must_get_valid_record(action_hash)?;
+  let record = must_get_valid_record(base.clone())?;
   let _status: Status = record
     .entry()
     .to_app_option()
     .map_err(CommonError::Serialize)?
     .ok_or(CommonError::EntryNotFound("status".to_string()))?;
 
-  // Check the entry type for the given action hash
-  let action_hash = target_address
+  let target = target_address
     .into_action_hash()
     .ok_or(CommonError::ActionHashNotFound("status".to_string()))?;
-  let record = must_get_valid_record(action_hash)?;
+  let record = must_get_valid_record(target.clone())?;
   let _status: Status = record
     .entry()
     .to_app_option()
     .map_err(CommonError::Serialize)?
     .ok_or(CommonError::EntryNotFound("status".to_string()))?;
-
+  let ActionData::Update(update) = &record.action().data else {
+    return invalid(StatusValidationError::UpdatesLinkTarget);
+  };
+  match chain_root(&update.original_action_address)? {
+    Ok((root, _)) if root == base => {}
+    Ok(_) => {
+      return invalid(StatusValidationError::UpdatesLinkTarget)
+    }
+    Err(reason) => return invalid(reason),
+  }
+  if record.action().author() != action.author() {
+    return invalid(StatusValidationError::UpdatesLinkAuthor);
+  }
   Ok(ValidateCallbackResult::Valid)
 }
 

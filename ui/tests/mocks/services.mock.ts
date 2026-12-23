@@ -161,7 +161,8 @@ export const createMockRequestsServiceLayer = async (): Promise<
     getRequestsByTag: vi.fn().mockReturnValue(E.succeed([mockRecord])),
     getServiceTypesForRequest: vi.fn().mockReturnValue(E.succeed([])),
     getMediumsOfExchangeForRequest: vi.fn().mockReturnValue(E.succeed([])),
-    getRequestOrganization: vi.fn().mockReturnValue(E.succeed(null))
+    getRequestOrganization: vi.fn().mockReturnValue(E.succeed(null)),
+    getRequestCreator: vi.fn().mockReturnValue(E.succeed(createMockActionHash('creator')))
   };
 
   return Layer.succeed(RequestsServiceTag, mockRequestsService);

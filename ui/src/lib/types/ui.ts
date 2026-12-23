@@ -68,7 +68,10 @@ export type UIRequest = RequestInDHT & {
   /** Optional here because it arrives from a links fetch, not the entry. */
   service_type_hash?: ActionHash;
   medium_of_exchange_hashes?: ActionHash[];
+  /** The poster's key, set only when the record read is the original (#692). */
   authorPubKey?: Uint8Array; // For permission checking fallback
+  /** Who wrote the revision read: the poster, or a coordinator or moderator (#692). */
+  lastChangedBy?: Uint8Array;
   /**
    * Whether the listing's service types and mediums were actually read.
    *
@@ -94,6 +97,10 @@ export type UIOffer = OfferInDHT & {
   /** Optional here because it arrives from a links fetch, not the entry. */
   service_type_hash?: ActionHash;
   medium_of_exchange_hashes?: ActionHash[];
+  /** The poster's key, set only when the record read is the original (#692). */
+  authorPubKey?: Uint8Array;
+  /** Who wrote the revision read: the poster, or a coordinator or moderator (#692). */
+  lastChangedBy?: Uint8Array;
   /**
    * Whether the listing's service types and mediums were actually read.
    *

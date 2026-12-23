@@ -10,6 +10,7 @@ import {
   HolochainClientServiceLive
 } from '$lib/services/HolochainClientService.svelte';
 import { RequestsServiceTag, RequestsServiceLive } from '$lib/services/zomes/requests.service';
+import { listingAuthorship } from '$lib/utils/listing-authorship';
 import usersStore from '$lib/stores/users.store.svelte';
 import serviceTypesStore from '$lib/stores/serviceTypes.store.svelte';
 import {
@@ -159,7 +160,8 @@ const createUIRequest = createUIEntityFromRecord<RequestInDHT, UIRequest>(
       // links nobody has read yet.
       terms_load: additionalData?.termsLoad as 'ok' | 'failed' | undefined,
       // Field for permission checking fallback
-      authorPubKey
+      authorPubKey,
+      lastChangedBy: additionalData?.lastChangedBy as Uint8Array | undefined
     };
   }
 );
@@ -173,14 +175,11 @@ const processRecord = (
   requestsService: RequestsService
 ): E.Effect<UIRequest, RequestError, never> => {
   const requestHash = record.signed_action.hashed.hash;
-  const authorPubKey = record.signed_action.hashed.content.header.author;
 
   return pipe(
     E.all({
-      userProfile: pipe(
-        usersStore.getUserByAgentPubKey(authorPubKey),
-        E.catchAll(() => E.succeed(null))
-      ),
+      // Who posted it and who last changed it: never the last editor as creator (#692).
+      authorship: listingAuthorship(record, requestsService.getRequestCreator),
       serviceTypeHashes: pipe(
         serviceTypesStore.getServiceTypesForEntity({
           original_action_hash: actionHashToSchemaType(requestHash),
@@ -207,21 +206,22 @@ const processRecord = (
         E.orElse(() => E.succeed(null))
       )
     }),
-    E.flatMap(({ userProfile, serviceTypeHashes, mediumOfExchangeHashes, organization }) =>
+    E.flatMap(({ authorship, serviceTypeHashes, mediumOfExchangeHashes, organization }) =>
       E.succeed({
-        userProfile: userProfile,
+        authorship,
         serviceTypeHashes,
         mediumOfExchangeHashes,
         organization
       })
     ),
-    E.flatMap(({ userProfile, serviceTypeHashes, mediumOfExchangeHashes, organization }) => {
+    E.flatMap(({ authorship, serviceTypeHashes, mediumOfExchangeHashes, organization }) => {
       const additionalData = {
         termsLoad: serviceTypeHashes.ok && mediumOfExchangeHashes.ok ? 'ok' : 'failed',
         serviceTypeHashes: serviceTypeHashes.hashes,
         mediumOfExchangeHashes: mediumOfExchangeHashes.hashes,
-        creator: userProfile?.original_action_hash, // Only set if user profile exists
-        authorPubKey, // Keep AgentPubKey separately for fallback comparison
+        creator: authorship.creator,
+        authorPubKey: authorship.authorPubKey, // only for an original record (#692)
+        lastChangedBy: authorship.lastChangedBy,
         organization: organization ?? undefined
       };
 

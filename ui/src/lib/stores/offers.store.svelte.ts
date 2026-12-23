@@ -10,6 +10,7 @@ import {
 import type { UIOffer } from '$lib/types/ui';
 import type { OfferInDHT, OfferInput } from '$lib/types/holochain';
 import { actionHashToSchemaType } from '$lib/utils/type-bridges';
+import { listingAuthorship } from '$lib/utils/listing-authorship';
 import usersStore from '$lib/stores/users.store.svelte';
 import serviceTypesStore from '$lib/stores/serviceTypes.store.svelte';
 
@@ -130,7 +131,7 @@ const createUIOffer = createUIEntityFromRecord<OfferInDHT, UIOffer>(
     const serviceTypeHashes = (additionalData?.serviceTypeHashes as ActionHash[]) || [];
     const mediumOfExchangeHashes = (additionalData?.mediumOfExchangeHashes as ActionHash[]) || [];
     const creator = additionalData?.creator as ActionHash; // Only ActionHash, no fallback
-    const authorPubKey = additionalData?.authorPubKey;
+    const authorPubKey = additionalData?.authorPubKey as Uint8Array | undefined;
     const organization = additionalData?.organization as ActionHash;
 
     return {
@@ -148,7 +149,8 @@ const createUIOffer = createUIEntityFromRecord<OfferInDHT, UIOffer>(
       // links nobody has read yet.
       terms_load: additionalData?.termsLoad as 'ok' | 'failed' | undefined,
       // Temporary field for permission checking fallback
-      authorPubKey
+      authorPubKey,
+      lastChangedBy: additionalData?.lastChangedBy as Uint8Array | undefined
     };
   }
 );
@@ -162,14 +164,11 @@ const createEnhancedUIOffer = (
   offersService: OffersService
 ): E.Effect<UIOffer, OfferError> => {
   const offerHash = record.signed_action.hashed.hash;
-  const authorPubKey = record.signed_action.hashed.content.header.author;
 
   return pipe(
     E.all({
-      userProfile: pipe(
-        usersStore.getUserByAgentPubKey(authorPubKey),
-        E.catchAll(() => E.succeed(null))
-      ),
+      // Who posted it and who last changed it: never the last editor as creator (#692).
+      authorship: listingAuthorship(record, offersService.getOfferCreator),
       serviceTypeHashes: pipe(
         serviceTypesStore.getServiceTypesForEntity({
           original_action_hash: actionHashToSchemaType(offerHash),
@@ -196,13 +195,14 @@ const createEnhancedUIOffer = (
         E.orElse(() => E.succeed(null))
       )
     }),
-    E.flatMap(({ userProfile, serviceTypeHashes, mediumOfExchangeHashes, organization }) => {
+    E.flatMap(({ authorship, serviceTypeHashes, mediumOfExchangeHashes, organization }) => {
       const additionalData = {
         termsLoad: serviceTypeHashes.ok && mediumOfExchangeHashes.ok ? 'ok' : 'failed',
         serviceTypeHashes: serviceTypeHashes.hashes,
         mediumOfExchangeHashes: mediumOfExchangeHashes.hashes,
-        creator: userProfile?.original_action_hash, // Only set if user profile exists
-        authorPubKey, // Keep AgentPubKey separately for fallback comparison
+        creator: authorship.creator,
+        authorPubKey: authorship.authorPubKey, // only for an original record (#692)
+        lastChangedBy: authorship.lastChangedBy,
         organization: organization ?? undefined
       };
 

@@ -516,8 +516,8 @@ Service Types follow a three-state validation workflow managed through path anch
 
 - ~~`get_service_types_by_tag()`~~: removed with the tag system (see `documentation/technical-specs/zomes/service_types.md`)
 - ~~`get_service_types_by_tags()`~~: removed with the tag system
-- ~~`get_all_unique_tags()`~~: removed with the tag system
-- ~~`search_tags_by_prefix()`~~: removed with the tag system
+- ~~`get_all_unique_tags()`~~: no zome has it; the tag system was removed
+- ~~`search_tags_by_prefix()`~~: no zome has it; the tag system was removed
 
 #### Tag Management Features
 

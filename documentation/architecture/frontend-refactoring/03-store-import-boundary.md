@@ -14,6 +14,8 @@ hrea.store.svelte.ts:9            -> users.store.svelte
 messaging.store.svelte.ts:53,55,56,57 -> users, exchanges, requests, offers (.store.svelte)
 ```
 
+**Update:** #673 and #675 removed both cycles by cutting `users -> administration` and `organizations -> administration`; 11 imports remain. The list above and the graph below show the state before them.
+
 That is **two** cycles, not one, and the new `hrea` and `messaging` edges add none: nothing imports `messaging`, and `hrea` only reads `users`:
 
 ```mermaid

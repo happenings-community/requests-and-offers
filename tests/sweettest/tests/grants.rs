@@ -433,6 +433,7 @@ struct StatusShapedLikeARevocation {
     reason: Option<String>,
     suspended_until: Option<i64>,
     grant: Option<ActionHash>,
+    entity: Option<ActionHash>,
     authority: ActionHash,
 }
 holochain_serialized_bytes::holochain_serial!(StatusShapedLikeARevocation);
@@ -2194,7 +2195,7 @@ async fn a_member_who_is_not_accepted_hears_only_from_administrators() {
 async fn a_revocation_link_points_at_a_real_revocation() {
     let (conductors, cells, mallory) = setup_agents_and_a_forger(1, true).await;
     let alice = &cells[0];
-    everyone_accepted(&conductors, &[alice, &mallory]).await;
+    let users = everyone_accepted(&conductors, &[alice, &mallory]).await;
     let administration = zome_index(&conductors[1], &mallory, "administration_integrity").await;
 
     let alices_admin = admin_grant_of(&conductors[0], alice, alice.agent_pubkey())
@@ -2212,6 +2213,9 @@ async fn a_revocation_link_points_at_a_real_revocation() {
             reason: Some("not a revocation".to_string()),
             suspended_until: None,
             grant: Some(alices_admin.clone()),
+            // A status names the entity it is for (#688), here Mallory's own profile,
+            // so the status rules pass and the revocation link rule is the one met.
+            entity: Some(users[1].clone()),
             authority: alices_admin.clone(),
         },
     )

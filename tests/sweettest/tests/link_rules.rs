@@ -24,8 +24,10 @@ async fn user_of(conductor: &SweetConductor, cell: &SweetCell) -> ActionHash {
     links[0].target.clone().into_action_hash().unwrap()
 }
 
-/// Everyone creates a profile; Alice, the progenitor, is the administrator
-/// and accepts everyone. Returns each agent's user hash in conductor order.
+/// Everyone creates a profile; Alice, the first real agent, is the
+/// administrator (the progenitor, or, with no key, the first user who claims the
+/// seat, #600) and accepts everyone. Returns each agent's user hash in conductor
+/// order.
 async fn everyone_accepted(conductors: &SweetConductorBatch, cells: &[&SweetCell]) -> Vec<ActionHash> {
     for (i, cell) in cells.iter().enumerate() {
         conductors[i]
@@ -35,6 +37,9 @@ async fn everyone_accepted(conductors: &SweetConductorBatch, cells: &[&SweetCell
                 sample_user(format!("Agent {i}")),
             )
             .await;
+        if i == 0 {
+            claim_first_administrator_if_open(&conductors[0], cell).await;
+        }
     }
     await_consistency_s(15, cells.iter().copied()).await.unwrap();
     let mut users = Vec::new();

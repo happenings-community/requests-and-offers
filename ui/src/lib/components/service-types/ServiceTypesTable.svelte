@@ -34,7 +34,7 @@
   }: Props = $props();
 
   // Initialize sorting functionality if enabled
-  const sorting = enableSorting ? useServiceTypeSorting('type', 'asc') : undefined;
+  const sorting = enableSorting ? useServiceTypeSorting('name', 'asc') : undefined;
 
   // Sort the filtered service types if sorting is enabled
   const sortedServiceTypes = $derived(
@@ -153,26 +153,6 @@
                 >Description</th
               >
               <th
-                class="bg-surface-100-800-token text-surface-900-50-token px-4 py-3 text-left font-medium"
-              >
-                {#if sorting}
-                  <button
-                    class="flex items-center space-x-1 transition-colors hover:text-primary-500 {sorting.isSortedBy(
-                      'type'
-                    )
-                      ? 'font-semibold text-primary-400'
-                      : ''}"
-                    onclick={() => handleSort('type')}
-                    title="Sort by Type"
-                  >
-                    <span>Type</span>
-                    <span class="text-xs">{sorting.getSortIcon('type')}</span>
-                  </button>
-                {:else}
-                  Type
-                {/if}
-              </th>
-              <th
                 class="bg-surface-100-800-token text-surface-900-50-token hidden px-4 py-3 text-left font-medium md:table-cell"
               >
                 {#if sorting}
@@ -230,6 +210,14 @@
                   >
                     {serviceType.name}
                   </button>
+                  <span
+                    class="badge variant-soft-{serviceType.technical
+                      ? 'primary'
+                      : 'secondary'} ml-2 align-middle text-xs font-normal"
+                    data-testid="service-type-kind"
+                  >
+                    {serviceType.technical ? 'Technical' : 'Non-Technical'}
+                  </span>
                 </td>
                 <td
                   class="border-surface-200-700-token hidden max-w-xs border-t px-4 py-3 sm:table-cell md:max-w-xs"
@@ -240,13 +228,6 @@
                   >
                     {serviceType.description}
                   </p>
-                </td>
-                <td class="border-surface-200-700-token border-t px-4 py-3 text-sm">
-                  <span
-                    class="badge variant-soft-{serviceType.technical ? 'primary' : 'secondary'}"
-                  >
-                    {serviceType.technical ? 'Technical' : 'Non-Technical'}
-                  </span>
                 </td>
                 <td
                   class="border-surface-200-700-token hidden border-t px-4 py-3 text-sm text-surface-600 dark:text-surface-400 md:table-cell"

@@ -13,13 +13,14 @@
   import type { ConfirmModalMeta } from '$lib/types/ui';
   import type { MyListing } from '$lib/utils/my-listings';
   import { paths } from '$lib/paths';
+  import { EXCHANGE_STRINGS as S } from '$lib/strings/exchanges.strings';
   import { getFirstContact } from '$lib/extensions/first-contact';
 
   /**
    * One of my listings, as the design system's managed listing card (#344):
    * type, status and how it is delivered; title and description; service
    * types; View, Edit, Archive and Delete. The "N interested" chip opens the
-   * card to show who is interested, with Send a proposal or where the exchange
+   * card to show who is interested, with Create a proposal or where the exchange
    * on their interest stands.
    */
   let { item, onChanged }: { item: MyListing; onChanged: () => void } = $props();
@@ -175,13 +176,13 @@
               <FirstContact
                 kind="proposal"
                 href={interest.hrefFor(person)}
-                label="Send a proposal"
+                label={S.listing.makeProposal}
                 name={who?.name}
                 classes="variant-filled-primary btn btn-sm ml-auto"
               />
             {:else}
               <a class="variant-filled-primary btn btn-sm ml-auto" href={interest.hrefFor(person)}
-                >Send a proposal</a
+                >{S.listing.makeProposal}</a
               >
             {/if}
           {/if}

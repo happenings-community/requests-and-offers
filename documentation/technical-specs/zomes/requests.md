@@ -214,7 +214,7 @@ pub fn update_request(input: UpdateRequestInput) -> ExternResult<Record>
 
 Updates an existing request with new data.
 
-During an update, the `requests_coordinator` zome replaces the `RequestToServiceType` link with one to `input.service_type_hash`, which must name an approved `ServiceType`.
+During an update, the request's service type stays as it is: `input.service_type_hash` must equal the one the request already names, or the `requests_coordinator` zome refuses the update ("A request's service type cannot change; publish a new listing for a different one"). Validation holds it fixed too (#257).
 
 **Parameters:**
 
@@ -222,7 +222,7 @@ During an update, the `requests_coordinator` zome replaces the `RequestToService
   - `original_action_hash`: The original action hash
   - `previous_action_hash`: The most recent action hash
   - `updated_request`: The updated request data
-  - `service_type_hash`: The one approved service type the request names after the update
+  - `service_type_hash`: The request's one service type, unchanged; a different hash is refused
 
 **Returns:**
 
@@ -437,7 +437,7 @@ Retrieves the organization associated with a request, if any.
 
 - Title must be between 3 and 50 characters.
 - Description must be between 10 and 1000 characters. Supports markdown formatting (rendered on frontend with `marked` + `DOMPurify`).
-- Exactly one service type, `service_type_hash`, which must be approved. This holds by convention for now: the coordinator and the form require it, but integrity validation does not check it yet. Enforcing it in validation is tracked in #257 and lands with the Holochain 0.7 migration.
+- Exactly one service type, `service_type_hash`, on the entry itself, which the coordinator fills in. Validation (`utils::listings`, #257) requires it on a create, requires it to name a `ServiceType` record, and holds it unchanged on every update. The links between a request and its service type must match it, in both directions (`service_types_integrity`). Beside it, `service_type_approval` names the `ServiceTypeStatus` entry that approved the type, which the coordinator fills in from the type's current decision. Validation requires it on a create, reads it with `must_get_valid_record`, and checks that it decides this very service type and that its decision is `Approved`; an update carries the same approval. The limit that remains: a type approved and later retired can still be named by its old approval, since that decision stays a valid record. Honest clients refuse a retired type at the coordinator.
 - Links array must be present (can be empty).
 - **Timeframe, estimate and amount** (#380). A timeframe is a preset or a window of dates. A preset is a turnaround counted from agreeing (its due date is set when the exchange is accepted, however old the listing); a window is calendar dates, and its `start` and `end` are instants, not days: a form that offers a date (part 2 of #370) stores the end of the chosen day in the author's time zone. A window must end after the action that writes it, within 365 days of it, and must not start after it ends. An update that leaves the timeframe as it was is not checked again, so a listing whose window has passed can still be edited; one that changes it is. `time_estimate_hours` is an exact decimal string, checked by `decimal_problem`, and zero is allowed: it is an estimate of the task, not a quantity, and is never exchanged. `amount`, when present, is a quantity: a decimal above zero (`AmountNotPositive`), with a unit (`AmountWithoutUnit`), which is the name of a medium of exchange, as on an agreement; a proposal carries it only when it is in the medium chosen. The rules are in `utils::listing_rules`; the window is checked before the grant, so a refusal names the field.
 - **Grant** (#378). A request carries, in its `grant` field, the grant it rests on, held by its author. Posting one needs a member grant, which acceptance issues. Changing one needs its creator, who carries no grant, or an admin grant. The rule runs on the entry op, the record op and the op an update's original receives. The coordinator sets the field; it is never taken from the client. A tombstone carries no grant and is not checked by validation (see `documentation/architecture/validation.md`).

@@ -4,6 +4,7 @@ pub mod errors;
 pub mod grants;
 pub mod links;
 pub mod listing_rules;
+pub mod listings;
 pub mod types;
 /// Host-only helpers for calling an integrity zome's `validate` with one op.
 #[cfg(not(target_arch = "wasm32"))]

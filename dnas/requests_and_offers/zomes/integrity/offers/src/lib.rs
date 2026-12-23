@@ -1,5 +1,6 @@
 use hdi::prelude::*;
 use utils::errors::{invalid, CommonValidationError};
+use utils::listings::check_listing_service_type;
 
 mod links;
 mod offer;
@@ -40,9 +41,11 @@ pub fn genesis_self_check(_data: GenesisSelfCheckData) -> ExternResult<ValidateC
 /// the record.
 ///
 /// `update` is the action an update updates, `None` for a create: the grant
-/// rule needs it to find the offer's creator, and the timeframe rule to see
-/// whether the window changed. `at` is the writing action's own timestamp.
-/// Field rules run first, then the timeframe, then the grant.
+/// rule needs it to find the offer's creator, the timeframe rule to see
+/// whether the window changed, and the service type rule to find the revision
+/// whose type this one must keep. `at` is the writing action's own timestamp.
+/// Field rules run first, then the timeframe, then the grant, then the service
+/// type (#257).
 fn validate_entry(
   app_entry: EntryTypes,
   author: &AgentPubKey,
@@ -53,14 +56,21 @@ fn validate_entry(
     EntryTypes::Offer(offer) => {
       let grant = offer.grant.clone();
       let timeframe = offer.timeframe.clone();
+      let service_type_hash = offer.service_type_hash.clone();
+      let service_type_approval = offer.service_type_approval.clone();
       match validate_offer(offer)? {
         ValidateCallbackResult::Valid => {}
         other => return Ok(other),
       }
       match validate_offer_timeframe(&timeframe, at, update)? {
-        ValidateCallbackResult::Valid => validate_offer_grant(&grant, author, update),
-        other => Ok(other),
+        ValidateCallbackResult::Valid => {}
+        other => return Ok(other),
       }
+      match validate_offer_grant(&grant, author, update)? {
+        ValidateCallbackResult::Valid => {}
+        other => return Ok(other),
+      }
+      check_listing_service_type(&service_type_hash, &service_type_approval, update, "offer")
     }
   }
 }
@@ -224,6 +234,8 @@ mod record_op_tests {
       amount: None,
       status: ListingStatus::Active,
       grant: None,
+      service_type_hash: None,
+      service_type_approval: None,
     }
     .try_into()
     .unwrap()
@@ -288,6 +300,10 @@ mod record_op_tests {
       amount,
       status: ListingStatus::Active,
       grant: None,
+      // Every listing names its one service type and its approval (#257); the update
+      // cases keep both.
+      service_type_hash: Some(ActionHash::from_raw_36(vec![7; 36])),
+      service_type_approval: Some(ActionHash::from_raw_36(vec![8; 36])),
     }
   }
 

@@ -6,7 +6,7 @@ SvelteKit frontend for the Requests & Offers Holochain application, built with a
 
 ### Technology Stack
 
-- **SvelteKit 2.16.1** with **Svelte 5.19.2** (Runes)
+- **SvelteKit 2.70.4** with **Svelte 5.61.1** (Runes)
 - **Effect-TS 3.14.18** for functional programming
 - **TailwindCSS + SkeletonUI** for styling
 - **Vite** for build tooling

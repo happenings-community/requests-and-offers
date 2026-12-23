@@ -18,7 +18,7 @@
 - **Holochain**: Core technology for building the application, ensuring local-first and peer-to-peer network
   capabilities.
 - **SvelteKit**: Utilized for the guest/front-end, providing a modern and efficient framework for web development.
-  - **Version**: Using Svelte 5.19.2 with SvelteKit 2.27.0
+  - **Version**: Using Svelte 5.61.1 with SvelteKit 2.70.4
   - **Svelte 5 Runes**: Advanced reactivity system with `$state`, `$derived`, and `$effect` for fine-grained reactivity
   - **Skeleton UI**: A component library for building user interfaces with SvelteKit and Tailwind (using
     @skeletonlabs/skeleton 2.7.0).

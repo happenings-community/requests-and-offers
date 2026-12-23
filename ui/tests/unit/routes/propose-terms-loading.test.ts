@@ -29,12 +29,12 @@ function guardAbove(text: string): string {
 
 describe('the propose page tells loading apart from empty', () => {
   /**
-   * **To make this go red:** drop the `termsLoad === 'ready'` guard from the gift
-   * message. It shows again while the mediums are loading, which is the state in which
-   * Send would have turned a swap into a gift.
+   * **To make this go red:** drop the `termsLoad === 'ready'` guard from the no-medium
+   * message. It shows again while the mediums are loading, telling a member that a
+   * listing which does name mediums can't be proposed from.
    */
-  it('the gift message waits until the mediums are known', () => {
-    expect(guardAbove('so this is a gift: nothing is expected in')).toContain(
+  it('the no-medium message waits until the mediums are known', () => {
+    expect(guardAbove('This listing names no medium of exchange')).toContain(
       "termsLoad === 'ready'"
     );
   });

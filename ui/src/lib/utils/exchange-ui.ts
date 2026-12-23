@@ -277,10 +277,9 @@ export function latestOnInterest(
   const key = interest.toString();
   return exchanges
     .filter((e) => e.agreement.interest.toString() === key)
-    .reduce<UIExchange | undefined>(
-      (newest, e) => (!newest || e.created_at > newest.created_at ? e : newest),
-      undefined
-    );
+    .reduce<
+      UIExchange | undefined
+    >((newest, e) => (!newest || e.created_at > newest.created_at ? e : newest), undefined);
 }
 
 export type Turn = 'you' | 'them' | 'none';
@@ -396,6 +395,7 @@ export function reciprocalTermFor(input: {
     };
   }
 
-  // No medium at all, or Free/Pay it Forward: nothing is expected back.
+  // Free/Pay it Forward, or another base medium: nothing is expected back. The page never
+  // sends an empty medium (validation refuses one), so this is the gift's shape only.
   return { direction: 'Receive', resource_conforms_to: '', resource_kind: 'Gift', quantity: null };
 }

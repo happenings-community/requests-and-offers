@@ -431,6 +431,30 @@ pub enum RevisionProblem {
 
   #[error("service type approval cannot change on an update")]
   ApprovalChanged,
+
+  #[error("mediums of exchange cannot change; publish a new listing for different ones")]
+  MediumsChanged,
+
+  #[error("medium of exchange approvals cannot change on an update")]
+  MediumApprovalsChanged,
+}
+
+/// What is wrong with the list of mediums of exchange a listing names
+/// (`utils::listings::check_medium_list`). Not a reason on its own:
+/// [`ListingValidationError::Mediums`] names the listing before it.
+#[derive(Debug, Error, Clone, PartialEq, Eq)]
+pub enum MediumsProblem {
+  #[error("names at least one medium of exchange")]
+  NoneNamed,
+
+  #[error("names at most {0} mediums of exchange")]
+  TooMany(usize),
+
+  #[error("must name one approval for each medium of exchange, in the same order")]
+  ApprovalsDoNotMatch,
+
+  #[error("names each medium of exchange once")]
+  Repeated,
 }
 
 validation_reasons!(
@@ -999,6 +1023,22 @@ pub enum ListingValidationError {
 
   #[error("A listing that names no service type cannot be linked to one")]
   LinkedButNamesNone,
+
+  /// The shape of a listing's mediums of exchange (#234).
+  #[error("{listing} {problem}")]
+  Mediums { listing: String, problem: MediumsProblem },
+
+  #[error("{0}'s medium of exchange must be the original record of a medium of exchange")]
+  MediumNotAnOriginal(String),
+
+  #[error("A listing's medium of exchange link must name the {0} by action hash")]
+  MediumLinkEndNotAnAction(String),
+
+  #[error("A listing's medium of exchange link must join a listing of that kind")]
+  MediumLinkJoinsAnotherKind,
+
+  #[error("A listing may be linked only to a medium of exchange its entry names")]
+  LinkedToAnotherMedium,
 }
 
 /// Every validation reason keeps the exact text it had when each zome built
@@ -1660,6 +1700,39 @@ mod validation_reason_tests {
     reads(revision(RevisionProblem::NoServiceTypeBefore), "An offer's previous revision names no service type");
     reads(revision(RevisionProblem::NoApprovalBefore), "An offer's previous revision names no service type approval");
     reads(revision(RevisionProblem::ApprovalChanged), "An offer's service type approval cannot change on an update");
+    reads(
+      revision(RevisionProblem::MediumsChanged),
+      "An offer's mediums of exchange cannot change; publish a new listing for different ones",
+    );
+    reads(
+      revision(RevisionProblem::MediumApprovalsChanged),
+      "An offer's medium of exchange approvals cannot change on an update",
+    );
+    // A listing's mediums of exchange and their approvals (#234).
+    let mediums = |problem: MediumsProblem| ListingValidationError::Mediums { listing: "A request".into(), problem };
+    reads(mediums(MediumsProblem::TooMany(8)), "A request names at most 8 mediums of exchange");
+    reads(
+      mediums(MediumsProblem::ApprovalsDoNotMatch),
+      "A request must name one approval for each medium of exchange, in the same order",
+    );
+    reads(mediums(MediumsProblem::Repeated), "A request names each medium of exchange once");
+    reads(mediums(MediumsProblem::NoneNamed), "A request names at least one medium of exchange");
+    reads(
+      ListingValidationError::MediumNotAnOriginal("An offer".into()),
+      "An offer's medium of exchange must be the original record of a medium of exchange",
+    );
+    reads(
+      ListingValidationError::MediumLinkEndNotAnAction("medium".into()),
+      "A listing's medium of exchange link must name the medium by action hash",
+    );
+    reads(
+      ListingValidationError::MediumLinkJoinsAnotherKind,
+      "A listing's medium of exchange link must join a listing of that kind",
+    );
+    reads(
+      ListingValidationError::LinkedToAnotherMedium,
+      "A listing may be linked only to a medium of exchange its entry names",
+    );
     reads(
       ListingValidationError::LinkEndNotAnAction("listing".into()),
       "A listing's service type link must name the listing by action hash",

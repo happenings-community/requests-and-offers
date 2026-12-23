@@ -397,29 +397,24 @@ describe('exchange-ui', () => {
 
 describe('reciprocalTermFor', () => {
   /**
-   * **A listing that names no medium is still proposable** (Sam, 4 October). Refusing one
-   * invented a rule the data does not have, and it blocked the simplest exchange there
-   * is: someone offering to help for nothing.
+   * **A gift is Free/Pay it Forward** (Sam, 20 December). Every proposal names a medium,
+   * since validation refuses an agreement without one, so the gift is that medium's
+   * shape rather than the absence of a medium (the 4 October rule this replaces).
    *
-   * **To make this go red:** return a `Tbd` term for the empty medium, as the page did
-   * before, or put `!!medium` back in `canSubmit` on the propose page.
+   * **To make this go red:** return a `Tbd` term for Free/Pay it Forward, or a quantity.
    */
-  it('makes a listing with no medium a gift, not a blocked proposal', () => {
-    const term = reciprocalTermFor({ medium: '', isCurrency: false, returnService: '' });
-    expect(term.resource_kind).toBe('Gift');
-    expect(term.resource_conforms_to).toBe('');
-    expect(term.quantity).toBeNull();
-    expect(term.direction).toBe('Receive');
-  });
-
-  it('gives Free/Pay it Forward the same shape, since both mean nothing comes back', () => {
-    const noMedium = reciprocalTermFor({ medium: '', isCurrency: false, returnService: '' });
-    const free = reciprocalTermFor({
+  it('makes Free/Pay it Forward a gift: nothing comes back', () => {
+    const term = reciprocalTermFor({
       medium: 'Free/Pay it Forward',
       isCurrency: false,
       returnService: ''
     });
-    expect(free).toEqual(noMedium);
+    expect(term).toEqual({
+      direction: 'Receive',
+      resource_conforms_to: '',
+      resource_kind: 'Gift',
+      quantity: null
+    });
   });
 
   it('carries a currency medium with no amount, because no listing publishes one', () => {

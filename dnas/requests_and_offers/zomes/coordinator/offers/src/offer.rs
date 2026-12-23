@@ -738,7 +738,9 @@ pub fn get_my_listings(user_hash: ActionHash) -> ExternResult<Vec<Record>> {
 /// A target counts only when it is its listing's latest revision: that keeps one entry per
 /// listing and drops the stale type. An archive writes a revision with no service type link,
 /// so an archived listing has no current target; the status check says so explicitly.
-/// A target whose chain cannot be read is skipped, as the active list does (#233).
+/// A listing whose update links cannot be read is skipped and logged. A target whose root is
+/// not reachable yet counts as its own root, so a stale active revision can show until gossip
+/// brings the root.
 #[hdk_extern]
 pub fn get_listed_offers(targets: Vec<ActionHash>) -> ExternResult<Vec<Record>> {
   let mut seen = std::collections::HashSet::new();
@@ -748,8 +750,8 @@ pub fn get_listed_offers(targets: Vec<ActionHash>) -> ExternResult<Vec<Record>> 
     .into_iter()
     .filter(|target| seen.insert(target.clone()))
     .filter(|target| {
-      // One chain read and one update-links read per listing, however many of its
-      // revisions the type links to; `None` records a chain that could not be read.
+      // The update links are read once per listing; the walk back to the root is repeated for
+      // each linked revision. `None` records update links that could not be read.
       let root = resolve_chain_root(target.clone());
       latest_by_root
         .entry(root.clone())

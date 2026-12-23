@@ -516,15 +516,15 @@ Service Types follow a three-state validation workflow managed through path anch
 
 - ~~`get_service_types_by_tag()`~~: removed with the tag system (see `documentation/technical-specs/zomes/service_types.md`)
 - ~~`get_service_types_by_tags()`~~: removed with the tag system
-- **`get_all_unique_tags()`**: List all tags currently associated with approved service types
-- **`search_tags_by_prefix()`**: Real-time tag suggestions with prefix matching for autocomplete
+- ~~`get_all_unique_tags()`~~: removed with the tag system
+- ~~`search_tags_by_prefix()`~~: removed with the tag system
 
 #### Tag Management Features
 
 - **Dynamic Tag Creation**: Tags are created when service types are approved, automatically indexed
 - **Automatic Cleanup**: Tag links removed when service types are rejected or deleted
 - **Orphan Detection**: Automatic removal of tags no longer associated with any approved service types
-- **Cross-Entity Discovery**: Find requests and offers through service type tag relationships
+- ~~**Cross-Entity Discovery**: Find requests and offers through service type tag relationships~~: removed with the tag system
 - **Tag Statistics**: Usage analytics and popularity metrics for tag cloud weighting
 
 ### 4.3 User Workflow

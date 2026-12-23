@@ -354,7 +354,7 @@ Turns the link targets of a service type into the requests it lists. `get_reques
 
 **Returns:**
 
-- `Vec<Record>`: One record per request, its latest revision, and only while its status is active. A target counts only when it is its request's latest revision; archived requests have no current target and are left out. The chain root and the update links are read once per request, however many of its revisions are linked. A target whose chain cannot be read is skipped and logged
+- `Vec<Record>`: One record per request, its latest revision, and only while its status is active. A target counts only when it is its request's latest revision; archived requests have no current target and are left out. The update links are read once per request; the walk back to the chain root is repeated for each linked revision. A request whose update links cannot be read is skipped and logged. A target whose root is not reachable yet counts as its own root, so a stale active revision can show until gossip brings the root
 
 ### Get Organization Requests
 

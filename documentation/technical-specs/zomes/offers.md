@@ -342,7 +342,7 @@ Turns the link targets of a service type into the offers it lists. `get_offers_f
 
 **Returns:**
 
-- `Vec<Record>`: One record per offer, its latest revision, and only while its status is active. A target counts only when it is its offer's latest revision; archived offers have no current target and are left out. The chain root and the update links are read once per offer, however many of its revisions are linked. A target whose chain cannot be read is skipped and logged
+- `Vec<Record>`: One record per offer, its latest revision, and only while its status is active. A target counts only when it is its offer's latest revision; archived offers have no current target and are left out. The update links are read once per offer; the walk back to the chain root is repeated for each linked revision. A offer whose update links cannot be read is skipped and logged. A target whose root is not reachable yet counts as its own root, so a stale active revision can show until gossip brings the root
 
 ### Get Organization Offers
 

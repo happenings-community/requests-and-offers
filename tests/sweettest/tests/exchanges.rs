@@ -76,14 +76,17 @@ fn gift_term() -> Value {
     })
 }
 
-fn agreement_input(listing: &ActionHash, interest: &ActionHash) -> Value {
+/// A gift on an offer, under the listing's Free/Pay it Forward (`fpf`): the agreement
+/// names a medium its listing names (#234).
+fn agreement_input(listing: &ActionHash, interest: &ActionHash, fpf: &ActionHash) -> Value {
     json!({
         "listing": listing,
         "listing_type": "Offer",
         "interest": interest,
         "primary": service_term("Provide", "Web design"),
         "reciprocal": gift_term(),
-        "medium": "Pay it forward",
+        "medium": "Free/Pay it Forward",
+        "medium_hash": fpf,
         "terms": "Two hours of design review over a call, agreed by phone.",
         "delivery_timeframe": { "Preset": "WithinTwoWeeks" }
     })
@@ -94,8 +97,8 @@ fn status_of(exchange: &Exchange) -> &str {
 }
 
 /// Alice (progenitor, admin) creates an offer; both users accepted.
-/// Returns (conductors, alice, bob, offer_hash).
-async fn setup_with_offer() -> (SweetConductorBatch, SweetCell, SweetCell, ActionHash) {
+/// Returns (conductors, alice, bob, offer_hash, fpf), `fpf` being the offer's medium.
+async fn setup_with_offer() -> (SweetConductorBatch, SweetCell, SweetCell, ActionHash, ActionHash) {
     let (conductors, alice, bob) = setup_two_agents_with_alice_as_progenitor().await;
 
     conductors[0]
@@ -136,12 +139,12 @@ async fn setup_with_offer() -> (SweetConductorBatch, SweetCell, SweetCell, Actio
     let offer_hash = offer.signed_action.hashed.hash.clone();
     await_consistency_s(15, [&alice, &bob]).await.unwrap();
 
-    (conductors, alice, bob, offer_hash)
+    (conductors, alice, bob, offer_hash, fpf)
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn exchange_lifecycle_from_interest_to_reviewed() {
-    let (conductors, alice, bob, offer_hash) = setup_with_offer().await;
+    let (conductors, alice, bob, offer_hash, fpf) = setup_with_offer().await;
 
     // Bob marks interest; Alice sees it on her listing.
     let interest: Record = conductors[1]
@@ -161,7 +164,7 @@ async fn exchange_lifecycle_from_interest_to_reviewed() {
 
     // They talk off-app. Bob writes it up: either party may.
     let agreement: Record = conductors[1]
-        .call(&bob.zome("exchanges"), "create_agreement", agreement_input(&offer_hash, &interest_hash))
+        .call(&bob.zome("exchanges"), "create_agreement", agreement_input(&offer_hash, &interest_hash, &fpf))
         .await;
     let agreement_hash = agreement.signed_action.hashed.hash.clone();
     await_consistency_s(15, [&alice, &bob]).await.unwrap();
@@ -234,7 +237,7 @@ async fn exchange_lifecycle_from_interest_to_reviewed() {
 /// whichever side that is - not only the provider.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_receiver_may_mark_done_first() {
-    let (conductors, alice, bob, offer_hash) = setup_with_offer().await;
+    let (conductors, alice, bob, offer_hash, fpf) = setup_with_offer().await;
 
     let interest: Record = conductors[1]
         .call(
@@ -247,7 +250,7 @@ async fn the_receiver_may_mark_done_first() {
     await_consistency_s(15, [&alice, &bob]).await.unwrap();
 
     let agreement: Record = conductors[1]
-        .call(&bob.zome("exchanges"), "create_agreement", agreement_input(&offer_hash, &interest_hash))
+        .call(&bob.zome("exchanges"), "create_agreement", agreement_input(&offer_hash, &interest_hash, &fpf))
         .await;
     let agreement_hash = agreement.signed_action.hashed.hash.clone();
     await_consistency_s(15, [&alice, &bob]).await.unwrap();
@@ -291,7 +294,7 @@ async fn the_receiver_may_mark_done_first() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn agreement_declined_by_the_counterparty() {
-    let (conductors, alice, bob, offer_hash) = setup_with_offer().await;
+    let (conductors, alice, bob, offer_hash, fpf) = setup_with_offer().await;
 
     let interest: Record = conductors[1]
         .call(&bob.zome("exchanges"), "create_interest", json!({ "listing": offer_hash, "listing_type": "Offer" }))
@@ -301,7 +304,7 @@ async fn agreement_declined_by_the_counterparty() {
 
     // Alice writes it up this time; Bob is the counterparty and declines.
     let agreement: Record = conductors[0]
-        .call(&alice.zome("exchanges"), "create_agreement", agreement_input(&offer_hash, &interest_hash))
+        .call(&alice.zome("exchanges"), "create_agreement", agreement_input(&offer_hash, &interest_hash, &fpf))
         .await;
     let agreement_hash = agreement.signed_action.hashed.hash.clone();
     await_consistency_s(15, [&alice, &bob]).await.unwrap();
@@ -328,7 +331,7 @@ async fn agreement_declined_by_the_counterparty() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn agreement_cancelled_after_acceptance() {
-    let (conductors, alice, bob, offer_hash) = setup_with_offer().await;
+    let (conductors, alice, bob, offer_hash, fpf) = setup_with_offer().await;
 
     let interest: Record = conductors[1]
         .call(&bob.zome("exchanges"), "create_interest", json!({ "listing": offer_hash, "listing_type": "Offer" }))
@@ -337,7 +340,7 @@ async fn agreement_cancelled_after_acceptance() {
     await_consistency_s(15, [&alice, &bob]).await.unwrap();
 
     let agreement: Record = conductors[0]
-        .call(&alice.zome("exchanges"), "create_agreement", agreement_input(&offer_hash, &interest_hash))
+        .call(&alice.zome("exchanges"), "create_agreement", agreement_input(&offer_hash, &interest_hash, &fpf))
         .await;
     let agreement_hash = agreement.signed_action.hashed.hash.clone();
     await_consistency_s(15, [&alice, &bob]).await.unwrap();
@@ -372,7 +375,7 @@ async fn agreement_cancelled_after_acceptance() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn a_withdrawn_proposal_cannot_be_answered() {
-    let (conductors, alice, bob, offer_hash) = setup_with_offer().await;
+    let (conductors, alice, bob, offer_hash, fpf) = setup_with_offer().await;
 
     let interest: Record = conductors[1]
         .call(&bob.zome("exchanges"), "create_interest", json!({ "listing": offer_hash, "listing_type": "Offer" }))
@@ -382,7 +385,7 @@ async fn a_withdrawn_proposal_cannot_be_answered() {
 
     // Alice proposes, then withdraws before Bob has answered.
     let agreement: Record = conductors[0]
-        .call(&alice.zome("exchanges"), "create_agreement", agreement_input(&offer_hash, &interest_hash))
+        .call(&alice.zome("exchanges"), "create_agreement", agreement_input(&offer_hash, &interest_hash, &fpf))
         .await;
     let agreement_hash = agreement.signed_action.hashed.hash.clone();
     await_consistency_s(15, [&alice, &bob]).await.unwrap();
@@ -416,7 +419,7 @@ async fn a_withdrawn_proposal_cannot_be_answered() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn exchange_refusals() {
-    let (conductors, alice, bob, offer_hash) = setup_with_offer().await;
+    let (conductors, alice, bob, offer_hash, fpf) = setup_with_offer().await;
 
     // A member cannot register interest in their own listing.
     let own = conductors[0]
@@ -436,7 +439,7 @@ async fn exchange_refusals() {
 
     // Bob writes the agreement, so Bob is not its counterparty and cannot respond to it.
     let agreement: Record = conductors[1]
-        .call(&bob.zome("exchanges"), "create_agreement", agreement_input(&offer_hash, &interest_hash))
+        .call(&bob.zome("exchanges"), "create_agreement", agreement_input(&offer_hash, &interest_hash, &fpf))
         .await;
     let agreement_hash = agreement.signed_action.hashed.hash.clone();
     await_consistency_s(15, [&alice, &bob]).await.unwrap();
@@ -498,7 +501,7 @@ async fn exchange_refusals() {
 /// and accepts the well-formed spellings, trailing zeros included.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_quantity_must_be_a_canonical_decimal() {
-    let (conductors, alice, bob, offer_hash) = setup_with_offer().await;
+    let (conductors, alice, bob, offer_hash, fpf) = setup_with_offer().await;
 
     let interest: Record = conductors[1]
         .call(&bob.zome("exchanges"), "create_interest", json!({ "listing": offer_hash, "listing_type": "Offer" }))
@@ -507,7 +510,7 @@ async fn a_quantity_must_be_a_canonical_decimal() {
     await_consistency_s(15, [&alice, &bob]).await.unwrap();
 
     let with_value = |value: Value| {
-        let mut input = agreement_input(&offer_hash, &interest_hash);
+        let mut input = agreement_input(&offer_hash, &interest_hash, &fpf);
         input["primary"]["quantity"]["value"] = value;
         input
     };
@@ -542,7 +545,7 @@ async fn a_quantity_must_be_a_canonical_decimal() {
 /// names the one before it, so a negotiation reads as a chain (#333).
 #[tokio::test(flavor = "multi_thread")]
 async fn counter_proposals_form_a_chain() {
-    let (conductors, alice, bob, offer_hash) = setup_with_offer().await;
+    let (conductors, alice, bob, offer_hash, fpf) = setup_with_offer().await;
 
     let interest: Record = conductors[1]
         .call(&bob.zome("exchanges"), "create_interest", json!({ "listing": offer_hash, "listing_type": "Offer" }))
@@ -552,7 +555,7 @@ async fn counter_proposals_form_a_chain() {
 
     // Alice proposes; Bob is the counterparty.
     let first: Record = conductors[0]
-        .call(&alice.zome("exchanges"), "create_agreement", agreement_input(&offer_hash, &interest_hash))
+        .call(&alice.zome("exchanges"), "create_agreement", agreement_input(&offer_hash, &interest_hash, &fpf))
         .await;
     let first_hash = first.signed_action.hashed.hash.clone();
     assert!(agreement_view(&first).counters.is_none(), "a first proposal counters nothing");
@@ -620,7 +623,7 @@ async fn counter_proposals_form_a_chain() {
 /// Who may counter, and when; and a counter that changes nothing.
 #[tokio::test(flavor = "multi_thread")]
 async fn counter_refusals() {
-    let (conductors, alice, bob, offer_hash) = setup_with_offer().await;
+    let (conductors, alice, bob, offer_hash, fpf) = setup_with_offer().await;
 
     let interest: Record = conductors[1]
         .call(&bob.zome("exchanges"), "create_interest", json!({ "listing": offer_hash, "listing_type": "Offer" }))
@@ -629,7 +632,7 @@ async fn counter_refusals() {
     await_consistency_s(15, [&alice, &bob]).await.unwrap();
 
     let proposal: Record = conductors[0]
-        .call(&alice.zome("exchanges"), "create_agreement", agreement_input(&offer_hash, &interest_hash))
+        .call(&alice.zome("exchanges"), "create_agreement", agreement_input(&offer_hash, &interest_hash, &fpf))
         .await;
     let proposal_hash = proposal.signed_action.hashed.hash.clone();
     await_consistency_s(15, [&alice, &bob]).await.unwrap();
@@ -693,6 +696,8 @@ struct Three {
     /// The approved service type every listing here names (a listing names one since #256).
     service_type: ActionHash,
     medium: ActionHash,
+    /// "Time bank hours", a currency medium, for the currency agreements.
+    currency: ActionHash,
 }
 
 impl Three {
@@ -735,11 +740,13 @@ async fn three_members(carol_accepted: bool) -> Three {
         .await;
     let service_type = service_type.signed_action.hashed.hash.clone();
     let medium = a_medium(&conductors[0], &alice, "PIF", "Free/Pay it Forward").await;
+    let currency = a_currency(&conductors[0], &alice, "TBH", "Time bank hours").await;
     await_consistency_s(30, [&alice, &bob, &carol]).await.unwrap();
-    Three { conductors, alice, bob, carol, service_type, medium }
+    Three { conductors, alice, bob, carol, service_type, medium, currency }
 }
 
-fn currency_agreement(listing: &ActionHash, listing_type: &str, interest: &ActionHash) -> Value {
+/// Paid in Time bank hours, the listing's currency medium (`currency`).
+fn currency_agreement(listing: &ActionHash, listing_type: &str, interest: &ActionHash, currency: &ActionHash) -> Value {
     json!({
         "listing": listing,
         "listing_type": listing_type,
@@ -752,6 +759,7 @@ fn currency_agreement(listing: &ActionHash, listing_type: &str, interest: &Actio
             "quantity": { "value": "2", "unit": "Time bank hours" }
         },
         "medium": "Time bank hours",
+        "medium_hash": currency,
         "terms": "",
         "delivery_timeframe": { "Preset": "WithinTwoWeeks" }
     })
@@ -762,9 +770,9 @@ fn currency_agreement(listing: &ActionHash, listing_type: &str, interest: &Actio
 #[tokio::test(flavor = "multi_thread")]
 async fn counters_on_a_request_and_each_permitted_change() {
     let t = three_members(true).await;
-    // Alice requests; Bob offers to help.
+    // Alice requests, paying in Time bank hours; Bob offers to help.
     let request: Record = t.conductors[0]
-        .call(&t.alice.zome("requests"), "create_request", sample_request("Garden help", t.service_type.clone(), t.medium.clone()))
+        .call(&t.alice.zome("requests"), "create_request", sample_request("Garden help", t.service_type.clone(), t.currency.clone()))
         .await;
     let request = request.signed_action.hashed.hash.clone();
     t.sync().await;
@@ -783,7 +791,7 @@ async fn counters_on_a_request_and_each_permitted_change() {
     for (what, primary, reciprocal, timeframe) in changes {
         // Alice proposes to Bob; Bob counters with one change.
         let proposal: Record = t.conductors[0]
-            .call(&t.alice.zome("exchanges"), "create_agreement", currency_agreement(&request, "Request", &interest))
+            .call(&t.alice.zome("exchanges"), "create_agreement", currency_agreement(&request, "Request", &interest, &t.currency))
             .await;
         let proposal = proposal.signed_action.hashed.hash.clone();
         t.sync().await;
@@ -825,7 +833,7 @@ async fn parallel_negotiations_stay_separate() {
     let mut proposals = Vec::new();
     for _ in 0..2 {
         let r: Record = t.conductors[0]
-            .call(&t.alice.zome("exchanges"), "create_agreement", agreement_input(&offer, &interest))
+            .call(&t.alice.zome("exchanges"), "create_agreement", agreement_input(&offer, &interest, &t.medium))
             .await;
         proposals.push(r.signed_action.hashed.hash.clone());
     }
@@ -869,7 +877,7 @@ async fn counter_refusals_by_member_and_state() {
     t.sync().await;
     let propose = || async {
         let r: Record = t.conductors[0]
-            .call(&t.alice.zome("exchanges"), "create_agreement", agreement_input(&offer, &interest))
+            .call(&t.alice.zome("exchanges"), "create_agreement", agreement_input(&offer, &interest, &t.medium))
             .await;
         t.sync().await;
         r.signed_action.hashed.hash.clone()
@@ -934,7 +942,7 @@ async fn counter_refusals_by_member_and_state() {
 /// interest again.
 #[tokio::test(flavor = "multi_thread")]
 async fn one_live_interest_per_listing() {
-    let (conductors, alice, bob, offer_hash) = setup_with_offer().await;
+    let (conductors, alice, bob, offer_hash, fpf) = setup_with_offer().await;
 
     let first: Record = conductors[1]
         .call(&bob.zome("exchanges"), "create_interest", json!({ "listing": offer_hash, "listing_type": "Offer" }))
@@ -960,11 +968,9 @@ async fn one_live_interest_per_listing() {
         .call(&alice.zome("service_types"), "create_service_type", sample_service_type("Gardening"))
         .await;
     let other_type = other_type.signed_action.hashed.hash.clone();
-    // A listing names at least one medium of exchange (#234).
-    let fpf = a_medium(&conductors[0], &alice, "PIF", "Free/Pay it Forward").await;
     await_consistency_s(15, [&alice, &bob]).await.unwrap();
     let other: Record = conductors[0]
-        .call(&alice.zome("offers"), "create_offer", sample_offer("Garden help", other_type, fpf))
+        .call(&alice.zome("offers"), "create_offer", sample_offer("Garden help", other_type, fpf.clone()))
         .await;
     let other_hash = other.signed_action.hashed.hash.clone();
     await_consistency_s(15, [&alice, &bob]).await.unwrap();
@@ -998,8 +1004,8 @@ async fn one_live_interest_per_listing() {
 const DAY_MICROS: i64 = 24 * 60 * 60 * 1_000_000;
 
 /// `agreement_input` with its timeframe replaced.
-fn agreement_with_timeframe(listing: &ActionHash, interest: &ActionHash, timeframe: Value) -> Value {
-    let mut input = agreement_input(listing, interest);
+fn agreement_with_timeframe(listing: &ActionHash, interest: &ActionHash, fpf: &ActionHash, timeframe: Value) -> Value {
+    let mut input = agreement_input(listing, interest, fpf);
     input["delivery_timeframe"] = timeframe;
     input
 }
@@ -1010,7 +1016,7 @@ fn agreement_with_timeframe(listing: &ActionHash, interest: &ActionHash, timefra
 /// the window, to a later one, is accepted.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_agreement_window_is_checked_when_written_and_when_countered() {
-    let (conductors, alice, bob, offer_hash) = setup_with_offer().await;
+    let (conductors, alice, bob, offer_hash, fpf) = setup_with_offer().await;
     let interest: Record = conductors[1]
         .call(&bob.zome("exchanges"), "create_interest", json!({ "listing": offer_hash, "listing_type": "Offer" }))
         .await;
@@ -1023,7 +1029,7 @@ async fn an_agreement_window_is_checked_when_written_and_when_countered() {
         .call_fallible::<_, Record>(
             &bob.zome("exchanges"),
             "create_agreement",
-            agreement_with_timeframe(&offer_hash, &interest_hash, past.clone()),
+            agreement_with_timeframe(&offer_hash, &interest_hash, &fpf, past.clone()),
         )
         .await
         .map_err(|e| format!("{e:?}"));
@@ -1037,7 +1043,7 @@ async fn an_agreement_window_is_checked_when_written_and_when_countered() {
         .call(
             &bob.zome("exchanges"),
             "create_agreement",
-            agreement_with_timeframe(&offer_hash, &interest_hash, window),
+            agreement_with_timeframe(&offer_hash, &interest_hash, &fpf, window),
         )
         .await;
     let proposal_hash = proposal.signed_action.hashed.hash.clone();
@@ -1090,7 +1096,7 @@ async fn an_agreement_window_is_checked_when_written_and_when_countered() {
 /// nothing old needs reading): that is the point of the typed field.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_free_text_timeframe_does_not_deserialise() {
-    let (conductors, alice, bob, offer_hash) = setup_with_offer().await;
+    let (conductors, alice, bob, offer_hash, fpf) = setup_with_offer().await;
     let interest: Record = conductors[1]
         .call(&bob.zome("exchanges"), "create_interest", json!({ "listing": offer_hash, "listing_type": "Offer" }))
         .await;
@@ -1100,7 +1106,7 @@ async fn a_free_text_timeframe_does_not_deserialise() {
         .call_fallible::<_, Record>(
             &bob.zome("exchanges"),
             "create_agreement",
-            agreement_with_timeframe(&offer_hash, &interest_hash, json!("Within 2 weeks")),
+            agreement_with_timeframe(&offer_hash, &interest_hash, &fpf, json!("Within 2 weeks")),
         )
         .await
         .map_err(|e| format!("{e:?}"));
@@ -1139,7 +1145,7 @@ struct TermView {
 async fn a_service_exchange_pairs_a_request_with_the_givers_offer() {
     let t = three_members(true).await;
     let (alice_c, bob_c) = (&t.conductors[0], &t.conductors[1]);
-    let service_exchange = a_medium(alice_c, &t.alice, "SE", "Service Exchange").await;
+    let service_exchange = a_medium(alice_c, &t.alice, "EXCHANGE_SERVICES", "Service Exchange").await;
     let seeds: Record = bob_c
         .call(&t.bob.zome("mediums_of_exchange"), "suggest_medium_of_exchange", sample_medium_of_exchange("SEEDS", "Seeds"))
         .await;
@@ -1206,6 +1212,8 @@ async fn a_service_exchange_pairs_a_request_with_the_givers_offer() {
                 "primary": service_term("Provide", "Gardening"),
                 "reciprocal": { "direction": "Receive", "resource_conforms_to": "Dog walking", "resource_kind": "Service", "quantity": null },
                 "medium": "Service Exchange",
+                "medium_hash": service_exchange,
+                "reciprocal_offer": offer.action_address(),
                 "terms": "",
                 "delivery_timeframe": { "Preset": "WithinTwoWeeks" }
             }),

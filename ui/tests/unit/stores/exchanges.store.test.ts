@@ -28,9 +28,21 @@ const agreement: AgreementInDHT = {
   counterparty: hash(3),
   provider: hash(4),
   receiver: hash(3),
-  primary: { direction: 'Provide', resource_conforms_to: 'Gardening', resource_kind: 'Service', quantity: { value: '2', unit: 'h' } },
-  reciprocal: { direction: 'Receive', resource_conforms_to: '', resource_kind: 'Gift', quantity: null },
+  primary: {
+    direction: 'Provide',
+    resource_conforms_to: 'Gardening',
+    resource_kind: 'Service',
+    quantity: { value: '2', unit: 'h' }
+  },
+  reciprocal: {
+    direction: 'Receive',
+    resource_conforms_to: '',
+    resource_kind: 'Gift',
+    quantity: null
+  },
   medium: 'Free/Pay it Forward',
+  medium_hash: hash(6),
+  reciprocal_offer: null,
   terms: 'Saturday, bring gloves',
   delivery_timeframe: { Preset: 'WithinTwoWeeks' },
   counters: null
@@ -62,10 +74,19 @@ function mockService(over: Partial<ExchangesService> = {}): ExchangesService {
     getInterestsForListing: vi.fn(() => E.succeed([record(interest, hash(20))])),
     getMyInterests: vi.fn(() => E.succeed([])),
     createAgreement: vi.fn(() => E.succeed(record(agreement, hash(10)))),
-    respondToAgreement: vi.fn(() => E.succeed(record({ agreement: hash(10), accepted: true, note: '' }, hash(11)))),
+    respondToAgreement: vi.fn(() =>
+      E.succeed(record({ agreement: hash(10), accepted: true, note: '' }, hash(11)))
+    ),
     counterAgreement: vi.fn(() => E.succeed(record(agreement, hash(12)))),
     completeAgreement: vi.fn(() => E.succeed(record({ agreement: hash(10) }, hash(12)))),
-    reviewAgreement: vi.fn(() => E.succeed(record({ agreement: hash(10), rating: 5, on_time: true, as_agreed: true, comment: '' }, hash(13)))),
+    reviewAgreement: vi.fn(() =>
+      E.succeed(
+        record(
+          { agreement: hash(10), rating: 5, on_time: true, as_agreed: true, comment: '' },
+          hash(13)
+        )
+      )
+    ),
     cancelAgreement: vi.fn(() => E.succeed(record({ agreement: hash(10), note: '' }, hash(14)))),
     getExchange: vi.fn(() => E.succeed(nextExchange())),
     getMyExchanges: vi.fn(() => nextList()),
@@ -75,7 +96,9 @@ function mockService(over: Partial<ExchangesService> = {}): ExchangesService {
 }
 
 async function storeWith(service: ExchangesService): Promise<ExchangesStore> {
-  return E.runPromise(E.provide(createExchangesStore(), Layer.succeed(ExchangesServiceTag, service)));
+  return E.runPromise(
+    E.provide(createExchangesStore(), Layer.succeed(ExchangesServiceTag, service))
+  );
 }
 
 describe('exchanges store', () => {
@@ -117,7 +140,11 @@ describe('exchanges store', () => {
   it('reads the exchange back after a write and keeps one entry per agreement', async () => {
     await E.runPromise(store.loadMyExchanges());
     expect(store.exchanges).toHaveLength(1);
-    nextExchange = () => model({ status: 'Agreed', response: record({ agreement: hash(10), accepted: true, note: '' }, hash(11)) });
+    nextExchange = () =>
+      model({
+        status: 'Agreed',
+        response: record({ agreement: hash(10), accepted: true, note: '' }, hash(11))
+      });
     const ex = await E.runPromise(store.respond(hash(10), true, ''));
     expect(service.respondToAgreement).toHaveBeenCalledWith(hash(10), true, '');
     expect(ex.status).toBe('Agreed');
@@ -139,8 +166,15 @@ describe('exchanges store', () => {
   });
 
   it('passes the review fields through to the zome', async () => {
-    await E.runPromise(store.review(hash(10), { rating: 4, on_time: true, as_agreed: false, comment: 'fine' }));
-    expect(service.reviewAgreement).toHaveBeenCalledWith(hash(10), { rating: 4, on_time: true, as_agreed: false, comment: 'fine' });
+    await E.runPromise(
+      store.review(hash(10), { rating: 4, on_time: true, as_agreed: false, comment: 'fine' })
+    );
+    expect(service.reviewAgreement).toHaveBeenCalledWith(hash(10), {
+      rating: 4,
+      on_time: true,
+      as_agreed: false,
+      comment: 'fine'
+    });
   });
 
   /**

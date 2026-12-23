@@ -57,6 +57,8 @@ const valid: CreateAgreementInput = {
     quantity: { value: '60', unit: 'CAD' }
   },
   medium: 'CAD',
+  medium_hash: hash(6),
+  reciprocal_offer: null,
   terms: 'Saturday morning',
   delivery_timeframe: { Preset: 'WithinTwoWeeks' }
 };
@@ -196,17 +198,13 @@ describe('exchanges service validation', () => {
   });
 
   it('refuses a cancellation whose note is not a string', async () => {
-    const message = await refusal(
-      service.cancelAgreement(hash(1), 42 as unknown as string)
-    );
+    const message = await refusal(service.cancelAgreement(hash(1), 42 as unknown as string));
     expect(message.length).toBeGreaterThan(0);
     expect(client.callZome).not.toHaveBeenCalled();
   });
 
   it('refuses an interest on a listing type the zome does not know', async () => {
-    const message = await refusal(
-      service.createInterest(hash(1), 'Barter' as unknown as 'Offer')
-    );
+    const message = await refusal(service.createInterest(hash(1), 'Barter' as unknown as 'Offer'));
     expect(message.length).toBeGreaterThan(0);
     expect(client.callZome).not.toHaveBeenCalled();
   });

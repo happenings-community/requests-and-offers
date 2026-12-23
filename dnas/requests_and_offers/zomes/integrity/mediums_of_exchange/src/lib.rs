@@ -47,16 +47,24 @@ pub fn genesis_self_check(_data: GenesisSelfCheckData) -> ExternResult<ValidateC
 fn validate_entry(
   app_entry: EntryTypes,
   author: &AgentPubKey,
-  is_update: bool,
+  updates: Option<&ActionHash>,
 ) -> ExternResult<ValidateCallbackResult> {
+  let is_update = updates.is_some();
   match app_entry {
     EntryTypes::MediumOfExchange(medium_of_exchange) => {
       let grant = medium_of_exchange.grant.clone();
+      let kind = (medium_of_exchange.code.clone(), medium_of_exchange.exchange_type.clone());
       match validate_medium_of_exchange(medium_of_exchange)? {
-        ValidateCallbackResult::Valid => {
-          validate_medium_of_exchange_grant(&grant, author, is_update)
-        }
-        invalid => Ok(invalid),
+        ValidateCallbackResult::Valid => {}
+        invalid => return Ok(invalid),
+      }
+      match validate_medium_of_exchange_grant(&grant, author, is_update)? {
+        ValidateCallbackResult::Valid => {}
+        invalid => return Ok(invalid),
+      }
+      match updates {
+        Some(previous) => keeps_its_kind(previous, &kind),
+        None => Ok(ValidateCallbackResult::Valid),
       }
     }
     EntryTypes::MediumOfExchangeStatus(status) => {
@@ -72,6 +80,22 @@ fn validate_entry(
       )
     }
   }
+}
+
+/// A medium keeps its code and exchange type once written (#234): an agreement reads
+/// them from the original entry, so an edit must not change them. Its name and
+/// description may change. Every revision is checked against the one it updates,
+/// so the whole chain keeps the original's.
+fn keeps_its_kind(previous: &ActionHash, kind: &(String, String)) -> ExternResult<ValidateCallbackResult> {
+  let record = must_get_valid_record(previous.clone())?;
+  let before: utils::listings::MediumKind = match record.entry().to_app_option() {
+    Ok(Some(medium)) => medium,
+    _ => return invalid(MediumOfExchangeValidationError::KindChanged),
+  };
+  if before.code != kind.0 || before.exchange_type != kind.1 {
+    return invalid(MediumOfExchangeValidationError::KindChanged);
+  }
+  Ok(ValidateCallbackResult::Valid)
 }
 
 /// Who may write a medium of exchange. An update needs an
@@ -118,10 +142,10 @@ pub fn validate(op: Op) -> ExternResult<ValidateCallbackResult> {
   match op.flattened::<EntryTypes, LinkTypes>()? {
     FlatOp::CreateEntry(store_entry) => match store_entry {
       OpEntry::CreateEntry { app_entry, action } => {
-        return validate_entry(app_entry, action.author(), false);
+        return validate_entry(app_entry, action.author(), None);
       }
       OpEntry::UpdateEntry { app_entry, action, .. } => {
-        return validate_entry(app_entry, action.author(), true);
+        return validate_entry(app_entry, action.author(), Some(&action.original_action_address));
       }
       _ => (),
     },
@@ -130,14 +154,14 @@ pub fn validate(op: Op) -> ExternResult<ValidateCallbackResult> {
     // and that authority never sees the record op below. Left to fall through,
     // it would show an update whose own record authority had refused it.
     FlatOp::Update(OpUpdate::Entry { app_entry, action }) => {
-      return validate_entry(app_entry, action.author(), true);
+      return validate_entry(app_entry, action.author(), Some(&action.original_action_address));
     }
     FlatOp::CreateRecord(store_record) => match store_record {
       OpRecord::CreateEntry { app_entry, action } => {
-        return validate_entry(app_entry, action.author(), false);
+        return validate_entry(app_entry, action.author(), None);
       }
       OpRecord::UpdateEntry { app_entry, action, .. } => {
-        return validate_entry(app_entry, action.author(), true);
+        return validate_entry(app_entry, action.author(), Some(&action.original_action_address));
       }
       OpRecord::DeleteEntry { action } => {
         let original_record = must_get_valid_record(action.deletes_address.clone())?;

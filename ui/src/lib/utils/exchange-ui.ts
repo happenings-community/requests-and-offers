@@ -361,14 +361,22 @@ function amountIn(
  * `Tbd` is gone from this path. It was what an unrecognised medium fell through to, and
  * "to be decided" is a term no listing published either.
  */
+/**
+ * The code the Service Exchange medium is seeded with. Validation recognises it by this,
+ * not by its name, which an administrator may edit (#234), so the UI does too.
+ */
+export const SERVICE_EXCHANGE_CODE = 'EXCHANGE_SERVICES';
+
 export function reciprocalTermFor(input: {
   medium: string;
   isCurrency: boolean;
+  /** Whether the medium is Service Exchange, by its code (`SERVICE_EXCHANGE_CODE`). */
+  isServiceExchange?: boolean;
   returnService: string;
   /** The listing's own amount (#380), if it publishes one. */
   amount?: ExchangeQuantity | null;
 }): ExchangeTerm {
-  const { medium, isCurrency, returnService, amount } = input;
+  const { medium, isCurrency, isServiceExchange = false, returnService, amount } = input;
 
   if (isCurrency) {
     return {
@@ -384,7 +392,7 @@ export function reciprocalTermFor(input: {
     };
   }
 
-  if (medium === 'Service Exchange') {
+  if (isServiceExchange) {
     return {
       direction: 'Receive',
       // The sentinel for "none of these suit" is never a term; the page blocks sending

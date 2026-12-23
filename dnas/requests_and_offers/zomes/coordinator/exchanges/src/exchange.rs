@@ -6,7 +6,7 @@ use utils::{
   grants::{require_grant, Ability},
 };
 
-use crate::external_calls::{check_if_entity_is_accepted, get_agent_user};
+use crate::external_calls::{check_if_entity_is_accepted, get_agent_user, get_user_active_offers};
 
 // ---------------------------------------------------------------------------
 // Inputs
@@ -26,6 +26,11 @@ pub struct CreateAgreementInput {
   pub primary: ExchangeTerm,
   pub reciprocal: ExchangeTerm,
   pub medium: String,
+  /// Any revision of the medium: the agreement holds its root (#234).
+  pub medium_hash: ActionHash,
+  /// Under Service Exchange, the giver's offer the return is; any revision.
+  #[serde(default)]
+  pub reciprocal_offer: Option<ActionHash>,
   pub terms: String,
   pub delivery_timeframe: Timeframe,
 }
@@ -428,6 +433,23 @@ pub fn create_agreement(input: CreateAgreementInput) -> ExternResult<Record> {
     ListingType::Request => (interested_user, listing_author_user),
   };
 
+  let medium_hash = root(input.medium_hash)?;
+  // Validation reads the offer itself but not whether it is still active, which is a
+  // status on its latest revision: that is checked here, once, at writing.
+  let reciprocal_offer = match input.reciprocal_offer {
+    None => None,
+    Some(offer) => {
+      let offer = root(offer)?;
+      let active = get_user_active_offers(receiver.clone())?
+        .iter()
+        .map(|record| root(record.action_address().clone()))
+        .collect::<ExternResult<Vec<_>>>()?;
+      if !active.contains(&offer) {
+        return Err(CommonError::InvalidData("the return's offer is not one of the giver's active offers".to_string()).into());
+      }
+      Some(offer)
+    }
+  };
   let grant = require_grant(Ability::Participate, None)?;
   let hash = create_entry(&EntryTypes::Agreement(Agreement {
     listing: listing.clone(),
@@ -439,6 +461,8 @@ pub fn create_agreement(input: CreateAgreementInput) -> ExternResult<Record> {
     primary: input.primary,
     reciprocal: input.reciprocal,
     medium: input.medium,
+    medium_hash,
+    reciprocal_offer,
     terms: input.terms,
     delivery_timeframe: input.delivery_timeframe,
     counters: None,
@@ -501,6 +525,8 @@ pub fn counter_agreement(input: CounterAgreementInput) -> ExternResult<Record> {
       ..countered.reciprocal.clone()
     },
     medium: countered.medium.clone(),
+    medium_hash: countered.medium_hash.clone(),
+    reciprocal_offer: countered.reciprocal_offer.clone(),
     terms: countered.terms.clone(),
     delivery_timeframe: input.delivery_timeframe,
     grant: Some(grant),

@@ -2,6 +2,8 @@ use hdi::prelude::*;
 use utils::errors::{invalid, CommonError, ExchangeValidationError};
 use utils::grants::{check_act, Ability};
 use utils::listing_rules::timeframe_problem;
+use utils::listings::{ListingMediums, MediumKind, OfferTitle};
+use utils::links::{writes, MEDIUM_OF_EXCHANGE, OFFER};
 pub use utils::{Timeframe, TimeframePreset};
 
 /// Which kind of listing an exchange settles. Carried on entries so the
@@ -89,7 +91,16 @@ pub struct Agreement {
   pub receiver: ActionHash,
   pub primary: ExchangeTerm,
   pub reciprocal: ExchangeTerm,
+  /// The medium's name as it read when the agreement was written: display text.
+  /// What the rules check is `medium_hash`.
   pub medium: String,
+  /// The medium of exchange, by its original (root) hash, which the listing must
+  /// name (#234). The return's kind is checked against its code and type.
+  pub medium_hash: ActionHash,
+  /// Under Service Exchange, the offer the return is: written by the member who gives
+  /// the return, and named by title in the reciprocal term. `None` for any other return.
+  #[serde(default)]
+  pub reciprocal_offer: Option<ActionHash>,
   pub terms: String,
   /// When the exchange is due: a preset or a window of dates (#380), typed so the
   /// counter rule compares values and the hREA mirror can set a due date.
@@ -422,6 +433,9 @@ fn validate_agreement(action: &TypedAction<CreateData>, agreement: &Agreement) -
   if agreement.medium.trim().is_empty() {
     return invalid(ExchangeValidationError::NoMedium);
   }
+  if let Some(reason) = medium_problem(agreement, &listing, &receiver_agent)? {
+    return invalid(reason);
+  }
   // Against this action's own timestamp: a counter is a new agreement, so its
   // window is checked when the counter is written, even when it copies the
   // proposal's.
@@ -434,6 +448,69 @@ fn validate_agreement(action: &TypedAction<CreateData>, agreement: &Agreement) -
   match &agreement.counters {
     None => Ok(ValidateCallbackResult::Valid),
     Some(countering) => validate_counter(action, agreement, countering),
+  }
+}
+
+/// The agreement's medium and its return, against what the listing published (#234).
+///
+/// - The medium is an original medium of exchange that the listing names.
+/// - The return fits it: a currency return needs a currency medium and is in the
+///   agreement's medium; a service return needs Service Exchange and names an offer
+///   written by the member who gives the return (the primary's receiver), by its
+///   title; a gift needs a base medium other than Service Exchange. A return still
+///   "to be decided" is refused: the propose page stopped writing one.
+///
+/// The medium's code and type are read from its original entry, which is sound because
+/// a medium keeps both once written. Whether the offer is still active is a link, so
+/// the coordinator checks that when the agreement is written.
+fn medium_problem(
+  agreement: &Agreement,
+  listing: &Record,
+  giver: &AgentPubKey,
+) -> ExternResult<Option<ExchangeValidationError>> {
+  let medium_record = must_get_valid_record(agreement.medium_hash.clone())?;
+  if !matches!(medium_record.action().data, ActionData::Create(_)) || !writes(medium_record.action(), &MEDIUM_OF_EXCHANGE)? {
+    return Ok(Some(ExchangeValidationError::MediumNotAMedium));
+  }
+  let named: ListingMediums = listing.entry().to_app_option().ok().flatten().unwrap_or_default();
+  if !named.medium_of_exchange_hashes.contains(&agreement.medium_hash) {
+    return Ok(Some(ExchangeValidationError::MediumNotOnListing));
+  }
+  let kind: MediumKind = medium_record.entry().to_app_option().ok().flatten().unwrap_or_default();
+  let back = &agreement.reciprocal;
+  if back.resource_kind != ResourceKind::Service && agreement.reciprocal_offer.is_some() {
+    return Ok(Some(ExchangeValidationError::ReturnOfferUnexpected));
+  }
+  match back.resource_kind {
+    ResourceKind::Tbd => Ok(Some(ExchangeValidationError::ReciprocalToBeDecided)),
+    ResourceKind::Currency => {
+      if !kind.is_currency() {
+        return Ok(Some(ExchangeValidationError::CurrencyWithoutCurrencyMedium));
+      }
+      let in_medium = back.resource_conforms_to == agreement.medium
+        && back.quantity.as_ref().is_none_or(|q| q.unit == agreement.medium);
+      Ok((!in_medium).then_some(ExchangeValidationError::CurrencyNotInMedium))
+    }
+    ResourceKind::Gift => {
+      Ok((kind.is_currency() || kind.is_service_exchange()).then_some(ExchangeValidationError::GiftUnderWrongMedium))
+    }
+    ResourceKind::Service => {
+      if !kind.is_service_exchange() {
+        return Ok(Some(ExchangeValidationError::ServiceWithoutServiceExchange));
+      }
+      let Some(offer_hash) = &agreement.reciprocal_offer else {
+        return Ok(Some(ExchangeValidationError::ReturnOfferMissing));
+      };
+      let offer = must_get_valid_record(offer_hash.clone())?;
+      if !matches!(offer.action().data, ActionData::Create(_)) || !writes(offer.action(), &OFFER)? {
+        return Ok(Some(ExchangeValidationError::ReturnOfferNotAnOffer));
+      }
+      if offer.action().author() != giver {
+        return Ok(Some(ExchangeValidationError::ReturnOfferNotGivers));
+      }
+      let title: OfferTitle = offer.entry().to_app_option().ok().flatten().unwrap_or_default();
+      Ok((title.title != back.resource_conforms_to).then_some(ExchangeValidationError::ReturnOfferTitleMismatch))
+    }
   }
 }
 
@@ -502,11 +579,12 @@ pub fn counter_terms_problem(counter: &Agreement, countered: &Agreement) -> Opti
   {
     return Some(ExchangeValidationError::CounterChangesParties);
   }
-  if counter.medium != countered.medium || counter.terms != countered.terms {
+  if counter.medium != countered.medium || counter.medium_hash != countered.medium_hash || counter.terms != countered.terms {
     return Some(ExchangeValidationError::CounterChangesMediumOrTerms);
   }
   if !same_except_quantity(&counter.primary, &countered.primary)
     || !same_except_quantity(&counter.reciprocal, &countered.reciprocal)
+    || counter.reciprocal_offer != countered.reciprocal_offer
   {
     return Some(ExchangeValidationError::CounterChangesServices);
   }
@@ -852,6 +930,8 @@ mod counter_tests {
         quantity: Some(Quantity { value: "3".into(), unit: "Time bank hours".into() }),
       },
       medium: "Time bank hours".into(),
+      medium_hash: hash(6),
+      reciprocal_offer: None,
       terms: "".into(),
       delivery_timeframe: Timeframe::Preset(TimeframePreset::WithinTwoWeeks),
       counters: None,
@@ -891,6 +971,18 @@ mod counter_tests {
       change(&mut c);
       assert!(counter_terms_problem(&c, &proposal()).unwrap().to_string().contains("listing, the interest"));
     }
+  }
+
+  #[test]
+  fn the_medium_and_the_return_offer_are_kept() {
+    let mut c = proposal();
+    c.primary.quantity = Some(Quantity { value: "4".into(), unit: "hours".into() });
+    c.medium_hash = hash(7);
+    assert_eq!(counter_terms_problem(&c, &proposal()), Some(ExchangeValidationError::CounterChangesMediumOrTerms));
+    let mut c = proposal();
+    c.primary.quantity = Some(Quantity { value: "4".into(), unit: "hours".into() });
+    c.reciprocal_offer = Some(hash(8));
+    assert_eq!(counter_terms_problem(&c, &proposal()), Some(ExchangeValidationError::CounterChangesServices));
   }
 
   #[test]

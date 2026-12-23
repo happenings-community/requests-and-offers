@@ -134,6 +134,8 @@ export class CreateAgreementInputSchema extends Schema.Class<CreateAgreementInpu
       message: () => 'Choose how this exchange is settled'
     })
   ),
+  medium_hash: ActionHashSchema,
+  reciprocal_offer: Schema.NullOr(ActionHashSchema),
   terms: Schema.String,
   delivery_timeframe: TimeframeSchema
 }) {}

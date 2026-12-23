@@ -30,6 +30,8 @@ const agreement = {
   primary: service,
   reciprocal: currency,
   medium: 'CAD',
+  medium_hash: hash(6),
+  reciprocal_offer: null,
   terms: 'Two sessions, remote.',
   delivery_timeframe: { Preset: 'WithinTwoWeeks' }
 };
@@ -147,6 +149,10 @@ describe('create agreement input schema', () => {
   it('refuses an agreement that names no medium', () => {
     const result = decodeCreateAgreementInput({ ...agreement, medium: '   ' });
     expect(failure(result)).toContain('how this exchange is settled');
+  });
+  it('refuses an agreement that names no medium by hash (#234)', () => {
+    const { medium_hash: _omitted, ...without } = agreement;
+    expect(Either.isLeft(decodeCreateAgreementInput(without))).toBe(true);
   });
 
   // #380: a timeframe is typed, as the zome's `Timeframe` deserialises it.

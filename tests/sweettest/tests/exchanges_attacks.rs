@@ -51,6 +51,10 @@ struct Agreement {
     primary: ExchangeTerm,
     reciprocal: ExchangeTerm,
     medium: String,
+    /// The medium, by its root hash, which the listing names (#234).
+    medium_hash: ActionHash,
+    /// Under Service Exchange, the giver's offer the return is.
+    reciprocal_offer: Option<ActionHash>,
     terms: String,
     delivery_timeframe: Timeframe,
     counters: Option<Countering>,
@@ -108,6 +112,15 @@ struct World {
     /// The approved service type every offer here names (a listing names one since #256).
     service_type: ActionHash,
     medium: ActionHash,
+    /// "Time bank hours", a currency the shared offer names beside Free/Pay it Forward,
+    /// which the proposals here are paid in (#234).
+    currency: ActionHash,
+    /// Service Exchange, the shared offer's third medium.
+    service_exchange: ActionHash,
+    /// "Pounds", a second currency the shared offer names, so a counter can move to
+    /// another medium the listing allows with a return that fits it, and only the
+    /// counter rule is left to refuse it.
+    pounds: ActionHash,
     offer: ActionHash,
     interest: ActionHash,
     /// Each member's grant, which a write through the probe must carry: an
@@ -148,6 +161,7 @@ impl World {
                         "quantity": { "value": "2", "unit": "Time bank hours" }
                     },
                     "medium": "Time bank hours",
+                    "medium_hash": self.currency,
                     "terms": "Two hours over a call.",
                     "delivery_timeframe": { "Preset": "WithinTwoWeeks" }
                 }),
@@ -234,11 +248,16 @@ async fn world() -> World {
         .await;
     let service_type = service_type.signed_action.hashed.hash.clone();
     let fpf = a_medium(&conductors[0], &alice, "PIF", "Free/Pay it Forward").await;
+    let currency = a_currency(&conductors[0], &alice, "TBH", "Time bank hours").await;
+    let service_exchange = a_medium(&conductors[0], &alice, "EXCHANGE_SERVICES", "Service Exchange").await;
+    let pounds = a_currency(&conductors[0], &alice, "GBP", "Pounds").await;
     await_consistency_s(30, [&alice, &bob, &carol]).await.unwrap();
 
-    let offer: Record = conductors[0]
-        .call(&alice.zome("offers"), "create_offer", sample_offer("Web design review", service_type.clone(), fpf.clone()))
-        .await;
+    let mut offer = sample_offer("Web design review", service_type.clone(), fpf.clone());
+    offer.medium_of_exchange_hashes.push(currency.clone());
+    offer.medium_of_exchange_hashes.push(service_exchange.clone());
+    offer.medium_of_exchange_hashes.push(pounds.clone());
+    let offer: Record = conductors[0].call(&alice.zome("offers"), "create_offer", offer).await;
     let offer = offer.signed_action.hashed.hash.clone();
     await_consistency_s(30, [&alice, &bob, &carol]).await.unwrap();
 
@@ -252,7 +271,7 @@ async fn world() -> World {
     let bob_grant = member_grant(&conductors[1], &bob).await;
     let carol_grant = member_grant(&conductors[2], &carol).await;
 
-    World { conductors, alice, bob, carol, service_type, medium: fpf, offer, interest, alice_grant, bob_grant, carol_grant }
+    World { conductors, alice, bob, carol, service_type, medium: fpf, currency, service_exchange, pounds, offer, interest, alice_grant, bob_grant, carol_grant }
 }
 
 /// A valid counter of `proposal`: the same terms with a new timeframe, naming
@@ -592,11 +611,24 @@ async fn a_counter_changes_only_quantities_and_timeframe() {
             Box::new(move |a| a.interest = i.clone())
         }),
         ("the provider", "", Box::new(|a| std::mem::swap(&mut a.provider, &mut a.receiver))),
-        ("the medium", "keeps the medium of exchange and the terms text", Box::new(|a| a.medium = "Pounds".into())),
+        // To another medium the listing names, with the return moved into it, so the
+        // medium rule (#234) passes and only the counter rule can refuse it.
+        ("the medium", "keeps the medium of exchange and the terms text", {
+            let pounds = w.pounds.clone();
+            Box::new(move |a| {
+                a.medium = "Pounds".into();
+                a.medium_hash = pounds.clone();
+                a.reciprocal.resource_conforms_to = "Pounds".into();
+                a.reciprocal.quantity = Some(Quantity { value: "2".into(), unit: "Pounds".into() });
+            })
+        }),
         ("the terms text", "keeps the medium of exchange and the terms text", Box::new(|a| a.terms = "Different words".into())),
         ("the primary service", "keeps both services", Box::new(|a| a.primary.resource_conforms_to = "Plumbing".into())),
-        ("the return currency", "keeps both services", Box::new(|a| a.reciprocal.resource_conforms_to = "Pounds".into())),
-        ("the return kind", "keeps both services", Box::new(|a| {
+        // A currency return must be in the agreement's medium (#234), so a counter
+        // that changes only the return's currency, kind or unit is refused by that
+        // rule before the counter rule is reached. Either way it never stands.
+        ("the return currency", "a currency return is in the agreement's medium of exchange", Box::new(|a| a.reciprocal.resource_conforms_to = "Pounds".into())),
+        ("the return kind", "a gift needs a base medium other than Service Exchange", Box::new(|a| {
             a.reciprocal.resource_kind = "Gift".into();
             a.reciprocal.resource_conforms_to = String::new();
             a.reciprocal.quantity = None;
@@ -604,7 +636,7 @@ async fn a_counter_changes_only_quantities_and_timeframe() {
         ("the primary unit", "keeps each quantity's unit", Box::new(|a| {
             a.primary.quantity = Some(Quantity { value: "2".into(), unit: "days".into() });
         })),
-        ("the return unit", "keeps each quantity's unit", Box::new(|a| {
+        ("the return unit", "a currency return is in the agreement's medium of exchange", Box::new(|a| {
             a.reciprocal.quantity = Some(Quantity { value: "2".into(), unit: "Pounds".into() });
         })),
         ("the primary direction", "", Box::new(|a| a.primary.direction = "Receive".into())),
@@ -685,7 +717,11 @@ async fn a_counter_names_a_real_proposal() {
 
     // Countering a proposal on another listing with this one's terms.
     let other_offer: Record = w.conductors[0]
-        .call(&w.alice.zome("offers"), "create_offer", sample_offer("Second offer", w.service_type.clone(), w.medium.clone()))
+        .call(&w.alice.zome("offers"), "create_offer", {
+            let mut offer = sample_offer("Second offer", w.service_type.clone(), w.medium.clone());
+            offer.medium_of_exchange_hashes.push(w.currency.clone());
+            offer
+        })
         .await;
     let other_offer = other_offer.signed_action.hashed.hash.clone();
     w.sync().await;
@@ -706,6 +742,7 @@ async fn a_counter_names_a_real_proposal() {
                 "primary": q_input["primary"],
                 "reciprocal": q_input["reciprocal"],
                 "medium": proposal.medium,
+                "medium_hash": proposal.medium_hash,
                 "terms": proposal.terms,
                 "delivery_timeframe": proposal.delivery_timeframe
             }),
@@ -846,4 +883,114 @@ async fn a_second_live_interest_cannot_name_a_later_create_as_its_user() {
         "this member already has an interest in this listing",
         "a second live interest naming a later Create as its user",
     );
+}
+
+// ---------------------------------------------------------------------------
+// The medium and the return (#234)
+// ---------------------------------------------------------------------------
+
+/// **An agreement names a medium its listing names, and a return that fits it**, past
+/// the coordinator. Each forgery is Alice's own fresh proposal, written through the
+/// probe, so each is refused only for the rule it names: validation checks the medium
+/// before the grant, and everything else is copied from a valid proposal.
+///
+/// The shared offer names Free/Pay it Forward, Time bank hours (a currency) and Service
+/// Exchange. Alice provides; Bob, the interested member, gives the return.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agreements_medium_and_return_are_checked_past_the_coordinator() {
+    let w = world().await;
+    let (_, proposal) = w.propose().await;
+    let unlisted = a_currency(&w.conductors[0], &w.alice, "GBP", "Pounds").await;
+    let bobs: Record = w.conductors[1]
+        .call(&w.bob.zome("offers"), "create_offer", sample_offer("Dog walking", w.service_type.clone(), w.medium.clone()))
+        .await;
+    let bobs = bobs.action_address().clone();
+    w.sync().await;
+
+    let base = || {
+        let mut fresh = proposal.clone();
+        fresh.grant = Some(w.alice_grant.clone());
+        fresh.counters = None;
+        fresh
+    };
+    let term = |kind: &str, what: &str| ExchangeTerm {
+        direction: "Receive".into(),
+        resource_conforms_to: what.into(),
+        resource_kind: kind.into(),
+        quantity: None,
+    };
+    let under = |medium: &ActionHash, name: &str, back: ExchangeTerm, offer: Option<ActionHash>| {
+        let mut forged = base();
+        forged.medium_hash = medium.clone();
+        forged.medium = name.into();
+        forged.reciprocal = back;
+        forged.reciprocal_offer = offer;
+        forged
+    };
+    let w = &w;
+    let write = |forged: Agreement| async move {
+        w.conductors[0]
+            .call_fallible::<_, ActionHash>(&w.alice.zome("exchanges_probe"), "probe_create_agreement", forged)
+            .await
+            .map_err(|e| format!("{e:?}"))
+    };
+    let se = &w.service_exchange;
+
+    let cases: Vec<(&str, &str, Agreement)> = vec![
+        ("must be an original medium of exchange", "a medium that is not a medium", under(&w.offer, "Time bank hours", proposal.reciprocal.clone(), None)),
+        ("must be one its listing names", "a medium the listing does not name", under(&unlisted, "Pounds", term("Currency", "Pounds"), None)),
+        ("not to be decided", "a return still to be decided", under(&w.medium, "Free/Pay it Forward", term("Tbd", ""), None)),
+        ("needs a currency medium", "a currency return under a base medium", under(&w.medium, "Free/Pay it Forward", term("Currency", "Free/Pay it Forward"), None)),
+        ("in the agreement's medium", "a currency return in another unit", under(&w.currency, "Time bank hours", term("Currency", "Pounds"), None)),
+        ("a gift needs a base medium other than Service Exchange", "a gift under Service Exchange", under(se, "Service Exchange", term("Gift", ""), None)),
+        ("a gift needs a base medium other than Service Exchange", "a gift under a currency", under(&w.currency, "Time bank hours", term("Gift", ""), None)),
+        ("needs the Service Exchange medium", "a service return under a currency", under(&w.currency, "Time bank hours", term("Service", "Dog walking"), Some(bobs.clone()))),
+        ("names the offer of the member who gives it", "a service return naming no offer", under(se, "Service Exchange", term("Service", "Dog walking"), None)),
+        ("must be an original offer", "a service return naming something that is not an offer", under(se, "Service Exchange", term("Service", "Dog walking"), Some(w.interest.clone()))),
+        ("written by the member who gives the return", "a service return naming the provider's own offer", under(se, "Service Exchange", term("Service", "Web design review"), Some(w.offer.clone()))),
+        ("names its offer's title", "a service return naming another title", under(se, "Service Exchange", term("Service", "Hedge trimming"), Some(bobs.clone()))),
+        ("only a service return names an offer", "a gift naming an offer", under(&w.medium, "Free/Pay it Forward", term("Gift", ""), Some(bobs.clone()))),
+    ];
+    for (reason, what, forged) in cases {
+        refused(write(forged).await, reason, what);
+    }
+
+    // Controls: each kind of return, written as validation wants it.
+    write(under(&w.medium, "Free/Pay it Forward", term("Gift", ""), None)).await.expect("a gift under Free/Pay it Forward is accepted");
+    write(under(se, "Service Exchange", term("Service", "Dog walking"), Some(bobs.clone())))
+        .await
+        .expect("a service return naming Bob's offer by its title is accepted");
+    write(base()).await.expect("the currency proposal itself, written fresh, is accepted");
+}
+
+/// **A medium keeps its code and exchange type** (#234): an agreement's rules read them
+/// from the medium's original entry. Its name may still change.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_medium_keeps_its_code_and_type_when_edited() {
+    let w = world().await;
+    // Approval may itself write a revision, so each edit follows the latest.
+    let latest: Option<Record> = w.conductors[0]
+        .call(&w.alice.zome("mediums_of_exchange"), "get_latest_medium_of_exchange_record", w.currency.clone())
+        .await;
+    let latest = latest.expect("the medium").action_address().clone();
+    let edit = |code: &str, name: &str, exchange_type: &str| {
+        let mut medium = sample_medium_of_exchange(code, name).medium_of_exchange;
+        medium.exchange_type = exchange_type.to_string();
+        json!({
+            "original_action_hash": w.currency,
+            "previous_action_hash": latest,
+            "updated_medium_of_exchange": medium,
+        })
+    };
+    let w = &w;
+    let update = |input: serde_json::Value| async move {
+        w.conductors[0]
+            .call_fallible::<_, Record>(&w.alice.zome("mediums_of_exchange"), "update_medium_of_exchange", input)
+            .await
+            .map_err(|e| format!("{e:?}"))
+    };
+    let reason = "a medium of exchange keeps its code and exchange type";
+    refused(update(edit("TBH", "Time bank hours", "base")).await, reason, "an edit to the exchange type");
+    refused(update(edit("HOURS", "Time bank hours", "currency")).await, reason, "an edit to the code");
+    update(edit("TBH", "Community hours", "currency")).await.expect("a new name is accepted");
 }

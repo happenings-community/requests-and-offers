@@ -40,6 +40,10 @@ struct Agreement {
     primary: ExchangeTerm,
     reciprocal: ExchangeTerm,
     medium: String,
+    /// The medium, by its root hash, which the listing names (#234).
+    medium_hash: ActionHash,
+    /// Under Service Exchange, the giver's offer the return is.
+    reciprocal_offer: Option<ActionHash>,
     terms: String,
     delivery_timeframe: Timeframe,
     counters: Option<Countering>,
@@ -85,6 +89,9 @@ struct World {
     alice: SweetCell,
     bob: SweetCell,
     carol: SweetCell,
+    /// "Time bank hours", a currency the shared offer names beside Free/Pay it Forward,
+    /// which the proposals here are paid in (#234).
+    currency: ActionHash,
     offer: ActionHash,
     interest: ActionHash,
     /// Bob's member grant, which his write through the probe must carry: an
@@ -121,6 +128,7 @@ impl World {
                         "quantity": { "value": "2", "unit": "Time bank hours" }
                     },
                     "medium": "Time bank hours",
+                    "medium_hash": self.currency,
                     "terms": "Two hours over a call.",
                     "delivery_timeframe": { "Preset": "WithinTwoWeeks" }
                 }),
@@ -213,11 +221,12 @@ async fn world() -> World {
         .await;
     let service_type = service_type.signed_action.hashed.hash.clone();
     let fpf = a_medium(&conductors[0], &alice, "PIF", "Free/Pay it Forward").await;
+    let currency = a_currency(&conductors[0], &alice, "TBH", "Time bank hours").await;
     await_consistency_s(30, [&alice, &bob, &carol]).await.unwrap();
 
-    let offer: Record = conductors[0]
-        .call(&alice.zome("offers"), "create_offer", sample_offer("Web design review", service_type.clone(), fpf.clone()))
-        .await;
+    let mut offer = sample_offer("Web design review", service_type.clone(), fpf.clone());
+    offer.medium_of_exchange_hashes.push(currency.clone());
+    let offer: Record = conductors[0].call(&alice.zome("offers"), "create_offer", offer).await;
     let offer = offer.signed_action.hashed.hash.clone();
     await_consistency_s(30, [&alice, &bob, &carol]).await.unwrap();
 
@@ -229,7 +238,7 @@ async fn world() -> World {
 
     let bob_grant = member_grant(&conductors[1], &bob).await;
 
-    World { conductors, alice, bob, carol, offer, interest, bob_grant }
+    World { conductors, alice, bob, carol, currency, offer, interest, bob_grant }
 }
 
 /// A counter of `countered`, written by the member holding `grant`.

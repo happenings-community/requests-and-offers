@@ -208,7 +208,12 @@ export type AgreementInDHT = {
   receiver: ActionHash;
   primary: ExchangeTerm;
   reciprocal: ExchangeTerm;
+  /** The medium's name when the agreement was written: display text. */
   medium: string;
+  /** The medium, by its root hash, which the listing names (#234). */
+  medium_hash: ActionHash;
+  /** Under Service Exchange, the giver's offer the return is; otherwise null. */
+  reciprocal_offer: ActionHash | null;
   terms: string;
   delivery_timeframe: Timeframe;
   /** Set on a counter-proposal: the proposal it answers and the decline that closed it (#333). */
@@ -300,6 +305,10 @@ export type CreateAgreementInput = {
   primary: ExchangeTerm;
   reciprocal: ExchangeTerm;
   medium: string;
+  /** Any revision of one of the listing's mediums; the agreement holds its root (#234). */
+  medium_hash: ActionHash;
+  /** Under Service Exchange, the giver's chosen offer; null for any other return. */
+  reciprocal_offer: ActionHash | null;
   terms: string;
   delivery_timeframe: Timeframe;
 };

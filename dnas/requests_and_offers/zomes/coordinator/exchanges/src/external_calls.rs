@@ -16,3 +16,8 @@ pub fn check_if_entity_is_accepted(entity_type: String, entity_hash: ActionHash)
   };
   external_local_call("check_if_entity_is_accepted", "administration", input)
 }
+
+/// A user's active offers, each at its latest revision.
+pub fn get_user_active_offers(user: ActionHash) -> ExternResult<Vec<Record>> {
+  external_local_call("get_user_active_offers", "offers", user)
+}

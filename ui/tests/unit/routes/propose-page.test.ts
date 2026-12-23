@@ -150,7 +150,8 @@ describe('the propose page’s guard on Send', () => {
  * **To make these go red:** drop `!!medium` from the page's guard (the first case sends);
  * drop both Service Exchange checks, `!returnService` and `giverOffers.length === 0`
  * (the third sends a return service of ''; either one alone still blocks it);
- * or stop putting the chosen offer's title on the reciprocal term (the fourth).
+ * or stop putting the chosen offer's title on the reciprocal term, or its hash on the
+ * agreement (the fourth).
  */
 describe('the medium a proposal names', () => {
   const listingNaming = (mediums: Uint8Array[]) => ({
@@ -175,7 +176,11 @@ describe('the medium a proposal names', () => {
   });
 
   it('sends Free/Pay it Forward as a gift, naming the medium', async () => {
-    getMediumOfExchange.mockResolvedValue({ name: 'Free/Pay it Forward', exchange_type: 'base' });
+    getMediumOfExchange.mockResolvedValue({
+      name: 'Free/Pay it Forward',
+      code: 'PAY_IT_FORWARD',
+      exchange_type: 'base'
+    });
     createAgreement.mockResolvedValue({ agreement_hash: hash(9) });
     openWith(INTEREST);
     render(ProposePage);
@@ -187,11 +192,49 @@ describe('the medium a proposal names', () => {
     await waitFor(() => expect(createAgreement).toHaveBeenCalledTimes(1));
     const sent = createAgreement.mock.calls[0][0];
     expect(sent.medium).toBe('Free/Pay it Forward');
+    expect([...sent.medium_hash], 'the medium the listing names, by hash').toEqual([...hash(6)]);
     expect(sent.reciprocal.resource_kind).toBe('Gift');
+    expect(sent.reciprocal_offer, 'only a service return names an offer').toBeNull();
+  });
+
+  /**
+   * **Service Exchange is known by its code** (#234), as validation knows it: a name is
+   * display text an administrator may edit. **To make this go red:** compare the medium's
+   * name with 'Service Exchange' again; the renamed medium then builds a gift, which
+   * validation refuses under Service Exchange.
+   */
+  it('treats a renamed Service Exchange as Service Exchange', async () => {
+    getMediumOfExchange.mockResolvedValue({
+      name: 'Skill swap',
+      code: 'EXCHANGE_SERVICES',
+      exchange_type: 'base'
+    });
+    getUserActiveOffers.mockResolvedValue([
+      { title: 'Dog walking', original_action_hash: hash(12) }
+    ]);
+    createAgreement.mockResolvedValue({ agreement_hash: hash(9) });
+    openWith(INTEREST);
+    render(ProposePage);
+
+    const picker = (await screen.findByRole('option', { name: 'Dog walking' })).closest(
+      'select'
+    ) as HTMLSelectElement;
+    await fireEvent.change(picker, { target: { value: 'Dog walking' } });
+    const send = await screen.findByTestId('send-proposal');
+    await waitFor(() => expect((send as HTMLButtonElement).disabled).toBe(false));
+    await fireEvent.click(send);
+    await waitFor(() => expect(createAgreement).toHaveBeenCalledTimes(1));
+    const sent = createAgreement.mock.calls[0][0];
+    expect(sent.medium).toBe('Skill swap');
+    expect(sent.reciprocal.resource_kind).toBe('Service');
   });
 
   it('refuses a Service Exchange when the giver has no offer to name', async () => {
-    getMediumOfExchange.mockResolvedValue({ name: 'Service Exchange', exchange_type: 'base' });
+    getMediumOfExchange.mockResolvedValue({
+      name: 'Service Exchange',
+      code: 'EXCHANGE_SERVICES',
+      exchange_type: 'base'
+    });
     getUserActiveOffers.mockResolvedValue([]);
     openWith(INTEREST);
     render(ProposePage);
@@ -204,8 +247,15 @@ describe('the medium a proposal names', () => {
   });
 
   it('sends a Service Exchange naming the giver’s chosen offer', async () => {
-    getMediumOfExchange.mockResolvedValue({ name: 'Service Exchange', exchange_type: 'base' });
-    getUserActiveOffers.mockResolvedValue([{ title: 'Hedge trimming' }, { title: 'Dog walking' }]);
+    getMediumOfExchange.mockResolvedValue({
+      name: 'Service Exchange',
+      code: 'EXCHANGE_SERVICES',
+      exchange_type: 'base'
+    });
+    getUserActiveOffers.mockResolvedValue([
+      { title: 'Hedge trimming', original_action_hash: hash(11) },
+      { title: 'Dog walking', original_action_hash: hash(12) }
+    ]);
     createAgreement.mockResolvedValue({ agreement_hash: hash(9) });
     openWith(INTEREST);
     render(ProposePage);
@@ -224,6 +274,10 @@ describe('the medium a proposal names', () => {
       resource_kind: 'Service',
       resource_conforms_to: 'Dog walking'
     });
+    expect([...sent.medium_hash]).toEqual([...hash(6)]);
+    expect([...sent.reciprocal_offer], 'the offer chosen, by hash, as validation reads it').toEqual(
+      [...hash(12)]
+    );
   });
 });
 
@@ -237,7 +291,11 @@ describe('the medium a proposal names', () => {
 describe('a proposal that goes by way of posting an offer', () => {
   // "Post an offer" is offered where the other side is a service, so the medium is one.
   beforeEach(() => {
-    getMediumOfExchange.mockResolvedValue({ name: 'Service Exchange', exchange_type: 'base' });
+    getMediumOfExchange.mockResolvedValue({
+      name: 'Service Exchange',
+      code: 'EXCHANGE_SERVICES',
+      exchange_type: 'base'
+    });
   });
 
   const followThrough = async () => {
@@ -309,7 +367,11 @@ describe('the propose page’s labels', () => {
    * picker. They sat inside its label before.
    */
   it('keeps the way to reach them out of the label when none of their offers suits', async () => {
-    getMediumOfExchange.mockResolvedValue({ name: 'Service Exchange', exchange_type: 'base' });
+    getMediumOfExchange.mockResolvedValue({
+      name: 'Service Exchange',
+      code: 'EXCHANGE_SERVICES',
+      exchange_type: 'base'
+    });
     getUserActiveOffers.mockResolvedValue([{ title: 'Hedge trimming' }]);
     openWith(INTEREST);
     const { container } = render(ProposePage);
@@ -327,7 +389,11 @@ describe('the propose page’s labels', () => {
   });
 
   it('keeps links out of labels when a Service Exchange needs an offer posted', async () => {
-    getMediumOfExchange.mockResolvedValue({ name: 'Service Exchange', exchange_type: 'base' });
+    getMediumOfExchange.mockResolvedValue({
+      name: 'Service Exchange',
+      code: 'EXCHANGE_SERVICES',
+      exchange_type: 'base'
+    });
     openWith(INTEREST);
     const { container } = render(ProposePage);
     await screen.findByText(/post an offer/i);

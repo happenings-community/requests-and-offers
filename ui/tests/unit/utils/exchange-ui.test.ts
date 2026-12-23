@@ -82,6 +82,8 @@ const agreement = (over: Partial<AgreementInDHT> = {}): AgreementInDHT => ({
     resource_conforms_to: 'CAD'
   }),
   medium: 'CAD',
+  medium_hash: hash(6),
+  reciprocal_offer: null,
   terms: 'Within the month',
   delivery_timeframe: { Preset: 'WithinTwoWeeks' },
   counters: null,
@@ -428,6 +430,7 @@ describe('reciprocalTermFor', () => {
     expect(
       reciprocalTermFor({
         medium: 'Service Exchange',
+        isServiceExchange: true,
         isCurrency: false,
         returnService: 'Bike repairs'
       }).resource_conforms_to
@@ -436,6 +439,7 @@ describe('reciprocalTermFor', () => {
     expect(
       reciprocalTermFor({
         medium: 'Service Exchange',
+        isServiceExchange: true,
         isCurrency: false,
         returnService: '__none__'
       }).resource_conforms_to

@@ -102,13 +102,13 @@
                   <FirstContact
                     kind="proposal"
                     href={interest.hrefFor(item)}
-                    label="Send a proposal"
+                    label={S.listing.makeProposal}
                     name={person?.name}
                     classes="variant-filled-primary btn btn-sm"
                   />
                 {:else}
                   <a class="variant-filled-primary btn btn-sm" href={interest.hrefFor(item)}>
-                    Send a proposal
+                    {S.listing.makeProposal}
                   </a>
                 {/if}
               {/if}

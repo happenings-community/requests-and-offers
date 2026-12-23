@@ -169,7 +169,7 @@ When #90 lands, the mapping runs over existing agreements and new ones are writt
 
 ## 10. Screens
 
-The design system has the six: exchanges, detail, proposal, confirm, complete, review. The proposal opens from the listing, from an interest on it, or, where the network has messaging, from the Make a proposal picker in a conversation. Where it was opened decides where sending it leads: back to that conversation, or to the exchange's own page. A listing has an "interested" action for readers and, for its author, the list of who is interested with a "propose" beside each name.
+The design system has the six: exchanges, detail, proposal, confirm, complete, review. The proposal opens from the listing, from an interest on it, or, where the network has messaging, from the Create a proposal picker in a conversation. Where it was opened decides where sending it leads: back to that conversation, or to the exchange's own page. A listing has an "interested" action for readers and, for its author, the list of who is interested with a "propose" beside each name.
 
 ## 11. Notifications
 

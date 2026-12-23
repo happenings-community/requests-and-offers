@@ -23,6 +23,7 @@
  * reach a messaging module.
  */
 export { fill } from './fill';
+import { EXCHANGE_STRINGS } from './exchanges.strings';
 
 export const MESSAGING_STRINGS = {
   hub: {
@@ -209,7 +210,7 @@ export const MESSAGING_STRINGS = {
     },
     declinedReason: { yours: 'Your reason:', theirs: "{name}'s reason:" },
     declinedLine: "You declined {name}'s proposal. The conversation carries on as usual.",
-    hint: "When you've agreed new terms, use Make a proposal below."
+    hint: `When you've agreed new terms, use ${EXCHANGE_STRINGS.listing.makeProposal} below.`
   },
 
   agreement: {

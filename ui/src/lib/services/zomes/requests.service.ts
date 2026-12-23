@@ -71,6 +71,10 @@ export interface RequestsService {
   readonly getRequestOrganization: (
     requestHash: ActionHash
   ) => E.Effect<ActionHash | null, RequestError>;
+  /** The poster's User record, read from the chain root's creator link (#692). */
+  readonly getRequestCreator: (
+    requestHash: ActionHash
+  ) => E.Effect<ActionHash | null, RequestError>;
 }
 
 export class RequestsServiceTag extends Context.Tag('RequestsService')<
@@ -241,6 +245,11 @@ export const RequestsServiceLive: Layer.Layer<
     ): E.Effect<ActionHash | null, RequestError> =>
       wrapZomeCall('requests', 'get_request_organization', requestHash);
 
+    const getRequestCreator = (
+      requestHash: ActionHash
+    ): E.Effect<ActionHash | null, RequestError> =>
+      wrapZomeCall('requests', 'get_request_creator', requestHash);
+
     return RequestsServiceTag.of({
       createRequest,
       getLatestRequestRecord,
@@ -261,7 +270,8 @@ export const RequestsServiceLive: Layer.Layer<
       getRequestsByTag,
       getServiceTypesForRequest,
       getMediumsOfExchangeForRequest,
-      getRequestOrganization
+      getRequestOrganization,
+      getRequestCreator
     });
   })
 );

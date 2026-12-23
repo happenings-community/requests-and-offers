@@ -250,7 +250,7 @@ async fn a_listing_posted_for_an_organisation_is_managed_by_its_coordinators() {
     // Carol, the second coordinator, edits Bob's listing: it is the organisation's.
     let mut edited = sample_offer("Edited by Carol", w.service_type.clone(), w.fpf.clone()).offer;
     edited.description = "Carol carries on".to_string();
-    let _: Record = w.conductors[2]
+    let revision: Record = w.conductors[2]
         .call(
             &w.carol.zome("offers"),
             "update_offer",
@@ -267,6 +267,17 @@ async fn a_listing_posted_for_an_organisation_is_managed_by_its_coordinators() {
     let latest = offer_of(&w.latest(0, &w.alice).await);
     assert_eq!(latest.title, "Edited by Carol");
     assert_eq!(latest.organization.as_ref(), Some(&w.org), "the organisation stays");
+
+    // Bob still posted it (#692): the creator is read from the chain root, so asking
+    // with Carol's revision names Bob, not Carol, the last editor.
+    let bob_links: Vec<Link> = w.conductors[1]
+        .call(&w.bob.zome("users_organizations"), "get_agent_user", w.bob.agent_pubkey().clone())
+        .await;
+    let bob_user = bob_links[0].target.clone().into_action_hash().unwrap();
+    let creator: Option<ActionHash> = w.conductors[0]
+        .call(&w.alice.zome("offers"), "get_offer_creator", revision.action_address().clone())
+        .await;
+    assert_eq!(creator, Some(bob_user), "a revision by Carol leaves Bob as the creator");
 
     // Mallory, a member outside it, is refused, at the coordinator and past it.
     let attempt = reason(

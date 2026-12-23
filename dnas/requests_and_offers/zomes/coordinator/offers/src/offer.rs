@@ -419,6 +419,10 @@ pub fn get_organization_offers(organization_hash: ActionHash) -> ExternResult<Ve
 
 #[hdk_extern]
 pub fn get_offer_creator(offer_hash: ActionHash) -> ExternResult<Option<ActionHash>> {
+  // The creator link hangs from the chain root. The app often holds a later
+  // revision's hash, which carries no such link, and taking the creator from that
+  // revision's author instead names whoever last changed the offer (#692).
+  let offer_hash = resolve_chain_root(offer_hash);
   let link_type_filter = LinkTypes::OfferCreator
     .try_into_filter()
     .map_err(|e| wasm_error!(WasmErrorInner::Guest(e.to_string())))?;

@@ -417,6 +417,10 @@ pub fn get_organization_requests(organization_hash: ActionHash) -> ExternResult<
 
 #[hdk_extern]
 pub fn get_request_creator(request_hash: ActionHash) -> ExternResult<Option<ActionHash>> {
+  // The creator link hangs from the chain root. The app often holds a later
+  // revision's hash, which carries no such link, and taking the creator from that
+  // revision's author instead names whoever last changed the request (#692).
+  let request_hash = resolve_chain_root(request_hash);
   let link_type_filter = LinkTypes::RequestCreator
     .try_into_filter()
     .map_err(|e| wasm_error!(WasmErrorInner::Guest(e.to_string())))?;

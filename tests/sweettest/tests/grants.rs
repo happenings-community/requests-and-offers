@@ -4158,3 +4158,237 @@ async fn the_last_coordinator_is_removed_by_an_administrator_not_by_a_coordinato
     let withdrawn = delete_organization(&conductors[1], &mallory, &org).await;
     assert!(withdrawn.is_err(), "the creator does not withdraw it: {withdrawn:?}");
 }
+
+/// The rest of consent's refusals, past the coordinator (stewarding steps 1 and 2):
+/// who writes an invitation and what it may offer, how an acceptance names its
+/// invitation and device, that invitations and their index are never rewritten or
+/// tombstoned, and the removal record's own rules. Each is a forgery an honest app
+/// never writes. **To make one go red:** remove its rule in `administration` or
+/// `users_organizations` integrity (the stewarding mutation legs do this).
+#[tokio::test(flavor = "multi_thread")]
+async fn invitations_and_removals_are_checked_past_the_coordinator() {
+    const INVITATIONS_FOR_LINK: u8 = 9; // LinkTypes::InvitationsFor in administration_integrity
+    const ORGANIZATION_REMOVALS_LINK: u8 = 12; // LinkTypes::OrganizationRemovals in users_organizations_integrity
+    let (conductors, cells, mallory) = setup_agents_and_a_forger(1, true).await;
+    let alice = &cells[0];
+    let users = everyone_accepted(&conductors, &[alice, &mallory]).await;
+    let administration = zome_index(&conductors[1], &mallory, "administration_integrity").await;
+    let users_organizations = zome_index(&conductors[1], &mallory, "users_organizations_integrity").await;
+    let her_member_grant = grant_for_role(&conductors[1], &mallory, mallory.agent_pubkey(), "member").await;
+    let alices_admin = admin_grant_of(&conductors[0], alice, alice.agent_pubkey())
+        .await
+        .expect("Alice, the progenitor, administers the network");
+    let hers: MyDevice = conductors[1].call(&mallory.zome("users_organizations"), "get_my_device", ()).await;
+
+    // Alice's organisation, accepted, with Alice as its member.
+    let org: Record = conductors[0]
+        .call(&alice.zome("users_organizations"), "create_organization", sample_organization("Alice's"))
+        .await;
+    let org = org.action_address().clone();
+    await_consistency_s(15, [alice, &mallory]).await.unwrap();
+    accept_entity(&conductors[0], alice, ENTITY_ORGANIZATIONS, org.clone()).await;
+    await_consistency_s(15, [alice, &mallory]).await.unwrap();
+
+    // ── Writing an invitation ────────────────────────────────────────────────
+    let on_alices_grant = forge_entry(
+        &conductors[1],
+        &mallory,
+        administration,
+        INVITATION,
+        Invitation {
+            invitee: users[1].clone(),
+            offer: InvitationOffer::Role { role: "admin".to_string(), scope: None },
+            grant: alices_admin.clone(),
+        },
+    )
+    .await;
+    refused(&on_alices_grant, "an invitation is written by the holder of the grant it rests on", "an invitation on someone else's grant");
+
+    let to_member = forge_entry(
+        &conductors[1],
+        &mallory,
+        administration,
+        INVITATION,
+        Invitation {
+            invitee: users[0].clone(),
+            offer: InvitationOffer::Role { role: "member".to_string(), scope: None },
+            grant: her_member_grant.clone(),
+        },
+    )
+    .await;
+    refused(&to_member, "member grants come with acceptance, not by invitation", "an invitation to the member role");
+
+    let into_org = forge_entry(
+        &conductors[1],
+        &mallory,
+        administration,
+        INVITATION,
+        Invitation {
+            invitee: users[1].clone(),
+            offer: InvitationOffer::Membership { organization: org.clone() },
+            grant: her_member_grant.clone(),
+        },
+    )
+    .await;
+    refused(&into_org, "needs a grant that may add its members", "an invitation into an organisation on a member grant");
+
+    // ── Alice's invitation, and what Mallory cannot do with it ───────────────
+    let invitation: ActionHash = conductors[0]
+        .call(
+            &alice.zome("administration"),
+            "invite",
+            serde_json::json!({ "invitee": users[1], "offer": { "Role": { "role": "admin", "scope": null } } }),
+        )
+        .await;
+    await_consistency_s(15, [alice, &mallory]).await.unwrap();
+
+    let withdrawn: Result<ActionHash, String> = reason(
+        conductors[1]
+            .call_fallible::<_, ActionHash>(&mallory.zome("forge"), "forge_delete", invitation.clone())
+            .await,
+    );
+    refused(&withdrawn, "an invitation is withdrawn only by its inviter", "Mallory withdrawing Alice's invitation");
+
+    let index = links_of(&conductors[1], &mallory, users[1].clone().into(), administration, INVITATIONS_FOR_LINK).await;
+    let index_link = index
+        .iter()
+        .find(|link| link.target == invitation.clone().into())
+        .expect("Alice's invitation is indexed under Mallory")
+        .create_link_hash
+        .clone();
+    let index_tombstone = forge_delete_link(&conductors[1], &mallory, index_link).await;
+    refused(&index_tombstone, "an invitations link is never tombstoned", "a tombstone on an invitations link");
+
+    let index_forged = forge_link(
+        &conductors[1],
+        &mallory,
+        users[0].clone().into(),
+        invitation.clone().into(),
+        administration,
+        INVITATIONS_FOR_LINK,
+        Vec::new(),
+    )
+    .await;
+    refused(&index_forged, "an invitations link runs from the invited person", "an invitations link Mallory did not write the invitation for");
+
+    let accepting = |holder: AgentPubKey, invitation: ActionHash, device: ActionHash| RoleGrant {
+        role: "admin".to_string(),
+        holder,
+        scope: None,
+        authority: Authority::Invitation { invitation, device },
+    };
+    let not_an_invitation = forge_entry(
+        &conductors[1],
+        &mallory,
+        administration,
+        ROLE_GRANT,
+        accepting(mallory.agent_pubkey().clone(), her_member_grant.clone(), hers.device.clone()),
+    )
+    .await;
+    refused(&not_an_invitation, "the invitation named is not an invitation", "an acceptance naming a grant as its invitation");
+
+    let for_alice = forge_entry(
+        &conductors[1],
+        &mallory,
+        administration,
+        ROLE_GRANT,
+        accepting(alice.agent_pubkey().clone(), invitation.clone(), hers.device.clone()),
+    )
+    .await;
+    refused(&for_alice, "a grant accepted from an invitation is written by its holder", "an acceptance written for someone else");
+
+    let no_device = forge_entry(
+        &conductors[1],
+        &mallory,
+        administration,
+        ROLE_GRANT,
+        accepting(mallory.agent_pubkey().clone(), invitation.clone(), her_member_grant.clone()),
+    )
+    .await;
+    refused(&no_device, "the device proof is not a link from the invited person to a device", "an acceptance whose device proof is a grant");
+
+    // A member link carrying an invitation in its tag must be accepting a membership of
+    // that organisation: Alice's invitation offers a role, not a membership.
+    let mut tag = invitation.get_raw_39().to_vec();
+    tag.extend_from_slice(hers.device.get_raw_39());
+    let joined_on_role_invitation = forge_link(
+        &conductors[1],
+        &mallory,
+        org.clone().into(),
+        users[1].clone().into(),
+        users_organizations,
+        ORGANIZATION_MEMBERS_LINK,
+        tag,
+    )
+    .await;
+    refused(&joined_on_role_invitation, "the invitation offers something else", "a member link accepting a role invitation");
+
+    // ── Mallory accepts, and her own invitation is never rewritten ───────────
+    let accepted: bool = conductors[1]
+        .call(&mallory.zome("administration"), "accept_invitation", invitation.clone())
+        .await;
+    assert!(accepted, "Mallory accepts the invitation");
+    await_consistency_s(15, [alice, &mallory]).await.unwrap();
+    let her_admin = admin_grant_of(&conductors[1], &mallory, mallory.agent_pubkey())
+        .await
+        .expect("Mallory administers after accepting");
+    let hers_to_alice = Invitation {
+        invitee: users[0].clone(),
+        offer: InvitationOffer::Role { role: "org_coordinator".to_string(), scope: Some(org.clone()) },
+        grant: her_admin.clone(),
+    };
+    let her_invitation = forge_entry(&conductors[1], &mallory, administration, INVITATION, hers_to_alice.clone())
+        .await
+        .expect("an administrator's invitation to coordinate is valid");
+    let rewritten = forge_update(&conductors[1], &mallory, &her_invitation, hers_to_alice).await;
+    refused(&rewritten, "an invitation is never updated", "an update to an invitation");
+
+    // ── The removal record ───────────────────────────────────────────────────
+    let long = forge_entry(
+        &conductors[1],
+        &mallory,
+        users_organizations,
+        REMOVAL,
+        Removal { link: hers.device.clone(), grant: None, device: None, reason: Some("x".repeat(501)) },
+    )
+    .await;
+    refused(&long, "a removal's reason is at most 500 bytes", "a removal with a long reason");
+
+    let not_membership = forge_entry(
+        &conductors[1],
+        &mallory,
+        users_organizations,
+        REMOVAL,
+        Removal { link: hers.device.clone(), grant: None, device: Some(hers.device.clone()), reason: None },
+    )
+    .await;
+    refused(&not_membership, "a removal names an organisation's member, coordinator or contact link", "a removal of a device link");
+
+    let members: Vec<Link> = conductors[1]
+        .call(&mallory.zome("users_organizations"), "get_organization_members_links", org.clone())
+        .await;
+    let alices_link = members
+        .iter()
+        .find(|link| link.target == users[0].clone().into())
+        .expect("Alice is a member of her organisation")
+        .create_link_hash
+        .clone();
+    let removal = Removal { link: alices_link, grant: Some(her_admin), device: None, reason: Some("checked".to_string()) };
+    let her_removal = forge_entry(&conductors[1], &mallory, users_organizations, REMOVAL, removal.clone())
+        .await
+        .expect("an administrator's removal is valid");
+    let rewritten_removal = forge_update(&conductors[1], &mallory, &her_removal, removal).await;
+    refused(&rewritten_removal, "a removal is a record: never updated or deleted", "an update to a removal");
+
+    let removal_index = forge_link(
+        &conductors[1],
+        &mallory,
+        users[0].clone().into(),
+        her_removal.into(),
+        users_organizations,
+        ORGANIZATION_REMOVALS_LINK,
+        Vec::new(),
+    )
+    .await;
+    refused(&removal_index, "an OrganizationRemovals link runs from the organisation", "a removals link from somewhere other than the organisation");
+}

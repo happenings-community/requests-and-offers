@@ -471,6 +471,19 @@ struct StatusShapedLikeARevocation {
 }
 holochain_serialized_bytes::holochain_serial!(StatusShapedLikeARevocation);
 
+/// A `Status` carrying an invitation's fields. It decodes as a `Status`, and, read
+/// by anything that does not check the entry type, as an `Invitation` too.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+struct StatusShapedLikeAnInvitation {
+    status_type: String,
+    reason: Option<String>,
+    suspended_until: Option<i64>,
+    invitee: ActionHash,
+    offer: InvitationOffer,
+    grant: ActionHash,
+}
+holochain_serialized_bytes::holochain_serial!(StatusShapedLikeAnInvitation);
+
 fn refused(outcome: &Result<ActionHash, String>, expected: &str, what: &str) {
     match outcome {
         Ok(hash) => panic!("{what} should be refused, but was written as {hash}"),
@@ -3454,7 +3467,10 @@ async fn a_listing_names_the_approval_of_its_service_type() {
             .call_fallible::<_, Record>(&mallory.zome("requests"), "create_request", sample_request("rejected", rejected, fpf.clone()))
             .await,
     );
-    assert!(through_the_app.is_err(), "the coordinator refuses a rejected service type");
+    assert!(
+        through_the_app.as_ref().is_err_and(|e| e.contains("That service type is not approved")),
+        "the coordinator refuses a rejected service type: {through_the_app:?}"
+    );
 
     // The honest write names gardening's approval; an update cannot swap it.
     let gift = |request: Request| naming(request, &[fpf.clone()], &[fpfs.clone()]);
@@ -4154,9 +4170,15 @@ async fn the_last_coordinator_is_removed_by_an_administrator_not_by_a_coordinato
             )
             .await,
     );
-    assert!(edit.is_err(), "the creator does not edit it with no grant: {edit:?}");
+    assert!(
+        edit.as_ref().is_err_and(|e| e.contains("Not a coordinator")),
+        "the creator does not edit it with no grant: {edit:?}"
+    );
     let withdrawn = delete_organization(&conductors[1], &mallory, &org).await;
-    assert!(withdrawn.is_err(), "the creator does not withdraw it: {withdrawn:?}");
+    assert!(
+        withdrawn.as_ref().is_err_and(|e| e.contains("Not a coordinator")),
+        "the creator does not withdraw it: {withdrawn:?}"
+    );
 }
 
 /// The rest of consent's refusals, past the coordinator (stewarding steps 1 and 2):
@@ -4285,7 +4307,43 @@ async fn invitations_and_removals_are_checked_past_the_coordinator() {
         accepting(mallory.agent_pubkey().clone(), her_member_grant.clone(), hers.device.clone()),
     )
     .await;
-    refused(&not_an_invitation, "the invitation named is not an invitation", "an acceptance naming a grant as its invitation");
+    // A grant does not even decode as an invitation, so it is refused by the type
+    // check or, without it, by decoding: either way "the invitation named ...".
+    refused(&not_an_invitation, "the invitation named", "an acceptance naming a grant as its invitation");
+
+    // A pending status is anyone's to write, and one carrying an invitation's fields
+    // decodes as an invitation. An acceptance trusts the invitation it names (its
+    // inviter and grant were checked when it was written), so the type check alone
+    // stops Mallory making herself an administrator from her own status.
+    let shaped = forge_entry(
+        &conductors[1],
+        &mallory,
+        administration,
+        STATUS,
+        StatusShapedLikeAnInvitation {
+            status_type: "pending".to_string(),
+            reason: Some("not an invitation".to_string()),
+            suspended_until: None,
+            invitee: hers.user.clone(),
+            offer: InvitationOffer::Role { role: "admin".to_string(), scope: None },
+            grant: her_member_grant.clone(),
+        },
+    )
+    .await
+    .expect("a pending status is anyone's to write");
+    let from_a_status = forge_entry(
+        &conductors[1],
+        &mallory,
+        administration,
+        ROLE_GRANT,
+        accepting(mallory.agent_pubkey().clone(), shaped, hers.device.clone()),
+    )
+    .await;
+    refused(
+        &from_a_status,
+        "the invitation named is not an invitation",
+        "an acceptance naming a status shaped like an invitation",
+    );
 
     let for_alice = forge_entry(
         &conductors[1],

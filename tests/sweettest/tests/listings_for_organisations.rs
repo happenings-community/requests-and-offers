@@ -352,6 +352,44 @@ async fn posting_for_an_organisation_is_checked_past_the_coordinator() {
     refused(&link, "linked only to the organisation its entry names", "linking an organisation to a listing that does not name it");
 }
 
+/// The app refuses a removal of someone else's listing without a reason before
+/// writing anything, so validation's own rule is checked here: Mallory, a
+/// coordinator of the organisation with the forge zome, writes the removal herself.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_removal_by_someone_else_needs_a_reason_past_the_coordinator() {
+    let w = world().await;
+    let all = [&w.alice, &w.bob, &w.carol, &w.mallory];
+    let mallory_user = user_of(&w.conductors[3], &w.mallory).await;
+    invite_and_accept(
+        (&w.conductors[1], &w.bob),
+        "users_organizations",
+        "invite_coordinator_to_organization",
+        json!({ "organization_original_action_hash": w.org, "user_original_action_hash": mallory_user }),
+        (&w.conductors[3], &w.mallory),
+        &all,
+    )
+    .await;
+    w.sync().await;
+
+    let latest = w.latest(3, &w.mallory).await;
+    let grant = grant_for(&w.conductors[3], &w.mallory, "org_coordinator", Some(&w.org)).await;
+
+    let mut unexplained = offer_of(&latest);
+    unexplained.status = "Removed".into();
+    unexplained.status_reason = None;
+    unexplained.grant = Some(grant.clone());
+    let forged = forge_update(&w.conductors[3], &w.mallory, latest.action_address(), unexplained).await;
+    refused(&forged, "someone else posted needs a reason", "a coordinator's own write removing a listing without a reason");
+
+    // The same write with a reason is accepted, so the refusal above is the reason rule.
+    let mut explained = offer_of(&latest);
+    explained.status = "Removed".into();
+    explained.status_reason = Some("Out of date".into());
+    explained.grant = Some(grant);
+    let written = forge_update(&w.conductors[3], &w.mallory, latest.action_address(), explained).await;
+    assert!(written.is_ok(), "a coordinator's own removal with a reason is accepted: {written:?}");
+}
+
 /// Removal and restore: a coordinator removes the organisation's listing with a reason;
 /// it leaves the organisation's list and the active list; its creator cannot undo a
 /// coordinator's removal; the coordinator restores it. Past the coordinator, a member
@@ -367,15 +405,9 @@ async fn a_coordinator_removes_and_restores_an_organisations_listing() {
     );
     refused(&no_reason, "needs a reason", "a coordinator removing someone else's listing without a reason");
 
-    // The app refuses that before writing anything, so validation's own reason rule
-    // is checked here with Carol writing the removal herself, past the coordinator.
-    let latest = w.latest(2, &w.carol).await;
-    let mut unexplained = offer_of(&latest);
-    unexplained.status = "Removed".into();
-    unexplained.status_reason = None;
-    unexplained.grant = Some(grant_for(&w.conductors[2], &w.carol, "org_coordinator", Some(&w.org)).await);
-    let forged = forge_update(&w.conductors[2], &w.carol, latest.action_address(), unexplained).await;
-    refused(&forged, "someone else posted needs a reason", "a coordinator's own write removing a listing without a reason");
+    // The app refuses that before writing anything; validation's own reason rule is
+    // checked past the coordinator in
+    // `a_removal_by_someone_else_needs_a_reason_past_the_coordinator`.
 
     let removed: Record = w.conductors[2]
         .call(&w.carol.zome("offers"), "remove_offer", json!({ "original_action_hash": w.offer, "reason": "Out of date" }))

@@ -8,16 +8,10 @@ import {
   type HolochainClientService
 } from '$lib/services/HolochainClientService.svelte';
 import { UsersServiceTag, type UsersService } from '$lib/services/zomes/users.service';
-
-// The users store reads a member's status through the administration store, imported at
-// module level: stood in for before the store is imported.
-vi.mock('$lib/stores/administration.store.svelte', () => ({
-  default: {
-    getLatestStatusForEntity: vi.fn()
-  }
-}));
-
-import administrationStore from '$lib/stores/administration.store.svelte';
+import {
+  AdministrationServiceTag,
+  type AdministrationService
+} from '$lib/services/zomes/administration.service';
 import { createUsersStore, type UsersStore } from '$lib/stores/users.store.svelte';
 
 /**
@@ -53,6 +47,23 @@ const usersService = {
   getLatestUserRecord: vi.fn(() => E.succeed(record))
 } as unknown as UsersService;
 
+// The users store reads a member's status through the administration service (Phase 1,
+// PR 1.6): the stand-in answers with a status record of the type each test sets.
+const statusRecord = (status_type: string) =>
+  ({
+    signed_action: {
+      hashed: {
+        hash: new Uint8Array(39).fill(9),
+        content: { header: { timestamp: Date.now() * 1000 }, data: { type: 'Create' } }
+      }
+    },
+    entry: { Present: { entry: encode({ status_type, reason: null, suspended_until: null }) } }
+  }) as unknown as HcRecord;
+
+const administrationService = {
+  getLatestStatusRecordForEntity: vi.fn()
+} as unknown as AdministrationService;
+
 const holochainClient = {
   callZome: vi.fn(),
   waitForConnection: vi.fn(() => Promise.resolve())
@@ -65,6 +76,7 @@ describe('getLatestUser and the accepted members list', () => {
     store = await E.runPromise(
       createUsersStore().pipe(
         E.provideService(UsersServiceTag, usersService),
+        E.provideService(AdministrationServiceTag, administrationService),
         E.provide(CacheServiceLive),
         E.provideService(HolochainClientServiceTag, holochainClient)
       )
@@ -72,8 +84,8 @@ describe('getLatestUser and the accepted members list', () => {
   });
 
   const readAs = (status_type: string) => {
-    vi.mocked(administrationStore.getLatestStatusForEntity).mockReturnValue(
-      E.succeed({ status_type } as never)
+    vi.mocked(administrationService.getLatestStatusRecordForEntity).mockReturnValue(
+      E.succeed(statusRecord(status_type))
     );
     return E.runPromise(store.getLatestUser(hash));
   };

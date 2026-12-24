@@ -17,10 +17,13 @@ vi.mock('@apollo/client/core', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@apollo/client/core')>();
   return {
     ...actual,
-    ApolloClient: vi.fn().mockImplementation(() => ({
-      mutate: mockMutate,
-      query: mockQuery
-    }))
+    // `new ApolloClient(...)` constructs the mock, and Vitest 4 refuses an arrow function there.
+    ApolloClient: vi.fn().mockImplementation(function () {
+      return {
+        mutate: mockMutate,
+        query: mockQuery
+      };
+    })
   };
 });
 
@@ -29,7 +32,10 @@ vi.mock('@valueflows/vf-graphql-holochain', () => ({
 }));
 
 vi.mock('@apollo/client/link/schema', () => ({
-  SchemaLink: vi.fn().mockImplementation(() => ({}))
+  // `new SchemaLink(...)` constructs the mock, and Vitest 4 refuses an arrow function there.
+  SchemaLink: vi.fn().mockImplementation(function () {
+    return {};
+  })
 }));
 
 // ─────────────────────────────────────────────────────────────────────────────

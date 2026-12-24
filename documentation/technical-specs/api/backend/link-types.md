@@ -433,14 +433,8 @@ pub fn get_all_service_types() -> ExternResult<Vec<Record>> {
     Ok(records)
 }
 
-// Get entities by tag
-pub fn get_service_types_by_tag(tag: String) -> ExternResult<Vec<Record>> {
-    let tag_path = Path::from(format!("tag.{}", tag));
-    let links = get_links(tag_path.path_entry_hash()?, LinkTypes::TagToServiceType, None)?;
-
-    // Convert links to records (same pattern as above)
-    // ...
-}
+// Get the entries linked to an anchor: the same pattern with another link type.
+// The tag lookup that used to illustrate it (`get_service_types_by_tag`) was removed with the tag system.
 ```
 
 ## Performance Considerations

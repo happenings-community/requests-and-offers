@@ -994,3 +994,29 @@ async fn a_medium_keeps_its_code_and_type_when_edited() {
     refused(update(edit("HOURS", "Time bank hours", "currency")).await, reason, "an edit to the code");
     update(edit("TBH", "Community hours", "currency")).await.expect("a new name is accepted");
 }
+
+/// A first proposal's listing side is the listing's poster or, on an organisation's
+/// listing, someone holding ManageListings there (stewarding step 3, ruling 52).
+/// Alice writes a proposal on Bob's personal offer naming Carol as its provider.
+/// **To make it go red:** drop the `ListingSideCannotStand` check in the exchanges
+/// integrity zome (the stewarding mutation legs do this).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_proposals_listing_side_is_its_poster_or_stands_for_it() {
+    let w = world().await;
+    let (_p, proposal) = w.propose().await;
+    let carol_user = member_hash(&w.conductors[2], &w.carol).await;
+
+    let mut carol_for_bob = proposal.clone();
+    carol_for_bob.provider = carol_user.clone();
+    carol_for_bob.counterparty = carol_user;
+    carol_for_bob.counters = None;
+    let forged = w.conductors[0]
+        .call_fallible::<_, ActionHash>(&w.alice.zome("exchanges_probe"), "probe_create_agreement", carol_for_bob)
+        .await
+        .map_err(|e| format!("{e:?}"));
+    refused(
+        forged,
+        "an agreement's listing side is its poster or holds ManageListings",
+        "a proposal naming someone else as the poster's side",
+    );
+}

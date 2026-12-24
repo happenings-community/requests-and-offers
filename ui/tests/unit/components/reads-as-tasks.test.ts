@@ -38,7 +38,13 @@ const stub = vi.hoisted(() => async () => ({
 
 vi.mock('@skeletonlabs/skeleton', async () => {
   const { default: Empty } = await import('../../mocks/Empty.svelte');
-  const user = { name: 'Ada', nickname: 'ada', email: 'a@b.c', user_type: 'creator' };
+  const user = {
+    name: 'Ada',
+    nickname: 'ada',
+    email: 'a@b.c',
+    user_type: 'creator',
+    original_action_hash: new Uint8Array(39).fill(7)
+  };
   const organization = { name: 'Acme', description: '', status: {} };
   const meta = { user, organization };
   return {
@@ -79,14 +85,14 @@ vi.mock('$lib/stores/organizations.store.svelte', () => ({
   }
 }));
 
-const { default: UserDetailsModal } = await import(
-  '$lib/components/users/UserDetailsModal.svelte'
-);
+const { default: UserDetailsModal } = await import('$lib/components/users/UserDetailsModal.svelte');
 const { default: OrganizationDetailsModal } = await import(
   '$lib/components/organizations/OrganizationDetailsModal.svelte'
 );
 const { default: OfferCard } = await import('$lib/components/offers/OfferCard.svelte');
 const { default: RequestCard } = await import('$lib/components/requests/RequestCard.svelte');
+
+const { storeEventBus } = await import('$lib/stores/storeEvents');
 
 const hash = (fill: number) => new Uint8Array(39).fill(fill);
 
@@ -113,6 +119,40 @@ describe('the detail modals read their status as a task', () => {
     unmount();
     await settle();
     expect(reads.started[0].interrupted).toBe(true);
+  });
+
+  it('UserDetailsModal refreshes when the event names the same user by bytes, not by object', async () => {
+    const { unmount } = render(UserDetailsModal);
+    await settle();
+    expect(reads.started).toHaveLength(1);
+
+    // A different Uint8Array holding the same bytes: `===` would call it another user.
+    storeEventBus.emit('user:status:updated', {
+      user: { original_action_hash: new Uint8Array(39).fill(7) } as never
+    } as never);
+    await settle();
+
+    expect(reads.started).toHaveLength(2);
+    expect(reads.started[0].interrupted).toBe(true);
+
+    unmount();
+    await settle();
+  });
+
+  it('UserDetailsModal ignores an event for another user', async () => {
+    const { unmount } = render(UserDetailsModal);
+    await settle();
+
+    storeEventBus.emit('user:status:updated', {
+      user: { original_action_hash: new Uint8Array(39).fill(8) } as never
+    } as never);
+    await settle();
+
+    expect(reads.started).toHaveLength(1);
+    expect(reads.started[0].interrupted).toBe(false);
+
+    unmount();
+    await settle();
   });
 
   it('OrganizationDetailsModal interrupts the read when the modal closes', async () => {

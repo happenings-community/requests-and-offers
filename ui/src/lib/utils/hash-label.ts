@@ -18,3 +18,14 @@ export function hashLabel(hash: string | null | undefined, chars = 8): string {
   }
   return hash.length > chars ? `…${hash.slice(-chars)}` : hash;
 }
+
+/**
+ * Whether two hashes hold the same bytes. Hashes are `Uint8Array`s, so `===` is true only for
+ * the same object; two reads of one record give two arrays. A missing hash equals nothing.
+ */
+export function hashesEqual(
+  a: Uint8Array | null | undefined,
+  b: Uint8Array | null | undefined
+): boolean {
+  return !!a && !!b && encodeHashToBase64(a) === encodeHashToBase64(b);
+}

@@ -38,11 +38,13 @@ describe('mockedListingTerms', () => {
     expect(terms).toEqual({ serviceType: hash(1), mediums: [hash(3)] });
   });
 
-  it('says what is missing when none is approved', async () => {
+  it('names no medium when none is approved: a listing may have none', async () => {
     approved.mediums = [];
-    await expect(mockedListingTerms({ serviceTypes: [], mediums: [] })).rejects.toThrow(
-      'approve a medium of exchange first'
-    );
+    const terms = await mockedListingTerms({ serviceTypes: [hash(8)], mediums: [] });
+    expect(terms).toEqual({ serviceType: hash(8), mediums: [] });
+  });
+
+  it('says what is missing when no service type is approved', async () => {
     approved.serviceTypes = [];
     await expect(mockedListingTerms({ serviceTypes: [], mediums: [] })).rejects.toThrow(
       'approve a service type first'

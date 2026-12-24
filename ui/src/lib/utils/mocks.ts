@@ -482,8 +482,8 @@ export function createSuggestedMockedMediumOfExchange(): MediumOfExchangeInDHT {
 
 /**
  * The service type and mediums a mocked listing names: what is ticked in the form, or else
- * the first approved one of each. A listing cannot be written without either, so with none
- * approved this fails and says what is missing.
+ * the first approved one of each. A listing needs a service type, so with none approved this
+ * fails and says so; mediums are optional, so with none approved it names none.
  */
 export async function mockedListingTerms(ticked: {
   serviceTypes: ActionHash[];
@@ -497,6 +497,5 @@ export async function mockedListingTerms(ticked: {
   if (ticked.mediums.length > 0) return { serviceType, mediums: [...ticked.mediums] };
   const medium = (await runEffect(mediumsOfExchangeStore.getApprovedMediumsOfExchange()))[0]
     ?.original_action_hash;
-  if (!medium) throw new Error('approve a medium of exchange first');
-  return { serviceType, mediums: [medium] };
+  return { serviceType, mediums: medium ? [medium] : [] };
 }

@@ -78,6 +78,7 @@ pub enum LinkTypes {
     AgentGrants,          // A holder's key to each grant they hold
     AllGrants,            // A role's path to every grant of that role
     GrantRevocations,     // A grant to the revocation that withdraws it
+    InvitationsFor,       // An invitee's User record to each invitation made to them
 }
 ```
 
@@ -91,9 +92,9 @@ pub enum LinkTypes {
 pub fn add_administrator(input: EntityActionHashAgents) -> ExternResult<bool>
 ```
 
-The sole public extern for administrator registration. To write a grant the caller must hold an admin grant, or be the network progenitor, or, on a network with no progenitor key, be the first user while no agent holds a live admin grant. It writes an admin grant (see *The chain of grants* below) and the roster links for each agent key that does not already hold one, and is idempotent key by key: called for keys that all hold a live admin grant, it writes nothing and returns `true` to any caller.
+Writes the first administrators only, on the progenitor's root: to write a grant the caller must be the network progenitor or, on a network with no progenitor key, the first user while no agent holds a live admin grant. Every later administrator accepts the role from an invitation (see *Invitations* below), and validation refuses an admin or steward grant written by a granter, so an administrator calling this for someone else is refused (stewarding step 2). It writes an admin grant (see *The chain of grants* below) and the roster links for each agent key that does not already hold one, and is idempotent key by key: called for keys that all hold a live admin grant, it writes nothing and returns `true` to any caller.
 
-- To write a grant, requires the caller to be an administrator, the progenitor, or the first user on a keyless network (above)
+- To write a grant, requires the caller to be the progenitor, or the first user on a keyless network (above)
 - Idempotent: safe to call when already an administrator
 - Asks the grants, key by key: a key that already holds a live admin grant is left as it is, and a grant is written for each key that does not (so an administrator revoked through `revoke_role`, whom the roster still lists, can be appointed again)
 - Returns `true` when every key holds a live admin grant afterwards, whether or not this call wrote one
@@ -109,6 +110,63 @@ pub fn remove_administrator(input: EntityActionHashAgents) -> ExternResult<bool>
 - Revokes each agent's admin grant first, which is what ends the role
 - Then removes the roster links; one that is already gone is not an error
 - Returns success boolean
+
+### Invitations
+
+Roles and memberships are given by consent (stewarding step 2). Someone who could give a role or a membership writes an `Invitation`; the invited person takes it up by writing the grant themselves, or their member link, from each device they accept on. Nobody is added directly, and `grant_role` is gone: network roles come only from the progenitor's root or an accepted invitation.
+
+**The entry.** `Invitation { invitee, offer, grant }`: the invitee's User record (original hash); what is offered, `Offer::Role { role, scope }` (a role, with an organisation's hash for `org_coordinator`) or `Offer::Membership { organization }`; and the inviter's grant, held by the invitation's author. It is never updated. Withdrawing it deletes it, which only the read side sees.
+
+**Accepting.** The accepted grant carries `Authority::Invitation { invitation, device }`, where `device` is the `UserAgents` link from the invited person's User record to the accepting key.
+
+##### `invite`
+
+```rust
+pub fn invite(input: InviteInput) -> ExternResult<ActionHash>
+```
+
+- `InviteInput { invitee, offer }`. Writes the invitation on the caller's grant that may give the offer, and the `InvitationsFor` link from the invitee
+- Sends the invitee's devices a remote signal carrying the invitation's hash, best effort: the invitation on the DHT is the delivery
+- The organisation calls `invite_member_to_organization` and `invite_coordinator_to_organization` (see [organisations](organizations.md)) use it, and invite only people the network has accepted
+
+##### `get_my_invitations`
+
+```rust
+pub fn get_my_invitations(_: ()) -> ExternResult<Vec<InvitationView>>
+```
+
+- The invitations made to the caller that are still open and that this device has not accepted, each as `{ hash, invitation, inviter, at }`
+
+##### `accept_invitation`
+
+```rust
+pub fn accept_invitation(invitation_hash: ActionHash) -> ExternResult<bool>
+```
+
+- Takes up an invitation made to the caller: writes their own grant from it, with the links that go with the role, or their membership link (through `users_organizations`' `accept_membership` or `link_accepted_coordinator`)
+- Needs the invitation still open and made to the caller, and the caller accepted now (not pending, suspended or rejected)
+
+##### `withdraw_invitation`
+
+```rust
+pub fn withdraw_invitation(invitation: ActionHash) -> ExternResult<ActionHash>
+```
+
+- Deletes an invitation the caller made. A grant already accepted from it stands; one accepted after the withdrawal is not counted
+
+##### `invitation_was_open`
+
+```rust
+pub fn invitation_was_open(input: InvitationOpenInput) -> ExternResult<bool>
+```
+
+- Whether an invitation was still open at a moment, for `users_organizations`, which counts a member link accepted from an invitation only if it was
+
+##### `recv_remote_signal`
+
+- Receives an invitation's hash, or the news that the agent's status changed, from an inviter or whoever decided the status, permitted by the cap grant in `init`. The hash is a claim, not a fact: the interface takes it only as a cue to read the agent's own invitations or status again. A pending member's status poll slows from 15 seconds to 2 minutes as the fallback
+
+**What validation checks** (`administration_integrity`): an invitation is written by the holder of the grant it names, which may give the offer, never to the `member` role, and into an organisation only on AddMembers; it is never updated, and deleted only by its inviter. `InvitationsFor` runs from the invitee to an invitation written by the link's author, and is never tombstoned. A grant accepted from an invitation is written by its holder, names a real invitation, takes exactly what was offered, carries a device proof that is a `UserAgents` link from the invitee to the holder, and is the first acceptance on that device. An admin or steward grant written by a granter is refused. What validation cannot see is listed in `documentation/architecture/validation.md`: whether the invitation was open, or the inviter's grant unrevoked, when it was accepted. Readers decide that.
 
 #### Query Functions
 
@@ -325,6 +383,7 @@ An act of authority in this zome is a **role act**: a record that names the gran
 ### Entries
 
 - **`RoleGrant`** `{ role, holder, scope, authority }`. `role` is `admin`, `member`, `org_coordinator` (scoped to an organisation) or `steward` (only on a network with the stewarding module). `authority` is either `Progenitor { signature }` — the progenitor key's signature over the grant's body, admitted for `admin` only — or `Grant(hash)`: a grant above it whose holder wrote this one and whose role may grant this role in this scope (`utils::grants::may_grant`).
+- **`Invitation`** `{ invitee, offer, grant }`: an offer of a role or a membership; see *Invitations* above. A grant taken up from one has `authority` `Invitation { invitation, device }`, written by its own holder.
 - **`RoleRevocation`** `{ grant, authority, reason }`: withdraws a grant. Written by the holder of a grant that could have given the role. The grant stands as a record; `can` treats it as withdrawn.
 
 Grants and revocations are records: never updated, never deleted. The only way to end a grant is a revocation.
@@ -347,7 +406,7 @@ Grants and revocations are records: never updated, never deleted. The only way t
 
 The remedy for a removed holder who goes on acting is with people, not with this zome: the graduated response of the stewarding module, where removal needs a second signature, and the founder's key as the last resort (beta 1).
 
-A grant record `can` cannot fetch counts as not held: `can` answers from the agent's grants it can read, and `get_agent_grants` leaves the record out. An `AgentGrants` link only validates once its grant does, so such a grant is valid and simply out of this node's reach; leaving it out can only find fewer powers, never more. Before #646 one such record failed every check the agent made, and the interface read that as having no profile. The readers that revoke or decide whether to write a grant still treat it as an error, not a refusal, so the caller hears that the question could not be answered: `revoke_all` (and so suspension), `grant_role`, the last-administrator count, `issue_member_grants`, and the two granting decisions, the authority a new grant rests on and whether `add_administrator` writes an admin grant (`can_local_strict`). Adding an organisation coordinator asks the lenient `can` whether the member already coordinates, then calls `grant_role`, whose own refusing read errors rather than write a second grant. Counting administrators refuses in the same way: `is_there_an_administrator` does, and so do `can_claim_first_administrator` and `claim_first_administrator` on a network with no key: a newcomer whose node can see an admin grant's index link and not yet the grant itself is told to try again, where the roster count it replaces fetched nothing. `get_live_administrator_agents` reads the same way, so a `send_role_message` to the administrators fails in the same window, where the roster read it replaces fetched only links.
+A grant record `can` cannot fetch counts as not held: `can` answers from the agent's grants it can read, and `get_agent_grants` leaves the record out. An `AgentGrants` link only validates once its grant does, so such a grant is valid and simply out of this node's reach; leaving it out can only find fewer powers, never more. Before #646 one such record failed every check the agent made, and the interface read that as having no profile. The readers that revoke or decide whether to write a grant still treat it as an error, not a refusal, so the caller hears that the question could not be answered: `revoke_all` (and so suspension), the last-administrator count, `issue_member_grants`, and the two granting decisions, the authority a new grant rests on and whether `add_administrator` writes an admin grant (`can_local_strict`). Inviting an organisation coordinator asks the lenient `can` whether the person already coordinates; accepting writes the grant from the invitation, once per device, which validation enforces. Counting administrators refuses in the same way: `is_there_an_administrator` does, and so do `can_claim_first_administrator` and `claim_first_administrator` on a network with no key: a newcomer whose node can see an admin grant's index link and not yet the grant itself is told to try again, where the roster count it replaces fetched nothing. `get_live_administrator_agents` reads the same way, so a `send_role_message` to the administrators fails in the same window, where the roster read it replaces fetched only links.
 
 **Not closed here, and open for beta 1** (they matter on a network with a progenitor key; without one a modified client can write itself a root and needs none of them):
 
@@ -398,7 +457,7 @@ Forged-client coverage lives in `tests/sweettest/tests/grants.rs`, where one con
 
   Once only. A later move to accepted, such as the return from a suspension, writes nothing if the creator was ever granted the role for that organisation, by a grant still live or one since revoked. A creator who stood down or was removed stays out until a coordinator adds them again. Suspending an organisation does not revoke its coordinators' grants.
 
-  "Ever granted" is the whole test, so an administrator who gives the creator the role with `grant_role` before approving leaves approval nothing to do, links included; the creator then adds themselves with `add_coordinator_to_organization`.
+  "Ever granted" is the whole test, so a creator who accepted the role from an invitation before approval leaves approval nothing to do, links included.
 
 ### Status Entry Validation
 

@@ -46,6 +46,21 @@ pub struct Offer {
 }
 ```
 
+Beside these, the entry carries the fields validation reads (`service_type_hash`, `service_type_approval`, `medium_of_exchange_hashes` and their approvals, and `grant`, described under Validation Rules) and, since stewarding step 3 (#234):
+
+```rust
+  /// The organisation the offer is posted for: its original Organization record.
+  /// Set when it is posted, never changed afterwards.
+  pub organization: Option<ActionHash>,
+  /// The poster's PostForOrganisation grant for that organisation.
+  pub organization_grant: Option<ActionHash>,
+  /// Active, Archived or Removed. `Removed` was `Deleted`; an old entry still reads.
+  pub status: ListingStatus,
+  /// Why it was removed or restored, at most 500 bytes. Who did it is the
+  /// revision's author.
+  pub status_reason: Option<String>,
+```
+
 Where the supporting types are defined as:
 
 ```rust
@@ -149,7 +164,7 @@ During creation, the `offers_coordinator` zome must:
 
 - `input`: An `OfferInput` struct containing:
   - `offer`: The offer data
-  - `organization`: Optional organization hash to associate with the offer
+  - `organization`: Optional organisation the offer is posted for. The poster needs a PostForOrganisation grant there (an organisation's coordinators, stewards and administrators hold one); the coordinator finds it and records it in `organization_grant`, and validation checks both. The organisation never changes afterwards.
   - `service_type_hash`: The one approved service type this offer names. A listing names one service; several services in one exchange belong on the agreement, as separate commitments.
 
 **Returns:**
@@ -219,28 +234,43 @@ During an update, the offer's service type stays as it is: `input.service_type_h
 
 **Access Control:**
 
-- Only the original author or an administrator can update an offer
+- Its creator; an administrator; or, for an organisation's offer, anyone holding ManageListings there (stewarding step 3), so the organisation's other coordinators carry on when its poster leaves. A removed offer takes no change but a restore.
 
-### Delete Offer
+### Remove Offer
 
 ```rust
-pub fn delete_offer(original_action_hash: ActionHash) -> ExternResult<bool>
+pub fn remove_offer(input: OfferStatusInput) -> ExternResult<Record>
 ```
 
-Deletes an offer, every revision of it, and all associated links: its place in the offers, member and organisation lists, the active and archived lists, and the service type and medium of exchange links, which each edit makes from its own revision. A revision's hash is accepted and walked back to the chain root first; if it cannot be, the delete fails rather than delete only what it was given. Before #229 a delete matched only the hash it was given and deleted only that record, so an edited offer stayed in the active list and under its service type, and its other revisions could still be read.
+Removes an offer: a new revision that changes only its status, to `Removed`, and its `status_reason`. Nothing is erased (a delete on a chain only adds a tombstone, and every copy stays readable), so offers are removed, never deleted, and validation refuses a tombstone on an offer or on its organisation link. A removed offer leaves every public list, the service type and medium of exchange lists included, and stays readable by its creator in My Listings with the reason.
 
 **Parameters:**
 
-- `original_action_hash`: The action hash of the offer to delete, or any revision's
+- `input`: `{ original_action_hash, reason }`: the offer, or any revision's hash, and an optional reason
 
 **Returns:**
 
-- `bool`: `true` once deleted
-- `Error`: If deletion fails
+- `Record`: the removing revision
 
 **Access Control:**
 
-- Only the original author or an administrator can delete an offer
+- Its creator, with or without a reason.
+- Anyone else needs ModerateListings (administrators, and stewards where the stewarding module is on) or, for an organisation's offer, ManageListings there, and a reason. The coordinator refuses a missing reason before writing; validation refuses it too.
+
+### Restore Offer
+
+```rust
+pub fn restore_offer(input: OfferStatusInput) -> ExternResult<Record>
+```
+
+Restores a removed offer to `Active`, with an optional reason, changing nothing else.
+
+**Access Control:**
+
+- Whoever could remove it, with a reason.
+- Its creator restores only a removal they made themselves. A removal by someone else is undone only by someone who could have made it: it was made for a reason, there is no re-approval, and the creator posts a new offer instead.
+
+There is no `delete_offer`.
 
 ### Get Active Offers
 
@@ -281,6 +311,8 @@ Retrieves all archived offers from the "offers.archived" path.
 
 **Implementation Details:**
 - Queries `Path("offers.archived")` with `LinkTypes::ArchivedOffers` filter
+- Each link points at the archived revision, not the chain root, so each is resolved to its root before its latest revision is read. Read from the revision, a offer removed or unarchived after archiving stayed in this list.
+- Leaves out offers whose latest revision is `Removed`; the active, user and organisation lists do too.
 - Uses `GetStrategy::Network` for DHT-wide queries
 
 ### Archive Offer
@@ -302,7 +334,7 @@ Archives an offer by moving it from the active path to the archived path.
 
 **Implementation Details:**
 1. Gets the latest offer record (follows update chain)
-2. Checks permission (author or administrator only)
+2. Checks permission (its creator, an administrator, or ManageListings for its organisation)
 3. Updates entry status to `ListingStatus::Archived`
 4. Deletes link from "offers.active" path
 5. Creates new link in "offers.archived" path
@@ -310,7 +342,7 @@ Archives an offer by moving it from the active path to the archived path.
 
 **Access Control:**
 
-- Only the original author or an administrator can archive an offer
+- Its creator; an administrator; or, for an organisation's offer, anyone holding ManageListings there (stewarding step 3), so the organisation's other coordinators carry on when its poster leaves. A removed offer takes no change but a restore.
 
 ### Get User Offers
 
@@ -389,13 +421,21 @@ Retrieves all archived offers created by a specific user.
 - Filters results to return only archived status offers
 - Used in "My Listings" archived tab
 
+### Get User Removed Offers
+
+```rust
+pub fn get_user_removed_offers(user_hash: ActionHash) -> ExternResult<Vec<Record>>
+```
+
+The removed offers a user created, the latest revision of each, for My Listings' Removed view.
+
 ### Get Offer Creator
 
 ```rust
 pub fn get_offer_creator(offer_hash: ActionHash) -> ExternResult<Option<ActionHash>>
 ```
 
-Retrieves the creator of an offer.
+Retrieves the creator of an offer: the User record that posted it. A revision's hash is accepted and resolved to the chain root, where the creator link hangs. Asked with a revision it used to find nothing, and the interface took the revision's author instead, naming whoever last changed the offer as its creator (#692).
 
 **Parameters:**
 
@@ -435,7 +475,9 @@ Retrieves the organization associated with an offer, if any.
 - Interaction type must be specified.
 - Links array must be present (can be empty).
 - **Timeframe, estimate and amount** (#380). A timeframe is a preset or a window of dates. A preset is a turnaround counted from agreeing (its due date is set when the exchange is accepted, however old the listing); a window is calendar dates, and its `start` and `end` are instants, not days: a form that offers a date (part 2 of #370) stores the end of the chosen day in the author's time zone. A window must end after the action that writes it, within 365 days of it, and must not start after it ends. An update that leaves the timeframe as it was is not checked again, so a listing whose window has passed can still be edited; one that changes it is. `time_estimate_hours` is an exact decimal string, checked by `decimal_problem`, and zero is allowed: it is an estimate of the task, not a quantity, and is never exchanged. `amount`, when present, is a quantity: a decimal above zero (`AmountNotPositive`), with a unit (`AmountWithoutUnit`), which is the name of a medium of exchange, as on an agreement; a proposal carries it only when it is in the medium chosen. The rules are in `utils::listing_rules`; the window is checked before the grant, so a refusal names the field.
-- **Grant** (#378). An offer carries, in its `grant` field, the grant it rests on, held by its author. Posting one needs a member grant, which acceptance issues. Changing one needs its creator, who carries no grant, or an admin grant. The rule runs on the entry op, the record op and the op an update's original receives. The coordinator sets the field; it is never taken from the client. A tombstone carries no grant and is not checked by validation (see `documentation/architecture/validation.md`).
+- **Grant** (#378). An offer carries, in its `grant` field, the grant it rests on, held by its author. Posting one needs a member grant, which acceptance issues. Changing one needs its creator, who carries no grant, an admin grant, or, for an organisation's listing, ManageListings there. The rule runs on the entry op, the record op and the op an update's original receives. The coordinator sets the field; it is never taken from the client. A tombstone carries no grant and is not checked by validation (see `documentation/architecture/validation.md`).
+
+- **Organisation, removal and restore** (stewarding step 3, `utils::listing_authority`). An offer posted for an organisation names its original Organization record and carries the poster's PostForOrganisation grant; an organisation grant with no organisation is refused, and the organisation is fixed from then on. An organisation link from it must join the organisation it names. It cannot be posted `Removed`, and a status reason is at most 500 bytes. A revision moving it to or from `Removed` changes nothing else. Its creator removes it, with or without a reason; anyone else needs ModerateListings, or ManageListings for its organisation, and a reason. A removed offer takes no change but a restore, and its creator restores only their own removal. Any other change needs its creator, an admin grant, or ManageListings for its organisation. Deletes are refused.
 
 ## Client Integration
 
@@ -498,7 +540,8 @@ export type OffersService = {
     organizationHash: ActionHash,
   ) => Effect<never, OfferError, Record[]>;
   // Management operations
-  deleteOffer: (offerHash: ActionHash) => Effect<never, OfferError, void>;
+  removeOffer: (offerHash: ActionHash, reason?: string | null) => Effect<never, OfferError, Record>;
+  restoreOffer: (offerHash: ActionHash, reason?: string | null) => Effect<never, OfferError, Record>;
   archiveOffer: (offerHash: ActionHash) => Effect<never, OfferError, boolean>;
 };
 ```
@@ -599,8 +642,13 @@ export type OffersStore = {
     previousActionHash: ActionHash,
     updatedOffer: OfferInDHT,
   ) => Effect<OffersServiceTag | StoreEventBusTag, OfferStoreError, Record>;
-  deleteOffer: (
+  removeOffer: (
     offerHash: ActionHash,
+    reason?: string | null,
+  ) => Effect<OffersServiceTag | StoreEventBusTag, OfferStoreError, void>;
+  restoreOffer: (
+    offerHash: ActionHash,
+    reason?: string | null,
   ) => Effect<OffersServiceTag | StoreEventBusTag, OfferStoreError, void>;
   archiveOffer: (
     offerHash: ActionHash,
@@ -697,9 +745,9 @@ const result = await pipe(
 );
 ```
 
-### Deleting an Offer
+### Removing an Offer
 
 ```typescript
-// Using the offers store
-await pipe(offersStore.deleteOffer(offerHash), E.runPromise);
+// Using the offers store: hidden from public lists, kept, restorable
+await pipe(offersStore.removeOffer(offerHash, 'Duplicate of another listing'), E.runPromise);
 ```

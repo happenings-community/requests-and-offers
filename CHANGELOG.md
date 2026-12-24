@@ -32,7 +32,7 @@ The enforcement limits are listed under Known gaps in 0.6.0-alpha.2 below.
 ### Changed
 
 - **Navigation**: My Listings now comes before My Exchanges, on the bar, in the menu drawer and among the home page's cards.
-- **Privacy**: the browser console no longer prints member data: names, profile fields, listing titles, or a status with its suspension reason, on the admin pages and in the stores behind every page ([#670](https://github.com/happenings-community/requests-and-offers/issues/670)).
+- **Privacy**: the browser console no longer prints member data: names, profile fields, listing titles, or a status with its suspension reason, on the admin pages and in the stores behind every page; the member details window follows in [#656](https://github.com/happenings-community/requests-and-offers/pull/656) ([#670](https://github.com/happenings-community/requests-and-offers/issues/670)).
 
 ## [0.6.0-alpha.2] - 2026-11-23
 

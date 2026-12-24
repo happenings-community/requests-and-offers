@@ -396,7 +396,8 @@ const createEventHandlers = (
   // which creates any missing agent itself and so cannot show this path worked.
   const handleUserAccepted = (user: UIUser) => {
     pipe(createPersonFromUser(user), E.runPromise)
-      .then(() => {
+      .then((agent) => {
+        if (agent) console.log('hREA Store: an accepted user has a person agent');
         retryPendingProposals();
       })
       .catch((err) => console.error('hREA Store: Failed to create person agent:', err));
@@ -404,7 +405,8 @@ const createEventHandlers = (
 
   const handleOrganizationAccepted = (organization: UIOrganization) => {
     pipe(createOrganizationFromOrg(organization), E.runPromise)
-      .then(() => {
+      .then((agent) => {
+        if (agent) console.log('hREA Store: an accepted organization has an organization agent');
         retryPendingProposals();
       })
       .catch((err) => console.error('hREA Store: Failed to create organization agent:', err));
@@ -1117,10 +1119,7 @@ export const createHreaStore = (): E.Effect<
         ),
         E.tapError((error) =>
           E.sync(() => {
-            console.error(
-              `hREA Store: Failed to update Organization Agent for organization "${name}":`,
-              error
-            );
+            console.error('hREA Store: Failed to update an Organization Agent:', error);
           })
         ),
         E.mapError((error) => HreaError.fromError(error, ERROR_CONTEXTS.UPDATE_PERSON))
@@ -2820,10 +2819,7 @@ export const createHreaStore = (): E.Effect<
             yield* pipe(
               createProposalFromRequest(request),
               E.catchAll((err) => {
-                console.error(
-                  `hREA Store: Failed retroactive proposal for request "${request.title}":`,
-                  err
-                );
+                console.error('hREA Store: Failed retroactive proposal for a request:', err);
                 return E.succeed(null);
               })
             );
@@ -2843,10 +2839,7 @@ export const createHreaStore = (): E.Effect<
             yield* pipe(
               createProposalFromOffer(offer),
               E.catchAll((err) => {
-                console.error(
-                  `hREA Store: Failed retroactive proposal for offer "${offer.title}":`,
-                  err
-                );
+                console.error('hREA Store: Failed retroactive proposal for an offer:', err);
                 return E.succeed(null);
               })
             );

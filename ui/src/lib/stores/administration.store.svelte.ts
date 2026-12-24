@@ -1491,9 +1491,7 @@ export const createAdministrationStore = (): E.Effect<
                           const timestamp = record.signed_action.hashed.content.header.timestamp;
 
                           if (!uiStatus) {
-                            console.warn(
-                              `Failed to parse a status, record ${index + 1}`
-                            );
+                            console.warn(`Failed to parse a status, record ${index + 1}`);
                             return null;
                           }
 

@@ -158,7 +158,7 @@
     const source = getProposalSourceEntity(proposal);
 
     if (!source.entity || !source.actionHash) {
-      console.warn('Source entity not found for proposal:', proposal.name);
+      console.warn('Source entity not found for proposal:', proposal.id);
       error = 'Associated request or offer not found';
       return;
     }

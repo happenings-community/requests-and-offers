@@ -19,7 +19,6 @@ Found in the alpha 2 dogfooding round on 21 November 2026 and still open once th
 The enforcement limits are listed under Known gaps in 0.6.0-alpha.2 below.
 
 - **Offers**: the "Generate a mocked offer" button on the offer form fails with a TypeError when no service type is ticked; filling the form by hand works ([#581](https://github.com/happenings-community/requests-and-offers/issues/581)).
-- **Exchanges**: the proposal page labels a request's estimate "Hours offered" for the member answering it, and a zero estimate reads "estimated at none" ([#582](https://github.com/happenings-community/requests-and-offers/issues/582)).
 - **hREA**: a request estimated at zero hours is mirrored with "Estimated time: 0 hours" in its Proposal note, while its Intent carries no hours ([#583](https://github.com/happenings-community/requests-and-offers/issues/583)).
 - **My Listings**: a listing's latest revision hash is passed on as its `original_action_hash`; nothing visible breaks today, but a screen comparing it with a hash from elsewhere can miss after an edit ([#584](https://github.com/happenings-community/requests-and-offers/issues/584)).
 - **Exchanges**: a Base Category medium such as Time Banking reads as "Gift, nothing owed" on an exchange; what it should mean is an open product question ([#585](https://github.com/happenings-community/requests-and-offers/issues/585)).

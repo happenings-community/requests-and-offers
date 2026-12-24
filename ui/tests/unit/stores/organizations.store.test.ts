@@ -12,15 +12,10 @@ import {
 } from '$lib/services/HolochainClientService.svelte';
 import { encode } from '@msgpack/msgpack';
 
-// Mock the administration store module before importing the organizations store
-vi.mock('$lib/stores/administration.store.svelte', () => ({
-  default: {
-    getLatestStatusForEntity: vi.fn().mockReturnValue(E.succeed({ status_type: 'accepted' }))
-  }
-}));
-
-// Import after mock setup
-import administrationStore from '$lib/stores/administration.store.svelte';
+import {
+  AdministrationServiceTag,
+  type AdministrationService
+} from '$lib/services/zomes/administration.service';
 import { createOrganizationsStore } from '$lib/stores/organizations.store.svelte';
 import type { OrganizationsStore } from '$lib/stores/organizations.store.svelte';
 import { OrganizationsServiceTag } from '$lib/services/zomes/organizations.service';
@@ -57,6 +52,23 @@ const createMockRecord = (
     }
   } as unknown as HcRecord;
 };
+
+// The organizations store reads an organization's status through the administration service
+// (Phase 1, PR 1.7): the stand-in answers with a status record, accepted unless a test says.
+const statusRecord = (status_type: string) =>
+  ({
+    signed_action: {
+      hashed: {
+        hash: new Uint8Array(39).fill(9),
+        content: { header: { timestamp: Date.now() * 1000 }, data: { type: 'Create' } }
+      }
+    },
+    entry: { Present: { entry: encode({ status_type, reason: null, suspended_until: null }) } }
+  }) as unknown as HcRecord;
+
+const mockAdministrationService = {
+  getLatestStatusRecordForEntity: vi.fn().mockReturnValue(E.succeed(statusRecord('accepted')))
+} as unknown as AdministrationService;
 
 // Mock the holochain client service
 const createMockHolochainClientService = () =>
@@ -107,6 +119,7 @@ describe('OrganizationsStore', () => {
     return await E.runPromise(
       createOrganizationsStore().pipe(
         E.provideService(OrganizationsServiceTag, mockOrganizationService),
+        E.provideService(AdministrationServiceTag, mockAdministrationService),
         E.provide(CacheServiceLive),
         E.provideService(HolochainClientServiceTag, createMockHolochainClientService())
       )
@@ -277,8 +290,8 @@ describe('OrganizationsStore', () => {
       vi.mocked(mockOrganizationService.getOrganizationContactsLinks).mockReturnValue(
         E.succeed([])
       );
-      vi.mocked(administrationStore.getLatestStatusForEntity).mockReturnValue(
-        E.succeed({ status_type } as never)
+      vi.mocked(mockAdministrationService.getLatestStatusRecordForEntity).mockReturnValue(
+        E.succeed(statusRecord(status_type))
       );
       return E.runPromise(store.getLatestOrganization(hash));
     };
@@ -305,8 +318,8 @@ describe('OrganizationsStore', () => {
     });
 
     afterAll(() => {
-      vi.mocked(administrationStore.getLatestStatusForEntity).mockReturnValue(
-        E.succeed({ status_type: 'accepted' } as never)
+      vi.mocked(mockAdministrationService.getLatestStatusRecordForEntity).mockReturnValue(
+        E.succeed(statusRecord('accepted'))
       );
     });
   });

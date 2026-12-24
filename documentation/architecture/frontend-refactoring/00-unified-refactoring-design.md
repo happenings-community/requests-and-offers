@@ -84,7 +84,7 @@ Each invariant below is written so that a machine, not a memory, decides whether
 
 | # | Mechanism | Fails at |
 |---|---|---|
-| 1 | ESLint `no-restricted-imports`, scoped to `src/lib/stores/**`; until it holds, a ratchet test over store-to-store imports (13 today) | write time, in the editor; the ratchet in `bun run test:unit` |
+| 1 | ESLint `no-restricted-imports`, scoped to `src/lib/stores/**`; until it holds, a ratchet test over store-to-store imports (11 since #675, 13 before #673) | write time, in the editor; the ratchet in `bun run test:unit` |
 | 2 | Ratchet test over `grep -rE "run(Promise\|Sync\|Fork)\|runEffect\(" ui/src --include=*.svelte`: 23 direct calls and 222 `runEffect` calls at `fb7092e8` (225 at `f5c799ad`, until #542 deleted three with their components), and the ceiling may only fall | `bun run test:unit`, in CI |
 | 3 | ESLint `no-restricted-imports`, scoped to `components/**` and `routes/**`, with a `hrea/test-page` override; until it holds, a ratchet test (7 importing files and 10 subscriptions today) | write time; the ratchet in `bun run test:unit` |
 | 4 | Follows from 1 and 3; no separate check needed | CI, transitively |

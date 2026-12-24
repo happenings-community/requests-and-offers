@@ -54,12 +54,10 @@
   function setupEventListeners() {
     // Listen for automatic proposal creation events
     const unsubscribeRequestCreated = storeEventBus.on('request:created', ({ request }) => {
-      console.log('Request created, auto-creating proposal:', request.title);
       syncInfo.lastSyncEvent = `Auto-proposal from request: ${request.title}`;
     });
 
     const unsubscribeOfferCreated = storeEventBus.on('offer:created', ({ offer }) => {
-      console.log('Offer created, auto-creating proposal:', offer.title);
       syncInfo.lastSyncEvent = `Auto-proposal from offer: ${offer.title}`;
     });
 
@@ -211,14 +209,6 @@
 
   onMount(async () => {
     console.log('ProposalManager mounted');
-    console.log('hreaStore proposal state:', {
-      proposals: hreaStore.proposals,
-      requestProposalMappings: hreaStore.requestProposalMappings,
-      offerProposalMappings: hreaStore.offerProposalMappings,
-      loading: hreaStore.loading,
-      error: hreaStore.error
-    });
-
     // Setup event listeners for automatic syncing
     setupEventListeners();
 

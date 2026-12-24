@@ -48,6 +48,21 @@ pub struct Request {
 }
 ```
 
+Beside these, the entry carries the fields validation reads (`service_type_hash`, `service_type_approval`, `medium_of_exchange_hashes` and their approvals, and `grant`, described under Validation Rules) and, since stewarding step 3 (#234):
+
+```rust
+  /// The organisation the request is posted for: its original Organization record.
+  /// Set when it is posted, never changed afterwards.
+  pub organization: Option<ActionHash>,
+  /// The poster's PostForOrganisation grant for that organisation.
+  pub organization_grant: Option<ActionHash>,
+  /// Active, Archived or Removed. `Removed` was `Deleted`; an old entry still reads.
+  pub status: ListingStatus,
+  /// Why it was removed or restored, at most 500 bytes. Who did it is the
+  /// revision's author.
+  pub status_reason: Option<String>,
+```
+
 Where the supporting types are defined as:
 
 ```rust
@@ -161,7 +176,7 @@ During creation, the `requests_coordinator` zome must:
 
 - `input`: A `RequestInput` struct containing:
   - `request`: The request data
-  - `organization`: Optional organization hash to associate with the request
+  - `organization`: Optional organisation the request is posted for. The poster needs a PostForOrganisation grant there (an organisation's coordinators, stewards and administrators hold one); the coordinator finds it and records it in `organization_grant`, and validation checks both. The organisation never changes afterwards.
   - `service_type_hash`: The one approved service type this request names. A listing names one service; several services in one exchange belong on the agreement, as separate commitments.
 
 **Returns:**
@@ -231,28 +246,43 @@ During an update, the request's service type stays as it is: `input.service_type
 
 **Access Control:**
 
-- Only the original author or an administrator can update a request
+- Its creator; an administrator; or, for an organisation's request, anyone holding ManageListings there (stewarding step 3), so the organisation's other coordinators carry on when its poster leaves. A removed request takes no change but a restore.
 
-### Delete Request
+### Remove Request
 
 ```rust
-pub fn delete_request(original_action_hash: ActionHash) -> ExternResult<bool>
+pub fn remove_request(input: RequestStatusInput) -> ExternResult<Record>
 ```
 
-Deletes a request, every revision of it, and all associated links: its place in the requests, member and organisation lists, the active and archived lists, and the service type and medium of exchange links, which each edit makes from its own revision. A revision's hash is accepted and walked back to the chain root first; if it cannot be, the delete fails rather than delete only what it was given. Before #229 a delete matched only the hash it was given and deleted only that record, so an edited request stayed in the active list and under its service type, and its other revisions could still be read.
+Removes a request: a new revision that changes only its status, to `Removed`, and its `status_reason`. Nothing is erased (a delete on a chain only adds a tombstone, and every copy stays readable), so requests are removed, never deleted, and validation refuses a tombstone on a request or on its organisation link. A removed request leaves every public list, the service type and medium of exchange lists included, and stays readable by its creator in My Listings with the reason.
 
 **Parameters:**
 
-- `original_action_hash`: The action hash of the request to delete, or any revision's
+- `input`: `{ original_action_hash, reason }`: the request, or any revision's hash, and an optional reason
 
 **Returns:**
 
-- `bool`: `true` once deleted
-- `Error`: If deletion fails
+- `Record`: the removing revision
 
 **Access Control:**
 
-- Only the original author or an administrator can delete a request
+- Its creator, with or without a reason.
+- Anyone else needs ModerateListings (administrators, and stewards where the stewarding module is on) or, for an organisation's request, ManageListings there, and a reason. The coordinator refuses a missing reason before writing; validation refuses it too.
+
+### Restore Request
+
+```rust
+pub fn restore_request(input: RequestStatusInput) -> ExternResult<Record>
+```
+
+Restores a removed request to `Active`, with an optional reason, changing nothing else.
+
+**Access Control:**
+
+- Whoever could remove it, with a reason.
+- Its creator restores only a removal they made themselves. A removal by someone else is undone only by someone who could have made it: it was made for a reason, there is no re-approval, and the creator posts a new request instead.
+
+There is no `delete_request`.
 
 ### Get Active Requests
 
@@ -293,6 +323,8 @@ Retrieves all archived requests from the "requests.archived" path.
 
 **Implementation Details:**
 - Queries `Path("requests.archived")` with `LinkTypes::ArchivedRequests` filter
+- Each link points at the archived revision, not the chain root, so each is resolved to its root before its latest revision is read. Read from the revision, a request removed or unarchived after archiving stayed in this list.
+- Leaves out requests whose latest revision is `Removed`; the active, user and organisation lists do too.
 - Uses `GetStrategy::Network` for DHT-wide queries
 
 ### Archive Request
@@ -314,7 +346,7 @@ Archives a request by moving it from the active path to the archived path.
 
 **Implementation Details:**
 1. Gets the latest request record (follows update chain)
-2. Checks permission (author or administrator only)
+2. Checks permission (its creator, an administrator, or ManageListings for its organisation)
 3. Updates entry status to `ListingStatus::Archived`
 4. Deletes link from "requests.active" path
 5. Creates new link in "requests.archived" path
@@ -322,7 +354,7 @@ Archives a request by moving it from the active path to the archived path.
 
 **Access Control:**
 
-- Only the original author or an administrator can archive a request
+- Its creator; an administrator; or, for an organisation's request, anyone holding ManageListings there (stewarding step 3), so the organisation's other coordinators carry on when its poster leaves. A removed request takes no change but a restore.
 
 ### Get User Requests
 
@@ -397,13 +429,21 @@ Retrieves all archived requests created by a specific user.
 **Implementation Details:**
 - Calls `get_user_requests` and keeps only archived status requests
 
+### Get User Removed Requests
+
+```rust
+pub fn get_user_removed_requests(user_hash: ActionHash) -> ExternResult<Vec<Record>>
+```
+
+The removed requests a user created, the latest revision of each, for My Listings' Removed view.
+
 ### Get Request Creator
 
 ```rust
 pub fn get_request_creator(request_hash: ActionHash) -> ExternResult<Option<ActionHash>>
 ```
 
-Retrieves the creator of a request.
+Retrieves the creator of a request: the User record that posted it. A revision's hash is accepted and resolved to the chain root, where the creator link hangs. Asked with a revision it used to find nothing, and the interface took the revision's author instead, naming whoever last changed the request as its creator (#692).
 
 **Parameters:**
 
@@ -440,7 +480,9 @@ Retrieves the organization associated with a request, if any.
 - Exactly one service type, `service_type_hash`, on the entry itself, which the coordinator fills in. Validation (`utils::listings`, #257) requires it on a create, requires it to name a `ServiceType` record, and holds it unchanged on every update. The links between a request and its service type must match it, in both directions (`service_types_integrity`). Beside it, `service_type_approval` names the `ServiceTypeStatus` entry that approved the type, which the coordinator fills in from the type's current decision. Validation requires it on a create, reads it with `must_get_valid_record`, and checks that it decides this very service type and that its decision is `Approved`; an update carries the same approval. The limit that remains: a type approved and later retired can still be named by its old approval, since that decision stays a valid record. Honest clients refuse a retired type at the coordinator.
 - Links array must be present (can be empty).
 - **Timeframe, estimate and amount** (#380). A timeframe is a preset or a window of dates. A preset is a turnaround counted from agreeing (its due date is set when the exchange is accepted, however old the listing); a window is calendar dates, and its `start` and `end` are instants, not days: a form that offers a date (part 2 of #370) stores the end of the chosen day in the author's time zone. A window must end after the action that writes it, within 365 days of it, and must not start after it ends. An update that leaves the timeframe as it was is not checked again, so a listing whose window has passed can still be edited; one that changes it is. `time_estimate_hours` is an exact decimal string, checked by `decimal_problem`, and zero is allowed: it is an estimate of the task, not a quantity, and is never exchanged. `amount`, when present, is a quantity: a decimal above zero (`AmountNotPositive`), with a unit (`AmountWithoutUnit`), which is the name of a medium of exchange, as on an agreement; a proposal carries it only when it is in the medium chosen. The rules are in `utils::listing_rules`; the window is checked before the grant, so a refusal names the field.
-- **Grant** (#378). A request carries, in its `grant` field, the grant it rests on, held by its author. Posting one needs a member grant, which acceptance issues. Changing one needs its creator, who carries no grant, or an admin grant. The rule runs on the entry op, the record op and the op an update's original receives. The coordinator sets the field; it is never taken from the client. A tombstone carries no grant and is not checked by validation (see `documentation/architecture/validation.md`).
+- **Grant** (#378). A request carries, in its `grant` field, the grant it rests on, held by its author. Posting one needs a member grant, which acceptance issues. Changing one needs its creator, who carries no grant, an admin grant, or, for an organisation's listing, ManageListings there. The rule runs on the entry op, the record op and the op an update's original receives. The coordinator sets the field; it is never taken from the client. A tombstone carries no grant and is not checked by validation (see `documentation/architecture/validation.md`).
+
+- **Organisation, removal and restore** (stewarding step 3, `utils::listing_authority`). A request posted for an organisation names its original Organization record and carries the poster's PostForOrganisation grant; an organisation grant with no organisation is refused, and the organisation is fixed from then on. An organisation link from it must join the organisation it names. It cannot be posted `Removed`, and a status reason is at most 500 bytes. A revision moving it to or from `Removed` changes nothing else. Its creator removes it, with or without a reason; anyone else needs ModerateListings, or ManageListings for its organisation, and a reason. A removed request takes no change but a restore, and its creator restores only their own removal. Any other change needs its creator, an admin grant, or ManageListings for its organisation. Deletes are refused.
 
 ## Client Integration
 
@@ -505,7 +547,8 @@ export type RequestsService = {
     organizationHash: ActionHash,
   ) => Effect<never, RequestError, Record[]>;
   // Management operations
-  deleteRequest: (requestHash: ActionHash) => Effect<never, RequestError, void>;
+  removeRequest: (requestHash: ActionHash, reason?: string | null) => Effect<never, RequestError, Record>;
+  restoreRequest: (requestHash: ActionHash, reason?: string | null) => Effect<never, RequestError, Record>;
   archiveRequest: (requestHash: ActionHash) => Effect<never, RequestError, boolean>;
 };
 ```
@@ -618,8 +661,13 @@ export type RequestsStore = {
   archiveRequest: (
     requestHash: ActionHash,
   ) => Effect<RequestsServiceTag | StoreEventBusTag, RequestStoreError, Record>;
-  deleteRequest: (
+  removeRequest: (
     requestHash: ActionHash,
+    reason?: string | null,
+  ) => Effect<RequestsServiceTag | StoreEventBusTag, RequestStoreError, void>;
+  restoreRequest: (
+    requestHash: ActionHash,
+    reason?: string | null,
   ) => Effect<RequestsServiceTag | StoreEventBusTag, RequestStoreError, void>;
   invalidateCache: () => Effect<never, never, void>; // Example: might be an Effect if it involves async ops
 };
@@ -741,9 +789,9 @@ const result = await pipe(
 );
 ```
 
-### Deleting a Request
+### Removing a Request
 
 ```typescript
-// Using the requests store
-await pipe(requestsStore.deleteRequest(requestHash), E.runPromise);
+// Using the requests store: hidden from public lists, kept, restorable
+await pipe(requestsStore.removeRequest(requestHash, 'Duplicate of another listing'), E.runPromise);
 ```

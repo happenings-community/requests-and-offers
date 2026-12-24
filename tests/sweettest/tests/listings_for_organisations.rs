@@ -295,7 +295,10 @@ async fn a_listing_posted_for_an_organisation_is_managed_by_its_coordinators() {
             )
             .await,
     );
-    assert!(attempt.is_err(), "Mallory may not edit the organisation's listing");
+    assert!(
+        attempt.as_ref().is_err_and(|e| e.contains("Not the author")),
+        "Mallory may not edit the organisation's listing: {attempt:?}"
+    );
     let latest_record = w.latest(3, &w.mallory).await;
     let mut forged = offer_of(&latest_record);
     forged.title = "Mallory's edit".into();
@@ -350,6 +353,32 @@ async fn posting_for_an_organisation_is_checked_past_the_coordinator() {
             .await,
     );
     refused(&link, "linked only to the organisation its entry names", "linking an organisation to a listing that does not name it");
+}
+
+/// An administrator holds PostForOrganisation for every organisation, so for them the
+/// only guard against posting "for" something that is not an organisation (a profile, a
+/// service type) is the rule that it is one. Mallory, made an administrator, names her
+/// own profile with her admin grant.
+/// **To make it go red:** drop the `OrganisationNotAnOriginal` check in
+/// `utils/src/listing_authority.rs` (the stewarding mutation legs do this).
+#[tokio::test(flavor = "multi_thread")]
+async fn an_administrator_cannot_post_for_something_that_is_not_an_organisation() {
+    let w = world().await;
+    let all = [&w.alice, &w.bob, &w.carol, &w.mallory];
+    let hers = user_of(&w.conductors[3], &w.mallory).await;
+    invite_administrator((&w.conductors[0], &w.alice), &hers, (&w.conductors[3], &w.mallory), &all).await;
+    w.sync().await;
+
+    let member = grant_for(&w.conductors[3], &w.mallory, "member", None).await;
+    let admin = grant_for(&w.conductors[3], &w.mallory, "admin", None).await;
+    let mut for_a_profile = offer_of(&w.latest(3, &w.mallory).await);
+    for_a_profile.grant = Some(member);
+    for_a_profile.organization = Some(hers);
+    for_a_profile.organization_grant = Some(admin);
+    for_a_profile.status = "Active".into();
+    for_a_profile.status_reason = None;
+    let forged = forge_entry(&w.conductors[3], &w.mallory, "offers_integrity", 0, for_a_profile).await;
+    refused(&forged, "must be the original record of an organisation", "an administrator posting for her own profile");
 }
 
 /// The app refuses a removal of someone else's listing without a reason before

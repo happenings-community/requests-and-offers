@@ -996,8 +996,10 @@ async fn a_medium_keeps_its_code_and_type_when_edited() {
 }
 
 /// A first proposal's listing side is the listing's poster or, on an organisation's
-/// listing, someone holding ManageListings there (stewarding step 3, ruling 52).
-/// Alice writes a proposal on Bob's personal offer naming Carol as its provider.
+/// listing, someone holding ManageListings there (stewarding step 3).
+/// Bob, who showed interest in Alice's personal offer, writes a proposal naming
+/// Carol as its provider. Bob is a party (the interested member) and the counterparty
+/// is the other side as named, so the listing-side rule is the only one it breaks.
 /// **To make it go red:** drop the `ListingSideCannotStand` check in the exchanges
 /// integrity zome (the stewarding mutation legs do this).
 #[tokio::test(flavor = "multi_thread")]
@@ -1010,8 +1012,9 @@ async fn a_proposals_listing_side_is_its_poster_or_stands_for_it() {
     carol_for_bob.provider = carol_user.clone();
     carol_for_bob.counterparty = carol_user;
     carol_for_bob.counters = None;
-    let forged = w.conductors[0]
-        .call_fallible::<_, ActionHash>(&w.alice.zome("exchanges_probe"), "probe_create_agreement", carol_for_bob)
+    carol_for_bob.grant = Some(w.bob_grant.clone());
+    let forged = w.conductors[1]
+        .call_fallible::<_, ActionHash>(&w.bob.zome("exchanges_probe"), "probe_create_agreement", carol_for_bob)
         .await
         .map_err(|e| format!("{e:?}"));
     refused(

@@ -8,7 +8,8 @@ use utils::{
 };
 
 use crate::external_calls::{
-  check_if_agent_is_administrator, check_if_entity_is_accepted, get_agent_user,
+  check_if_agent_is_administrator, check_if_entity_is_accepted, get_agent_user, get_listed_offers,
+  get_listed_requests,
 };
 
 // Path anchor constants for service type status
@@ -653,7 +654,18 @@ fn get_records_for_service_type(links: Vec<Link>) -> ExternResult<Vec<Record>> {
   Ok(records)
 }
 
-/// Get requests linked to a service type
+/// The action hashes a service type's links point at.
+fn link_targets(links: Vec<Link>) -> Vec<ActionHash> {
+  links
+    .into_iter()
+    .filter_map(|link| link.target.into_action_hash())
+    .collect()
+}
+
+/// The active requests that name a service type, each as its latest revision (#633).
+///
+/// The requests zome owns the revision chain and the status, so it decides which link targets
+/// are listed (`get_listed_requests`); this read only gathers them.
 #[hdk_extern]
 pub fn get_requests_for_service_type(service_type_hash: ActionHash) -> ExternResult<Vec<Record>> {
   let link_type_filter = LinkTypes::ServiceTypeToRequest
@@ -664,10 +676,13 @@ pub fn get_requests_for_service_type(service_type_hash: ActionHash) -> ExternRes
     GetStrategy::Network,
   )?;
 
-  get_records_for_service_type(links)
+  get_listed_requests(link_targets(links))
 }
 
-/// Get offers linked to a service type
+/// The active offers that name a service type, each as its latest revision (#633).
+///
+/// The offers zome owns the revision chain and the status, so it decides which link targets
+/// are listed (`get_listed_offers`); this read only gathers them.
 #[hdk_extern]
 pub fn get_offers_for_service_type(service_type_hash: ActionHash) -> ExternResult<Vec<Record>> {
   let link_type_filter = LinkTypes::ServiceTypeToOffer
@@ -678,7 +693,7 @@ pub fn get_offers_for_service_type(service_type_hash: ActionHash) -> ExternResul
     GetStrategy::Network,
   )?;
 
-  get_records_for_service_type(links)
+  get_listed_offers(link_targets(links))
 }
 
 /// Get users linked to a service type

@@ -44,7 +44,6 @@ export interface OffersService {
   readonly deleteOffer: (offerHash: ActionHash) => E.Effect<boolean, OfferError>;
   readonly archiveOffer: (offerHash: ActionHash) => E.Effect<boolean, OfferError>;
   readonly getMyListings: (userHash: ActionHash) => E.Effect<Record[], OfferError>;
-  readonly getOffersByTag: (tag: string) => E.Effect<Record[], OfferError>;
   readonly getMediumsOfExchangeForOffer: (
     offerHash: ActionHash
   ) => E.Effect<ActionHash[], OfferError>;
@@ -174,9 +173,6 @@ export const OffersServiceLive: Layer.Layer<OffersServiceTag, never, HolochainCl
       const getMyListings = (userHash: ActionHash): E.Effect<Record[], OfferError> =>
         wrapZomeCall('offers', 'get_my_listings', userHash);
 
-      const getOffersByTag = (tag: string): E.Effect<Record[], OfferError> =>
-        wrapZomeCall('offers', 'get_offers_by_tag', tag);
-
       const getMediumsOfExchangeForOffer = (
         offerHash: ActionHash
       ): E.Effect<ActionHash[], OfferError> =>
@@ -208,7 +204,6 @@ export const OffersServiceLive: Layer.Layer<OffersServiceTag, never, HolochainCl
         deleteOffer,
         archiveOffer,
         getMyListings,
-        getOffersByTag,
         getMediumsOfExchangeForOffer,
         getServiceTypesForOffer
       });

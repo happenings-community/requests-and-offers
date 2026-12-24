@@ -36,16 +36,16 @@
     "hc-scaffold": {
       "flake": false,
       "locked": {
-        "lastModified": 1796387345,
-        "narHash": "sha256-iO/vGwW8q42veuJ73r+yN12RdNLvNvhCbq1O7xlFVoo=",
+        "lastModified": 1797943424,
+        "narHash": "sha256-fyFnIdvbir1ZzD6nRFW/GDojWEUGEbJWQh8oeNcPagE=",
         "owner": "holochain",
         "repo": "scaffolding",
-        "rev": "8d68dfd50d8eb62c41331f25a5611dcd657f6f0c",
+        "rev": "a700e38ee40029cd50d99821e06c5f2fbffa3b6f",
         "type": "github"
       },
       "original": {
         "owner": "holochain",
-        "ref": "v0.700.2",
+        "ref": "v0.700.3",
         "repo": "scaffolding",
         "type": "github"
       }
@@ -53,16 +53,16 @@
     "holochain": {
       "flake": false,
       "locked": {
-        "lastModified": 1796280667,
-        "narHash": "sha256-PCb+pB+32VRo92nMm6c+vJWLhX67QgpHJjzbrnVEaVA=",
+        "lastModified": 1797879588,
+        "narHash": "sha256-DaSDMGW0A19ue6ALACqjSzyuszpxEpm3KcubtuetsIs=",
         "owner": "holochain",
         "repo": "holochain",
-        "rev": "257e49d5c5cb9b413f76dba2fe657e39e6c60449",
+        "rev": "4d1bf9d292d3757548f412cdae39b6fb827c188d",
         "type": "github"
       },
       "original": {
         "owner": "holochain",
-        "ref": "holochain-0.7.2",
+        "ref": "holochain-0.7.3",
         "repo": "holochain",
         "type": "github"
       }
@@ -79,11 +79,11 @@
         "rust-overlay": "rust-overlay"
       },
       "locked": {
-        "lastModified": 1796406645,
-        "narHash": "sha256-i3u5a2R9vbuGpigNyXO0lnXxMXiwJMdPVA43FEofSDk=",
+        "lastModified": 1797944227,
+        "narHash": "sha256-FCiDFQwFngm+549zeP35Foo/wSQAmfVz/58+xG4e7LI=",
         "owner": "holochain",
         "repo": "holonix",
-        "rev": "a6153c5137e524a3fd37515db39b3e9372822967",
+        "rev": "818a7677765181c616b956909761a4b06cd19940",
         "type": "github"
       },
       "original": {

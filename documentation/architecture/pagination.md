@@ -129,7 +129,11 @@ Two members posting first at once write two links; the reader keeps one per `n`.
 Any agent can write a week link, nobody can remove it, and the validator has only the author's timestamp to check it against.
 Without the skip, a modified client could date links ahead and put thousands of empty weeks in front of every first page.
 A link to a future week is itself dated in the future, so asking for the index with `before` set to one hour ahead leaves these links out of the answer too.
-False weeks in the past cost only a reader who walks that far back.
+**It also skips weeks before a fixed first week,** a constant in the coordinator, set to the week of the network reset that brings the buckets.
+Without it, false weeks dated back to 1970 would put about 3 000 empty buckets behind the last real one.
+Every first page of a list with fewer than 20 active listings would walk them, since an empty bucket counts nothing toward the 100 links examined.
+With it, false weeks add at most one bucket per week since the reset.
+A listing whose author's clock was set before that week is not listed.
 
 **A page** reads the index, sorts the remaining weeks newest first, and starts in the cursor's week.
 `before` applies in that week only; older buckets are read whole.
@@ -180,6 +184,12 @@ Buckets do not spread load between synced nodes today, since each holds every an
 What they buy now is a bounded read: for a synced node, no scan of the whole list; for a member who has just joined, no download of it.
 They also prepare for sharding, which has no date.
 Archived listings stay in their buckets, so old weeks cost more links for each item shown.
+
+**A refresh resolves only what is dated since, but reads more links than that,** because it cannot use `after`.
+On buckets, its first call reads the index and two or three whole buckets.
+On a single anchor, it reads every link of the anchor, as a first page does.
+On a synced node this is a local read.
+A member who has not synced downloads those links at each refresh, so the interface should not refresh a single-anchor list on a short timer.
 
 ### 5. After the first load
 

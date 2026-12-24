@@ -242,16 +242,20 @@ const createEnhancedUIRequest = (
  * Converts UI RequestInput to compatible format for service calls
  * This resolves the type bridge issue between UI types (Uint8Array) and service types (string)
  */
-const convertRequestInputForService = (input: RequestInput): RequestInput => ({
-  ...input,
-  service_type_hash:
-    typeof input.service_type_hash === 'string'
-      ? input.service_type_hash
-      : actionHashToSchemaType(input.service_type_hash),
-  medium_of_exchange_hashes: input.medium_of_exchange_hashes.map((hash) =>
-    typeof hash === 'string' ? hash : actionHashToSchemaType(hash)
-  )
-});
+const convertRequestInputForService = (input: RequestInput): RequestInput => {
+  // The type says a hash is always there; a form can still pass none.
+  if (!input.service_type_hash) throw new Error('Choose a service type');
+  return {
+    ...input,
+    service_type_hash:
+      typeof input.service_type_hash === 'string'
+        ? input.service_type_hash
+        : actionHashToSchemaType(input.service_type_hash),
+    medium_of_exchange_hashes: input.medium_of_exchange_hashes.map((hash) =>
+      typeof hash === 'string' ? hash : actionHashToSchemaType(hash)
+    )
+  };
+};
 
 /**
  * REQUESTS STORE - USING STANDARDIZED STORE HELPER PATTERNS
@@ -346,7 +350,10 @@ export const createRequestsStore = (): E.Effect<
     ): E.Effect<Record, RequestError, never> =>
       withLoadingState(() =>
         pipe(
-          E.succeed(convertRequestInputForService(request)),
+          E.try({
+            try: () => convertRequestInputForService(request),
+            catch: (error) => RequestError.fromError(error, REQUEST_CONTEXTS.CREATE_REQUEST)
+          }),
           E.flatMap((serviceRequest) =>
             requestsService.createRequest(serviceRequest, organizationHash)
           ),

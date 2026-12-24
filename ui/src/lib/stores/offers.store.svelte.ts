@@ -218,16 +218,20 @@ const createEnhancedUIOffer = (
  * Converts UI OfferInput to compatible format for service calls
  * This resolves the type bridge issue between UI types (Uint8Array) and service types (string)
  */
-const convertOfferInputForService = (input: OfferInput): OfferInput => ({
-  ...input,
-  service_type_hash:
-    typeof input.service_type_hash === 'string'
-      ? input.service_type_hash
-      : actionHashToSchemaType(input.service_type_hash),
-  medium_of_exchange_hashes: input.medium_of_exchange_hashes.map((hash) =>
-    typeof hash === 'string' ? hash : actionHashToSchemaType(hash)
-  )
-});
+const convertOfferInputForService = (input: OfferInput): OfferInput => {
+  // The type says a hash is always there; a form can still pass none.
+  if (!input.service_type_hash) throw new Error('Choose a service type');
+  return {
+    ...input,
+    service_type_hash:
+      typeof input.service_type_hash === 'string'
+        ? input.service_type_hash
+        : actionHashToSchemaType(input.service_type_hash),
+    medium_of_exchange_hashes: input.medium_of_exchange_hashes.map((hash) =>
+      typeof hash === 'string' ? hash : actionHashToSchemaType(hash)
+    )
+  };
+};
 
 /**
  * Cache lookup function for offers
@@ -329,7 +333,10 @@ export const createOffersStore = (): E.Effect<
     ): E.Effect<Record, OfferError> =>
       withLoadingState(() =>
         pipe(
-          E.succeed(convertOfferInputForService(offer)),
+          E.try({
+            try: () => convertOfferInputForService(offer),
+            catch: (error) => OfferError.fromError(error, OFFER_CONTEXTS.CREATE_OFFER)
+          }),
           E.flatMap((serviceOffer) => offersService.createOffer(serviceOffer, organizationHash)),
           E.tap((record) => {
             const authorPubKey = record.signed_action.hashed.content.header.author;

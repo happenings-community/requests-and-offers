@@ -14,6 +14,10 @@ import type { MediumOfExchangeInDHT } from '$lib/schemas/mediums-of-exchange.sch
 import { SimpleFaker, faker } from '@faker-js/faker';
 
 import { fetchImageAndConvertToUInt8Array, getRandomNumber } from '$lib/utils';
+import { runEffect } from '$lib/utils/effect';
+import serviceTypesStore from '$lib/stores/serviceTypes.store.svelte';
+import mediumsOfExchangeStore from '$lib/stores/mediums_of_exchange.store.svelte';
+import type { ActionHash } from '@holochain/client';
 export async function createMockedUsers(count: number = 1): Promise<UserInDHT[]> {
   const users: UserInDHT[] = [];
 
@@ -474,4 +478,25 @@ export function createSuggestedMockedMediumOfExchange(): MediumOfExchangeInDHT {
   ];
 
   return faker.helpers.arrayElement(uniqueMediums);
+}
+
+/**
+ * The service type and mediums a mocked listing names: what is ticked in the form, or else
+ * the first approved one of each. A listing cannot be written without either, so with none
+ * approved this fails and says what is missing.
+ */
+export async function mockedListingTerms(ticked: {
+  serviceTypes: ActionHash[];
+  mediums: ActionHash[];
+}): Promise<{ serviceType: ActionHash; mediums: ActionHash[] }> {
+  const serviceType =
+    ticked.serviceTypes[0] ??
+    (await runEffect(serviceTypesStore.getApprovedServiceTypes()))[0]?.original_action_hash;
+  if (!serviceType) throw new Error('approve a service type first');
+
+  if (ticked.mediums.length > 0) return { serviceType, mediums: [...ticked.mediums] };
+  const medium = (await runEffect(mediumsOfExchangeStore.getApprovedMediumsOfExchange()))[0]
+    ?.original_action_hash;
+  if (!medium) throw new Error('approve a medium of exchange first');
+  return { serviceType, mediums: [medium] };
 }

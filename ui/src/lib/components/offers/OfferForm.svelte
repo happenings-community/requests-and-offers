@@ -171,22 +171,16 @@
     submitting = true;
 
     try {
-      // For mocked data, auto-create service types if none are selected
-      let finalServiceTypeHashes = [...serviceTypeHashes];
-      if (finalServiceTypeHashes.length === 0) {
-        toastStore.trigger({
-          message: 'Auto-generating service type for mocked offer',
-          background: 'variant-filled-info'
-        });
-      }
-
-      const { createMockedOffers } = await loadMocks();
+      const { createMockedOffers, mockedListingTerms } = await loadMocks();
+      const terms = await mockedListingTerms({
+        serviceTypes: serviceTypeHashes,
+        mediums: selectedMediumOfExchange
+      });
       const mockedOffer = (await createMockedOffers())[0];
-      // Convert to OfferInput and use the selected service types
       const offerInput: OfferInput = {
         ...mockedOffer,
-        service_type_hash: finalServiceTypeHashes[0],
-        medium_of_exchange_hashes: [...selectedMediumOfExchange]
+        service_type_hash: terms.serviceType,
+        medium_of_exchange_hashes: terms.mediums
       };
       await onSubmit(offerInput, selectedOrganizationHash);
 
@@ -208,7 +202,7 @@
       selectedOrganizationHash = undefined;
     } catch (error) {
       toastStore.trigger({
-        message: `Error creating mocked offer: ${error}`,
+        message: `Could not create a mocked offer: ${error instanceof Error ? error.message : error}`,
         background: 'variant-filled-error'
       });
     } finally {

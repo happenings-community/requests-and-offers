@@ -489,3 +489,55 @@ async fn a_second_coordinator_carries_an_exchange_on_the_organisations_listing()
     let again = reason(w.conductors[1].call_fallible::<_, Record>(&w.bob.zome("exchanges"), "complete_agreement", agreement).await);
     refused(&again, "your side has already marked this exchange done", "a second completion for the same side");
 }
+
+/// The rest of a listing's step 3 rules, past the coordinator: an organisation grant
+/// needs an organisation, the organisation is a real one, a listing cannot start
+/// removed, a status reason has a limit, and removing changes nothing but the status.
+/// **To make one go red:** remove its rule in `utils/src/listing_authority.rs` (the
+/// stewarding mutation legs do this).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_listings_organisation_and_status_are_checked_past_the_coordinator() {
+    let w = world().await;
+    let template = offer_of(&w.latest(3, &w.mallory).await);
+    let member = grant_for(&w.conductors[3], &w.mallory, "member", None).await;
+    let hers = user_of(&w.conductors[3], &w.mallory).await;
+    let mut fresh = template.clone();
+    fresh.grant = Some(member.clone());
+    fresh.organization = None;
+    fresh.organization_grant = None;
+    fresh.status = "Active".into();
+    fresh.status_reason = None;
+
+    let mut grant_alone = fresh.clone();
+    grant_alone.organization_grant = Some(member.clone());
+    let forged = forge_entry(&w.conductors[3], &w.mallory, "offers_integrity", 0, grant_alone).await;
+    refused(&forged, "organisation grant needs an organisation", "an organisation grant with no organisation");
+
+    let mut not_an_org = fresh.clone();
+    not_an_org.organization = Some(hers);
+    not_an_org.organization_grant = Some(member.clone());
+    let forged = forge_entry(&w.conductors[3], &w.mallory, "offers_integrity", 0, not_an_org).await;
+    refused(&forged, "must be the original record of an organisation", "a listing naming a profile as its organisation");
+
+    let mut born_removed = fresh.clone();
+    born_removed.status = "Removed".into();
+    born_removed.status_reason = Some("never live".into());
+    let forged = forge_entry(&w.conductors[3], &w.mallory, "offers_integrity", 0, born_removed).await;
+    refused(&forged, "cannot start removed", "a listing posted already removed");
+
+    let mut long_reason = fresh.clone();
+    long_reason.status_reason = Some("x".repeat(501));
+    let forged = forge_entry(&w.conductors[3], &w.mallory, "offers_integrity", 0, long_reason).await;
+    refused(&forged, "status reason cannot exceed 500 bytes", "a status reason over the limit");
+
+    // Her own listing: removing it may give a reason, but changes nothing else.
+    let mine: Record = w.conductors[3]
+        .call(&w.mallory.zome("offers"), "create_offer", sample_offer("Mallory's own", w.service_type.clone(), w.fpf.clone()))
+        .await;
+    w.sync().await;
+    let mut removed_and_renamed = offer_of(&mine);
+    removed_and_renamed.status = "Removed".into();
+    removed_and_renamed.title = "Renamed on the way out".into();
+    let forged = forge_update(&w.conductors[3], &w.mallory, mine.action_address(), removed_and_renamed).await;
+    refused(&forged, "changes its status and nothing else", "a removal that also renames the listing");
+}

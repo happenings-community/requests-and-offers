@@ -298,7 +298,7 @@ describe('the formal door keeps you on the listing page', () => {
     );
   });
 
-  it('while Make a proposal is a link to the propose page', () => {
+  it('while Create a proposal is a link to the propose page', () => {
     expect(DOOR).toContain('href={interest.hrefFor(mine)}');
     expect(DOOR).toContain('S.listing.makeProposal');
   });

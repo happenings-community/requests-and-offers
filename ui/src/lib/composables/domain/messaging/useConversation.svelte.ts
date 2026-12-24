@@ -145,7 +145,7 @@ export function useConversation(address: string | (() => string)) {
 
   /**
    * The listings either of you may propose from. Empty until a thread is loaded, which is
-   * also when "Make a proposal" has anything to offer.
+   * also when "Create a proposal" has anything to offer.
    */
   const proposable = $derived(
     thread && myUser ? proposableFrom(thread, myUser) : { theirs: [], yours: [] }

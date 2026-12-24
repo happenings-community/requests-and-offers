@@ -34,6 +34,7 @@ import organizationsStore from '$lib/stores/organizations.store.svelte';
 import { createWriteGuard } from '$lib/utils/store-helpers/write-guard';
 import { decodedSuspensionEnd, remainingMs } from '$lib/utils/suspension';
 import { formatDateTime } from '$lib/utils/dates';
+import { readLatestStatusForEntity } from '$lib/utils/latest-status';
 
 // ============================================================================
 // CONSTANTS
@@ -50,7 +51,6 @@ const ERROR_CONTEXTS = {
   CHECK_ADMINISTRATOR: 'Failed to check administrator status',
   GET_ADMINISTRATORS: 'Failed to get administrators',
   CREATE_STATUS: 'Failed to create status',
-  GET_STATUS: 'Failed to get status',
   UPDATE_STATUS: 'Failed to update status',
   GET_STATUS_REVISIONS: 'Failed to get status revisions',
   APPROVE_USER: 'Failed to approve user',
@@ -408,41 +408,8 @@ const validateAndNormalizeStatusType = (statusType: string): StatusType | null =
   return null;
 };
 
-/**
- * Converts StatusInDHT to UIStatus
- * @param status - The status to convert
- * @param timestamp - The current timestamp
- * @param original_action_hash - The original action hash of the status record
- * @param previous_action_hash - The previous action hash of the status record
- * @returns The converted UIStatus
- */
-const convertToUIStatus = (
-  status: StatusInDHT,
-  timestamp?: number,
-  original_action_hash?: ActionHash,
-  previous_action_hash?: ActionHash
-): UIStatus => ({
-  status_type: status.status_type,
-  reason: status.reason,
-  suspended_until: status.suspended_until,
-  duration: timestamp ? calculateDuration(status.suspended_until, timestamp) : undefined,
-  // When this status revision was written, in milliseconds (the action timestamp is in
-  // microseconds). The admin queue compares it with the profile's last edit (#331).
-  created_at: timestamp ? Math.floor(timestamp / 1000) : undefined,
-  original_action_hash: original_action_hash!,
-  previous_action_hash: previous_action_hash ?? original_action_hash!
-});
-
-/**
- * How long a suspension had left when its status revision was written, in milliseconds.
- * Both are Holochain timestamps, in microseconds: the end and the revision's action. The
- * text end this replaced was read as milliseconds and the action's microseconds taken from
- * it, so the history always showed no time left.
- */
-const calculateDuration = (
-  suspendedUntil?: number | null,
-  timestamp?: number
-): number | undefined => remainingMs(suspendedUntil, timestamp);
+// convertToUIStatus and the status read live in $lib/utils/latest-status, shared with the
+// users and organizations stores through the administration service.
 
 // Note: withLoadingState is now imported from store-helpers
 
@@ -468,7 +435,7 @@ const calculateDuration = (
 const createEventEmitters = () => {
   const emitUserStatusUpdated = (user: UIUser, source: string = 'administration-store'): void => {
     try {
-      storeEventBus.emitStatusUpdate('user:status:updated', { user }, source);
+      storeEventBus.emit('user:status:updated', { user }, source);
       userEventEmitters.emitStatusChanged?.(user);
     } catch (error) {
       console.error('Failed to emit user:status:updated event:', error);
@@ -488,7 +455,7 @@ const createEventEmitters = () => {
     source: string = 'administration-store'
   ): void => {
     try {
-      storeEventBus.emitStatusUpdate('organization:status:updated', { organization }, source);
+      storeEventBus.emit('organization:status:updated', { organization }, source);
       organizationEventEmitters.emitStatusChanged?.(organization);
     } catch (error) {
       console.error('Failed to emit organization:status:updated event:', error);
@@ -1030,35 +997,7 @@ export const createAdministrationStore = (): E.Effect<
       entity_original_action_hash: ActionHash,
       entity_type: AdministrationEntity
     ): E.Effect<UIStatus | null, AdministrationError> =>
-      pipe(
-        administrationService.getLatestStatusRecordForEntity({
-          entity: entity_type,
-          entity_original_action_hash
-        }),
-        E.map((record) => {
-          if (!record) return null;
-          const raw = decode((record.entry as HolochainEntry).Present.entry) as StatusInDHT;
-          // The end through the same reader as every other path: an integer, or none.
-          const decodedStatus: StatusInDHT = {
-            ...raw,
-            suspended_until: decodedSuspensionEnd(raw.suspended_until)
-          };
-          const action = record.signed_action.hashed.content;
-          // For status updates: previous_action_hash should be the current status action hash
-          // This is the action hash of the status entry that would be updated
-          const currentStatusActionHash = record.signed_action.hashed.hash;
-
-          return convertToUIStatus(
-            decodedStatus,
-            action.header.timestamp,
-            currentStatusActionHash, // This is the "original" action hash for this status
-            currentStatusActionHash // This is also the "previous" action hash for updates
-          );
-        }),
-        E.catchAll((error) =>
-          E.fail(AdministrationError.fromError(error, ERROR_CONTEXTS.GET_STATUS))
-        )
-      );
+      readLatestStatusForEntity(administrationService, entity_original_action_hash, entity_type);
 
     const updateUserStatus = (
       entity_original_action_hash: ActionHash,

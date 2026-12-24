@@ -632,7 +632,7 @@ OrganizationError.fromError(
 
 // Request operations
 RequestError.fromError(error, REQUEST_CONTEXTS.CREATE_REQUEST, requestId);
-RequestError.fromError(error, REQUEST_CONTEXTS.GET_REQUESTS_BY_TAG, undefined, 'search');
+RequestError.fromError(error, REQUEST_CONTEXTS.GET_ALL_REQUESTS, undefined, 'list');
 ```
 
 ## Benefits of the New System

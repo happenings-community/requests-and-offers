@@ -14,7 +14,7 @@ hrea.store.svelte.ts:9            -> users.store.svelte
 messaging.store.svelte.ts:53,55,56,57 -> users, exchanges, requests, offers (.store.svelte)
 ```
 
-That is **two** cycles, not one, and the new `hrea` and `messaging` edges add none: nothing imports `messaging`, and `hrea` only reads `users`:
+Before #673 and #675, that was **two** cycles, not one, and the new `hrea` and `messaging` edges add none: nothing imports `messaging`, and `hrea` only reads `users`:
 
 ```mermaid
 graph LR
@@ -30,6 +30,8 @@ graph LR
   messaging --> requests
   messaging --> offers
 ```
+
+#673 and #675 removed both by cutting `users -> administration` and `organizations -> administration`; 11 imports remain.
 
 A cycle between two modules that each construct a singleton at module scope (`pipe(createXStore(), E.provide(...), E.runSync)`) means one of the two observes the other as `undefined` during evaluation, and which one depends on bundler entry order. It works today. Nothing in the code makes it keep working.
 

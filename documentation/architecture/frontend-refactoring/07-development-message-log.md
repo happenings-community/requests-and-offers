@@ -2,7 +2,7 @@
 
 ## Problem
 
-The interesting bugs in a peer-to-peer application are ordering bugs across agents. When a user is accepted on agent A and the hREA agent fails to appear on agent B, the question is which events fired, in what order, and what each store held at the time. Today the answer is `console.log` archaeology, plus one legacy affordance:
+The interesting bugs in a peer-to-peer application are ordering bugs across agents. When a user is accepted on agent A and the hREA agent fails to appear on agent B, the question is which events fired, in what order, and what each store held at the time. Before this proposal the answer was `console.log` archaeology, plus one legacy affordance:
 
 ```ts
 // ui/src/lib/stores/storeEvents.ts
@@ -12,7 +12,7 @@ emitStatusUpdate(event, payload, source = 'unknown'): void {
 }
 ```
 
-That method (`storeEvents.ts:149`, called from `administration.store.svelte.ts:470` and `:490`) exists for exactly two events and logs to a console that nobody can export. It is evidence the need is real and the current answer is inadequate.
+That method (on `StoreEventBus`, called from the administration store's `emitUserStatusUpdated` and `emitOrganizationStatusUpdated`) existed for exactly two events and logged to a console that nobody can export; PR 0.2 (#547) deleted it. It was evidence the need is real and the answer of the time inadequate.
 
 The typed `StoreEvents` map already makes a faithful log possible in a few dozen lines. This is the cheapest item on the list and the one most likely to pay for itself during proposal 5.
 
@@ -22,7 +22,9 @@ Not time travel. Just the log.
 
 ```ts
 // ui/src/lib/stores/event-log.ts
-import { dev } from '$app/environment'; // SvelteKit 3 renames this module `$app/env`, so the log lands after that upgrade
+// `import.meta.env.DEV` is read where it is needed, not imported: Vite replaces it with a
+// literal, so a production build drops the recording, and SvelteKit 3's rename of
+// `$app/environment` to `$app/env` does not touch the log.
 import type { StoreEvents } from './storeEvents';
 
 export type LogEntry = {
@@ -41,7 +43,7 @@ class EventLog {
   private seq = 0;
 
   record(event: keyof StoreEvents, payload: unknown, origin: LogEntry['origin'], slice?: unknown) {
-    if (!dev) return;
+    if (!import.meta.env.DEV) return;
     const entry = { seq: this.seq++, at: Date.now(), event, payload, origin, slice };
     this.buffer.push(entry);
     if (this.buffer.length > CAPACITY) this.buffer.shift();
@@ -68,7 +70,7 @@ emit<K extends keyof StoreEvents>(event: K, payload: StoreEvents[K]): void {
 Exposed for the browser console, which is where it will actually be used:
 
 ```ts
-if (dev && typeof window !== 'undefined') {
+if (import.meta.env.DEV && typeof window !== 'undefined') {
   (window as any).__roEventLog = eventLog;
 }
 ```
@@ -97,7 +99,7 @@ A log is worth much more when two of them can be lined up. Each entry carries `a
 
 **Paid.** Almost nothing. Guarded by `dev`, so it compiles out of production builds. The ring buffer is bounded. The one real cost is the slice snapshot, which is why `slice` is optional and off by default; deep-cloning a store's data on every event would be noticeable on list-heavy admin screens.
 
-**Superseded.** `emitStatusUpdate` and its emoji `console.log` should be deleted once this lands. It is the same idea, worse, for two events.
+**Superseded.** `emitStatusUpdate` and its emoji `console.log` were deleted in PR 0.2 (#547). It was the same idea, worse, for two events; the two status events now go through `emit`, which records their `source` in the log.
 
 ## Alternatives considered
 
@@ -109,7 +111,7 @@ A log is worth much more when two of them can be lined up. Each entry carries `a
 
 ## Migration
 
-One pull request. Add `event-log.ts`, wire it in `emit`, expose it on `window` in dev, delete `emitStatusUpdate` and update its two call sites.
+Two pull requests, as doc 08 splits it: PR 0.1 (#545) adds `event-log.ts`, wires it in `emit` and exposes it on `window` in dev; PR 0.2 (#547) deletes `emitStatusUpdate` and moves its two call sites to `emit`.
 
 ## Verification
 

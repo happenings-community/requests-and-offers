@@ -45,7 +45,6 @@ export interface RequestsService {
   readonly deleteRequest: (requestHash: ActionHash) => E.Effect<boolean, RequestError>;
   readonly archiveRequest: (requestHash: ActionHash) => E.Effect<boolean, RequestError>;
   readonly getMyListings: (userHash: ActionHash) => E.Effect<Record[], RequestError>;
-  readonly getRequestsByTag: (tag: string) => E.Effect<Record[], RequestError>;
   readonly getServiceTypesForRequest: (
     requestHash: ActionHash
   ) => E.Effect<ActionHash[], RequestError>;
@@ -181,9 +180,6 @@ export const RequestsServiceLive: Layer.Layer<
     const getMyListings = (userHash: ActionHash): E.Effect<Record[], RequestError> =>
       wrapZomeCall('requests', 'get_my_listings', userHash);
 
-    const getRequestsByTag = (tag: string): E.Effect<Record[], RequestError> =>
-      wrapZomeCall('requests', 'get_requests_by_tag', tag);
-
     const getServiceTypesForRequest = (
       requestHash: ActionHash
     ): E.Effect<ActionHash[], RequestError> =>
@@ -220,7 +216,6 @@ export const RequestsServiceLive: Layer.Layer<
       deleteRequest,
       archiveRequest,
       getMyListings,
-      getRequestsByTag,
       getServiceTypesForRequest,
       getMediumsOfExchangeForRequest,
       getRequestOrganization

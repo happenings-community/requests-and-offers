@@ -1,8 +1,11 @@
 use email_address::EmailAddress;
 use hdi::prelude::*;
 use utils::{
-  errors::{invalid, OrganizationValidationError},
-  grants::{chain_root, check_act, grant_from_tag, Ability},
+  errors::{invalid, GrantValidationError, InvitationValidationError, OrganizationValidationError},
+  grants::{
+    chain_root, check_act, device_belongs_to, grant_from_tag, invitation_from_tag, load_invitation,
+    Ability, Offer,
+  },
   is_image,
 };
 
@@ -52,7 +55,7 @@ pub fn validate_organization_write(
   if &creator == author {
     return Ok(ValidateCallbackResult::Valid);
   }
-  match check_act(&grant, author, &Ability::Coordinate, &Some(root))? {
+  match check_act(&grant, author, &Ability::ManageOrganisation, &Some(root))? {
     Ok(_) => Ok(ValidateCallbackResult::Valid),
     Err(reason) => invalid(OrganizationValidationError::EditIsRoleAct(reason.to_string())),
   }
@@ -60,8 +63,10 @@ pub fn validate_organization_write(
 
 /// A membership link (`OrganizationMembers`, `OrganizationCoordinators`) runs from an
 /// organisation to a user and carries, in its tag, the grant it rests on, held by the
-/// link's author: a coordinator grant for this organisation, or a network grant that may
-/// change a status (an administrator's, or a steward's where the stewarding module is on).
+/// link's author: a grant that carries `ability` for this organisation (AddMembers for a
+/// member link, `Grant(OrgCoordinator)` for a coordinator link, both held by its
+/// coordinators, by stewards and by administrators), or a network grant that may change a status (an
+/// administrator's, or a steward's where the stewarding module is on).
 ///
 /// The second is there for approval, which is when an approver writes the creator's
 /// first two links. The rule cannot tell an approval from any other moment, so what it
@@ -74,6 +79,7 @@ pub fn validate_create_link_organization_membership(
   target_address: &AnyLinkableHash,
   tag: &LinkTag,
   what: &str,
+  ability: Ability,
 ) -> ExternResult<ValidateCallbackResult> {
   let Some(organization) = base_address.clone().into_action_hash() else {
     return invalid(OrganizationValidationError::MembershipLinkBase(what.to_string()));
@@ -84,8 +90,15 @@ pub fn validate_create_link_organization_membership(
   if !matches!(crate::entry_at(target_address)?, Some((_, crate::EntryTypes::User(_)))) {
     return invalid(OrganizationValidationError::MembershipLinkTarget(what.to_string()));
   }
+  // A member accepting an invitation writes their own link, carrying the invitation
+  // and their device proof (ruling 46).
+  if ability == Ability::AddMembers {
+    if let Ok((invitation, device)) = invitation_from_tag(tag) {
+      return validate_accepted_membership(link_author, &organization, target_address, &invitation, &device);
+    }
+  }
   let grant = grant_from_tag(tag).ok();
-  let as_coordinator = check_act(&grant, link_author, &Ability::Coordinate, &Some(organization))?;
+  let as_coordinator = check_act(&grant, link_author, &ability, &Some(organization))?;
   if as_coordinator.is_ok() {
     return Ok(ValidateCallbackResult::Valid);
   }
@@ -95,6 +108,55 @@ pub fn validate_create_link_organization_membership(
       what: what.to_string(),
       reason: as_coordinator.err().map(|r| r.to_string()).unwrap_or_default(),
     }),
+  }
+}
+
+/// A member link written by the member, from an invitation to this organisation: the
+/// invitation offers membership of it, names the person the link points at, and the
+/// device proof shows the link's author is that person. A second device accepting the
+/// same invitation writes a second link to the same person, which changes nothing a
+/// reader sees, so it is not refused.
+fn validate_accepted_membership(
+  link_author: &AgentPubKey,
+  organization: &ActionHash,
+  target_address: &AnyLinkableHash,
+  invitation_hash: &ActionHash,
+  device: &ActionHash,
+) -> ExternResult<ValidateCallbackResult> {
+  let (invitation, _) = match load_invitation(invitation_hash)? {
+    Ok(found) => found,
+    Err(reason) => return invalid(reason),
+  };
+  let offered = Offer::Membership { organization: organization.clone() };
+  if invitation.offer != offered || target_address != &AnyLinkableHash::from(invitation.invitee.clone()) {
+    return invalid(InvitationValidationError::OffersSomethingElse);
+  }
+  match device_belongs_to(device, &invitation.invitee, link_author)? {
+    Ok(()) => Ok(ValidateCallbackResult::Valid),
+    Err(reason) => invalid(reason),
+  }
+}
+
+/// The tag of an `OrganizationContacts` link: the ManageOrganisation grant its author
+/// holds (39 bytes, as [`utils::grants::grant_tag`] writes one), then the contact's role
+/// as text, which the interface shows.
+pub fn contact_tag(grant: &ActionHash, role: &str) -> LinkTag {
+  let mut bytes = grant.get_raw_39().to_vec();
+  bytes.extend_from_slice(role.as_bytes());
+  LinkTag::new(bytes)
+}
+
+/// The grant and the role text in an `OrganizationContacts` tag, as [`contact_tag`]
+/// writes them. The grant is `Err` when the tag does not start with one.
+pub fn contact_tag_parts(tag: &LinkTag) -> (Result<ActionHash, GrantValidationError>, &[u8]) {
+  const GRANT_BYTES: usize = 39;
+  if tag.0.len() < GRANT_BYTES {
+    return (Err(GrantValidationError::TagCarriesNoGrant), &tag.0);
+  }
+  let (grant, role) = tag.0.split_at(GRANT_BYTES);
+  match ActionHash::try_from_raw_39(grant.to_vec()) {
+    Ok(hash) => (Ok(hash), role),
+    Err(_) => (Err(GrantValidationError::TagCarriesNoGrant), &tag.0),
   }
 }
 

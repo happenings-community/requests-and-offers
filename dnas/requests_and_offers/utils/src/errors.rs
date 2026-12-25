@@ -468,6 +468,7 @@ validation_reasons!(
   OfferValidationError,
   ExchangeValidationError,
   GrantValidationError,
+  InvitationValidationError,
   MessagingValidationError,
   TimeframeValidationError,
   ListingValidationError,
@@ -577,6 +578,30 @@ pub enum OrganizationValidationError {
 
   #[error("changing an organisation's {what} is a role act: {reason}")]
   MembershipIsRoleAct { what: String, reason: String },
+
+  #[error("naming an organisation's contact person is a role act: {0}")]
+  ContactIsRoleAct(String),
+
+  #[error("a removal names an organisation's member, coordinator or contact link")]
+  RemovalNotOfMembership,
+
+  #[error("removing someone from an organisation is a role act: {0}")]
+  RemovalIsRoleAct(String),
+
+  #[error("leaving names your own link and proves the device is yours")]
+  LeavingNotYourOwn,
+
+  #[error("a removal's reason is at most {0} bytes")]
+  RemovalReasonTooLong(usize),
+
+  #[error("a removal is a record: never updated or deleted")]
+  RemovalIsARecord,
+
+  #[error("an organisation's member, coordinator and contact links are never tombstoned; write a removal")]
+  MembershipTombstoneRefused,
+
+  #[error("an OrganizationRemovals link runs from the organisation to a removal of one of its links, written by the remover")]
+  RemovalLinkMismatch,
 }
 
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
@@ -957,6 +982,59 @@ pub enum GrantValidationError {
   DeleteRefused,
 
   #[error("a grant index is a record and is never tombstoned")]
+  IndexTombstoneRefused,
+}
+
+/// The reasons an invitation, or a grant or membership accepted from one, is refused
+/// (stewarding step 2, ruling 46).
+#[derive(Debug, Error, Clone, PartialEq, Eq)]
+pub enum InvitationValidationError {
+  #[error("an invitation is written by the holder of the grant it rests on")]
+  NotByGrantHolder,
+
+  #[error("member grants come with acceptance, not by invitation")]
+  MemberRoleNotInvited,
+
+  #[error("inviting someone to an organisation needs a grant that may add its members: {0}")]
+  MembershipNeedsAddMembers(String),
+
+  #[error("an invitation is never updated")]
+  UpdateRefused,
+
+  #[error("an invitation is withdrawn only by its inviter")]
+  WithdrawnOnlyByInviter,
+
+  #[error("the invitation named is not an invitation")]
+  NotAnInvitation,
+
+  #[error("the invitation named does not read as one: {0}")]
+  Unreadable(String),
+
+  #[error("a grant accepted from an invitation is written by its holder")]
+  AcceptedNotByHolder,
+
+  #[error("the invitation offers something else")]
+  OffersSomethingElse,
+
+  #[error("the device proof is not a link from the invited person to a device")]
+  DeviceProofNotUserAgents,
+
+  #[error("the device accepting is not the invited person's")]
+  DeviceNotInvitees,
+
+  #[error("this device has already accepted this invitation")]
+  UsedBefore,
+
+  #[error("the link's tag does not carry an invitation and a device proof")]
+  TagCarriesNoInvitation,
+
+  #[error("an administrator or steward accepts the role from an invitation")]
+  NetworkRoleNeedsConsent,
+
+  #[error("an invitations link runs from the invited person to an invitation its inviter wrote")]
+  IndexLinkMismatch,
+
+  #[error("an invitations link is never tombstoned; withdraw the invitation")]
   IndexTombstoneRefused,
 }
 
@@ -1450,6 +1528,59 @@ mod validation_reason_tests {
   }
 
   #[test]
+  fn removal_reasons_keep_their_text() {
+    use OrganizationValidationError as O;
+    reads(
+      O::RemovalNotOfMembership,
+      "a removal names an organisation's member, coordinator or contact link",
+    );
+    reads(O::LeavingNotYourOwn, "leaving names your own link and proves the device is yours");
+    reads(O::RemovalReasonTooLong(500), "a removal's reason is at most 500 bytes");
+    reads(O::RemovalIsARecord, "a removal is a record: never updated or deleted");
+    reads(
+      O::MembershipTombstoneRefused,
+      "an organisation's member, coordinator and contact links are never tombstoned; write a removal",
+    );
+    reads(
+      O::RemovalLinkMismatch,
+      "an OrganizationRemovals link runs from the organisation to a removal of one of its links, written by the remover",
+    );
+  }
+
+  #[test]
+  fn invitation_reasons_keep_their_text() {
+    use InvitationValidationError as I;
+    reads(I::NotByGrantHolder, "an invitation is written by the holder of the grant it rests on");
+    reads(I::MemberRoleNotInvited, "member grants come with acceptance, not by invitation");
+    reads(
+      I::MembershipNeedsAddMembers("why".into()),
+      "inviting someone to an organisation needs a grant that may add its members: why",
+    );
+    reads(I::UpdateRefused, "an invitation is never updated");
+    reads(I::WithdrawnOnlyByInviter, "an invitation is withdrawn only by its inviter");
+    reads(I::NotAnInvitation, "the invitation named is not an invitation");
+    reads(I::Unreadable("bad bytes".into()), "the invitation named does not read as one: bad bytes");
+    reads(I::AcceptedNotByHolder, "a grant accepted from an invitation is written by its holder");
+    reads(I::OffersSomethingElse, "the invitation offers something else");
+    reads(
+      I::DeviceProofNotUserAgents,
+      "the device proof is not a link from the invited person to a device",
+    );
+    reads(I::DeviceNotInvitees, "the device accepting is not the invited person's");
+    reads(I::UsedBefore, "this device has already accepted this invitation");
+    reads(
+      I::TagCarriesNoInvitation,
+      "the link's tag does not carry an invitation and a device proof",
+    );
+    reads(I::NetworkRoleNeedsConsent, "an administrator or steward accepts the role from an invitation");
+    reads(
+      I::IndexLinkMismatch,
+      "an invitations link runs from the invited person to an invitation its inviter wrote",
+    );
+    reads(I::IndexTombstoneRefused, "an invitations link is never tombstoned; withdraw the invitation");
+  }
+
+  #[test]
   fn grant_reasons_keep_their_text() {
     use GrantValidationError as G;
     reads(G::UnknownRole("owner".into()), "Unknown role: owner");
@@ -1640,6 +1771,14 @@ mod validation_reason_tests {
         reason: why(),
       },
       &format!("changing an organisation's members is a role act{tail}"),
+    );
+    reads(
+      OrganizationValidationError::ContactIsRoleAct(why()),
+      &format!("naming an organisation's contact person is a role act{tail}"),
+    );
+    reads(
+      OrganizationValidationError::RemovalIsRoleAct(why()),
+      &format!("removing someone from an organisation is a role act{tail}"),
     );
     reads(
       MessagingValidationError::SendIsMemberAct(why()),

@@ -46,15 +46,8 @@
 
     isLoading = true;
     try {
-      // Get user agents
-      const userAgents = await runEffect(
-        usersStore.getUserAgents(selectedUser.original_action_hash)
-      );
-
-      // Add the administrator
-      await runEffect(
-        administrationStore.addNetworkAdministrator(selectedUser.original_action_hash, userAgents)
-      );
+      // Invite them: they become an administrator when they accept
+      await runEffect(administrationStore.addNetworkAdministrator(selectedUser.original_action_hash));
 
       // Refresh the users list
       await runEffect(administrationStore.fetchAllUsers());
@@ -123,12 +116,12 @@
           }
 
           await runEffect(
-            administrationStore.addNetworkAdministrator(user.original_action_hash, userAgents)
+            administrationStore.addNetworkAdministrator(user.original_action_hash)
           );
           await runEffect(administrationStore.fetchAllUsers());
 
           toastStore.trigger({
-            message: 'Administrator added successfully',
+            message: 'Invitation sent: they become an administrator when they accept it',
             background: 'variant-filled-success'
           });
           modalStore.close();
@@ -146,7 +139,7 @@
 
 <article class="hcron-modal p-4">
   <header class="mb-4">
-    <h3 class="h3">Add Administrator</h3>
+    <h3 class="h3">Invite an administrator</h3>
     <div class="input-group input-group-divider mt-4 grid-cols-[auto_1fr_auto]">
       <div class="input-group-shim">🔍</div>
       <input type="search" placeholder="Search users..." bind:value={searchInput} />

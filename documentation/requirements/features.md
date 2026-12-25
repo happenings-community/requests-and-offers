@@ -158,7 +158,7 @@ pub struct Organization {
 - **AllOrganizations**: Link to `organizations` anchor
 - **OrganizationCoordinators**: Organization → coordinators
 - **OrganizationMembers**: Organization → members
-- **OrganizationContacts**: Organization → contact person (tag = role)
+- **OrganizationContacts**: Organization → contact person (tag = the writer's grant, then the role)
 - **OrganizationProjects**: Organization → projects
 - **OrganizationCategories**: Organization → categories
 - **OrganizationRequests**: Organization → requests

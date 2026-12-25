@@ -151,7 +151,8 @@ describe('create agreement input schema', () => {
     expect(failure(result)).toContain('how this exchange is settled');
   });
   it('refuses an agreement that names no medium by hash (#234)', () => {
-    const { medium_hash: _omitted, ...without } = agreement;
+    const without: Partial<typeof agreement> = { ...agreement };
+    delete without.medium_hash;
     expect(Either.isLeft(decodeCreateAgreementInput(without))).toBe(true);
   });
 

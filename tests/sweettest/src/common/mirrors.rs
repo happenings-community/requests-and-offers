@@ -67,6 +67,30 @@ holochain_serialized_bytes::holochain_serial!(Status);
 pub enum Authority {
     Progenitor { signature: Signature },
     Grant(ActionHash),
+    Invitation { invitation: ActionHash, device: ActionHash },
+}
+
+/// Mirror of `Offer` from `utils::grants` (named apart from the listing `Offer`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub enum InvitationOffer {
+    Role { role: String, scope: Option<ActionHash> },
+    Membership { organization: ActionHash },
+}
+
+/// Mirror of `Invitation` from `utils::grants`, registered in `administration_integrity`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Invitation {
+    pub invitee: ActionHash,
+    pub offer: InvitationOffer,
+    pub grant: ActionHash,
+}
+holochain_serialized_bytes::holochain_serial!(Invitation);
+
+/// What `users_organizations`'s `get_my_device` returns.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct MyDevice {
+    pub user: ActionHash,
+    pub device: ActionHash,
 }
 
 /// Mirror of `RoleGrant` from `utils::grants`, registered in `administration_integrity`.
@@ -199,3 +223,13 @@ pub struct MediumOfExchange {
     pub resource_spec_hrea_id: Option<String>,
 }
 holochain_serialized_bytes::holochain_serial!(MediumOfExchange);
+
+/// Mirror of `Removal` from `users_organizations_integrity` (ruling 47).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Removal {
+    pub link: ActionHash,
+    pub grant: Option<ActionHash>,
+    pub device: Option<ActionHash>,
+    pub reason: Option<String>,
+}
+holochain_serialized_bytes::holochain_serial!(Removal);

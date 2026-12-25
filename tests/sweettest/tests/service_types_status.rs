@@ -93,26 +93,14 @@ async fn only_accepted_users_can_suggest() {
 /// Translated from `user-suggestion.test.ts / Administrators without accepted status can suggest`.
 #[tokio::test(flavor = "multi_thread")]
 async fn admin_can_suggest_without_accepted_status() {
-    let (conductors, alice, bob, _alice_user_hash, bob_user_hash) = setup().await;
+    let (conductors, alice, _bob, _alice_user_hash, _bob_user_hash) = setup().await;
 
-    // Register Bob as admin (still pending user).
-    conductors[0]
-        .call::<_, bool>(
-            &alice.zome("administration"),
-            "add_administrator",
-            EntityActionHashAgents {
-                entity: ENTITY_NETWORK.to_string(),
-                entity_original_action_hash: bob_user_hash,
-                agent_pubkeys: vec![bob.agent_pubkey().clone()],
-            },
-        )
-        .await;
-    await_consistency_s(15, [&alice, &bob]).await.unwrap();
-
-    // Bob (admin but not accepted user) suggests — must succeed.
-    let record: Record = conductors[1]
+    // Alice, the progenitor, administers the network from her profile's creation while
+    // her own status is still pending. (A pending person no longer accepts an
+    // administrator invitation: ruling 50.) She suggests — must succeed.
+    let record: Record = conductors[0]
         .call(
-            &bob.zome("service_types"),
+            &alice.zome("service_types"),
             "suggest_service_type",
             sample_service_type("Admin Suggestion Without Accepted Status"),
         )

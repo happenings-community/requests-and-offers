@@ -57,9 +57,23 @@ pub enum LinkTypes {
     OrganizationMembers,       // Links organizations to members
     OrganizationCoordinators,  // Links organizations to coordinators
     OrganizationUpdates,       // Links organization updates
-    OrganizationContacts,      // Links organization to contact person (tag = role)
+    OrganizationContacts,      // Links organization to contact person (tag = grant, then role)
+    OrganizationRemovals,      // Links organization to each Removal record
 }
 ```
+
+#### Removal Entry
+
+```rust
+pub struct Removal {
+    pub link: ActionHash,           // the member, coordinator or contact link ended
+    pub grant: Option<ActionHash>,  // the remover's grant; none when leaving
+    pub device: Option<ActionHash>, // when leaving: the leaver's UserAgents link
+    pub reason: Option<String>,     // at most 500 bytes
+}
+```
+
+An organisation's member, coordinator and contact links are never tombstoned (stewarding step 2). A `Removal` ends one: readers leave a link out once a removal names it, and someone invited back counts again from their new link.
 
 ### 3. Organization Management
 
@@ -103,7 +117,7 @@ pub fn delete_organization(organization_original_action_hash: ActionHash) -> Ext
   - its creator, while it has no coordinator, which means a proposal never approved
 - An administrator's or a steward's grant does not cover it (`Ability::Dissolve`)
 - Removes its member, coordinator, contact and status links, its entry in the list of all organisations, and every member's `UserOrganizations` pointer to it, with the caller's own (a proposal's creator has one and is not yet a member). Its update links stay: they are never tombstoned
-- Revokes the coordinator grants of everyone on its coordinator links, the caller's own last. A coordinator grant given with `grant_role` to someone who was never put on a link is not found, and stays
+- Revokes the coordinator grants of everyone on its coordinator links, the caller's own last. A coordinator grant with no coordinator link behind it (an acceptance whose links were never written, or one written by a modified client) is not found, and stays
 - Returns the hash of the delete action
 
 #### Organization Retrieval
@@ -132,16 +146,23 @@ pub fn get_latest_organization(original_action_hash: ActionHash) -> ExternResult
 
 #### Core Functions
 
-##### `add_member_to_organization`
+##### `invite_member_to_organization`
 
 ```rust
-pub fn add_member_to_organization(input: OrganizationUserInput) -> ExternResult<bool>
+pub fn invite_member_to_organization(input: OrganizationUserInput) -> ExternResult<ActionHash>
 ```
 
-- Adds member to organization
-- Needs a coordinator grant for the organisation or an admin grant, and an accepted organisation
-- Creates member links; the `OrganizationMembers` link carries the caller's grant in its tag
-- Returns success boolean
+- Invites an accepted person to be a member, on the caller's AddMembers grant for the organisation (its coordinators, stewards, administrators); the organisation must be accepted
+- Refuses someone already a member (`AlreadyMember`)
+- Returns the invitation's hash. They become a member when they accept, through `administration`'s `accept_invitation`
+
+##### `accept_membership`
+
+```rust
+pub fn accept_membership(input: AcceptedInput) -> ExternResult<bool>
+```
+
+- Called by `accept_invitation`: writes the caller's own member link, its tag carrying the invitation and the caller's device proof, and their own `UserOrganizations` pointer
 
 ##### `remove_organization_member`
 
@@ -150,11 +171,10 @@ pub fn remove_organization_member(input: OrganizationUserInput) -> ExternResult<
 ```
 
 - Removes member from organization
-- Needs a coordinator grant for the organisation or an admin grant, and an accepted organisation
+- Needs a RemoveMembers grant for the organisation, and an accepted organisation
 - Refuses a member who is a coordinator (`AlreadyCoordinator`: remove the role first) and the last member
-- Removes the member link and the member's `UserOrganizations` pointer
-- Removes contact link if the removed member is the contact person
-- Returns the hash of the last link delete
+- Writes a `Removal` for the member link, carrying the caller's grant; the member's own `UserOrganizations` pointer is deleted
+- Ends the contact link the same way if the removed member is the contact person
 
 ##### `leave_organization`
 
@@ -163,8 +183,8 @@ pub fn leave_organization(original_action_hash: ActionHash) -> ExternResult<bool
 ```
 
 - Allows member to leave organization
-- Removes member and coordinator links
-- Removes contact link if the leaving member is the contact person
+- Writes a `Removal` for each of the caller's member, coordinator and contact links, carrying no grant but the caller's device proof
+- A coordinator cannot leave as the last coordinator (`LastCoordinator`)
 - Returns success boolean
 
 #### Query Functions
@@ -200,18 +220,23 @@ pub fn is_organization_member(input: OrganizationUserInput) -> ExternResult<bool
 
 #### Core Functions
 
-##### `add_coordinator_to_organization`
+##### `invite_coordinator_to_organization`
 
 ```rust
-pub fn add_coordinator_to_organization(input: OrganizationUserInput) -> ExternResult<bool>
+pub fn invite_coordinator_to_organization(input: OrganizationUserInput) -> ExternResult<ActionHash>
 ```
 
-- Promotes member to coordinator (adding them as a member first if they are not one)
-- Where the user is already on a coordinator link but holds no live grant (an administrator revoked the grant on its own with `revoke_role`), writes the grant again and leaves the link: this is how a sole coordinator who lost their grant is restored, by an administrator. `AlreadyCoordinator` only when both the link and the grant are there
-- Needs a coordinator grant for the organisation or an admin grant, an accepted organisation and an accepted user
-- Writes an `org_coordinator` grant, scoped to the organisation, for each of the user's agents that does not hold a live one, resting on the caller's grant
-- Creates the coordinator link, carrying the caller's grant in its tag
-- Returns success boolean
+- Invites an accepted person to coordinate the organisation, on the caller's grant that may give the role: a coordinator of it, a steward or an administrator; the organisation must be accepted
+- Someone not yet a member becomes one when they accept. A listed coordinator whose grant was revoked is restored the same way; `AlreadyCoordinator` only when they hold a live grant on every device
+- Returns the invitation's hash
+
+##### `link_accepted_coordinator`
+
+```rust
+pub fn link_accepted_coordinator(input: AcceptedInput) -> ExternResult<bool>
+```
+
+- Called by `accept_invitation` after it writes the caller's `org_coordinator` grant: writes their member link if they are not a member, and their coordinator link, both carrying the grant they gave themselves
 
 ##### `remove_organization_coordinator`
 
@@ -220,9 +245,9 @@ pub fn remove_organization_coordinator(input: OrganizationUserInput) -> ExternRe
 ```
 
 - Removes coordinator role
-- Needs a coordinator grant for the organisation or an admin grant, and an accepted organisation
-- Refuses to remove the last coordinator
-- Revokes the user's coordinator grants for the organisation, then removes the coordinator link. What they did as coordinator stands
+- Needs a grant that may give the role (a coordinator of the organisation, a steward or an administrator), and an accepted organisation
+- A coordinator cannot remove the last coordinator who holds the role (`LastCoordinator`). A steward or an administrator can, after the interface warns them; they hold every organisation ability, so they look after it until a new coordinator accepts an invitation, or suspend it
+- Revokes the user's coordinator grants for the organisation, then writes a `Removal` for the coordinator link. What they did as coordinator stands
 - Returns success boolean
 
 #### Query Functions
@@ -258,7 +283,9 @@ pub fn check_if_agent_is_organization_coordinator(organization_original_action_h
 
 A coordinator is whoever holds a live `org_coordinator` grant scoped to the organisation (see [administration](administration.md), "The chain of grants"). The `OrganizationCoordinators` link is the listing the interface reads; permission is the grant.
 
-**How the role is given.** The first coordinator is the creator, and the grant is issued by the administrator or steward who approves the organisation, on the first approval only. After that a coordinator gives the role to another member with `add_coordinator_to_organization`. An administrator may give it too.
+**The abilities** (stewarding step 1). The coordinator grant covers six abilities, each scoped to the organisation: ManageOrganisation (profile, contact person), AddMembers, RemoveMembers, PostForOrganisation and ManageListings (enforced on listings from stewarding step 3), and Dissolve, which only the organisation's own coordinators hold. Stewards (where the stewarding module is on) and administrators hold the first five for every organisation. Giving the role is `Grant(OrgCoordinator)`.
+
+**How the role is given.** The first coordinator is the creator, and the grant is issued by the administrator or steward who approves the organisation, on the first approval only. After that a coordinator, a steward or an administrator invites someone with `invite_coordinator_to_organization`, and they take it up themselves. The creator's powers over a proposal end at its first approval for good.
 
 `register_approved_coordinator` is the extern the administration zome calls, in the approver's cell, to write the creator's member and coordinator links on that first approval. It needs a grant that may change a status, so it is an approver's call and not a coordinator's; it writes links only, and the grant is written by `approve_organization` before it.
 
@@ -271,11 +298,16 @@ A coordinator is whoever holds a live `org_coordinator` grant scoped to the orga
 | Create `OrganizationMembers` / `OrganizationCoordinators` | from an organisation to a user, by declared entry type; the tag carries a grant held by the link's author: a coordinator grant for this organisation, or a network grant that may change a status (admin, or steward with the stewarding module) |
 | Create `UserUpdates` / `OrganizationUpdates` | starts at the record's original `Create`; points at an `Update` of the same type in that record's chain; written by that update's author. Readers take the newest such link as the latest revision, so nobody can point a record at an entry of their own, and nobody but a revision's own author can point it back at that revision |
 | Delete `UserUpdates` / `OrganizationUpdates` | refused |
+| Create `OrganizationMembers` with an invitation in its tag | written by the invitee's own device, from a membership invitation to this organisation, with a device proof (stewarding step 2) |
+| Create `Removal` | of a member, coordinator or contact link of the organisation it is indexed from; on RemoveMembers for a member, `Grant(OrgCoordinator)` for a coordinator, ManageOrganisation for a contact, or, with no grant, the leaver's own device proof for their own link; a reason of at most 500 bytes; never updated |
+| Create `OrganizationRemovals` | from the organisation the removed link belongs to, to a `Removal` |
+| Delete `OrganizationMembers` / `OrganizationCoordinators` / `OrganizationContacts` | refused: a removal ends them |
 
 **What it does not**, each listed in `documentation/architecture/validation.md`:
 
 - The network-grant branch of the membership rule is there for approval, and the rule cannot tell an approval from any other moment. An administrator or a steward may write a membership link at any time; the app does so only on approval.
-- A tombstone of an organisation, or of a membership link, is unchecked. Who may delete an organisation, and the last-coordinator rule, are the app's checks.
+- A tombstone of an organisation is unchecked. Who may delete an organisation, and the last-coordinator and last-member rules, are the app's checks: validation cannot count holders.
+- It cannot tell an organisation's approval from any other moment, so it accepts a coordinator grant or member link written by anyone who may give them. Readers count one written by someone else only for the organisation's creator (the approval), and one accepted from an invitation only if the invitation was open, and its inviter's grant unrevoked, when it was accepted.
 - The author of any revision can link it again, and the newest link is what readers take as the latest: someone who once edited an organisation can put their old revision back on top, whether or not they still hold the role. That is the same reach as writing a fresh edit on a revoked grant, below.
 - The organisation's creator passes the edit rule at any time. The app stops a creator who is no longer a coordinator; validation reads no links and cannot.
 - A `User` update is not checked for its author, so the `UserUpdates` rule holds an attacker to an update they wrote themselves, and no further. The app's `update_user` refuses anyone but the author.
@@ -313,10 +345,10 @@ pub fn set_organization_contact(input: OrganizationContactInput) -> ExternResult
 ```
 
 - Sets the contact person for an organization
-- Needs a coordinator grant for the organisation or an admin grant
+- Needs a ManageOrganisation grant for the organisation
 - Verifies target user is a coordinator
-- Removes any existing contact link (single-contact enforcement)
-- Creates `OrganizationContacts` link with role as tag
+- Ends any existing contact link with a `Removal` (single-contact enforcement)
+- Creates `OrganizationContacts` link, its tag carrying the caller's grant and then the role
 - Returns success boolean
 
 ##### `remove_organization_contact`
@@ -325,8 +357,8 @@ pub fn set_organization_contact(input: OrganizationContactInput) -> ExternResult
 pub fn remove_organization_contact(organization_original_action_hash: ActionHash) -> ExternResult<bool>
 ```
 
-- Removes the contact person from an organization
-- Needs a coordinator grant for the organisation or an admin grant
+- Ends the contact link with a `Removal`
+- Needs a ManageOrganisation grant for the organisation
 - Returns `NotContact` error if no contact exists
 - Returns success boolean
 
@@ -342,8 +374,8 @@ pub fn is_organization_contact(input: OrganizationUserInput) -> ExternResult<boo
 #### Cleanup Behavior
 
 Contact links are automatically cleaned up in:
-- **`leave_organization`**: Removes contact link if the leaving member is the contact
-- **`remove_organization_member`**: Removes contact link if the removed member is the contact
+- **`leave_organization`**: Ends the contact link with a `Removal` if the leaving member is the contact
+- **`remove_organization_member`**: Ends the contact link with a `Removal` if the removed member is the contact
 - **`delete_organization`**: Removes all contact links as part of organization cleanup
 
 ### 7. Status Integration

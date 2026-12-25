@@ -70,6 +70,7 @@ const makeStore = () =>
         getAllAdministratorsLinks: vi.fn(() => E.succeed([{ target: aliceHash }])),
         getLatestStatusRecordForEntity: vi.fn(() => E.succeed(acceptedStatusRecord)),
         addAdministrator: vi.fn(() => E.succeed(true)),
+        invite: vi.fn(() => E.succeed(new Uint8Array(39).fill(9))),
         removeAdministrator: vi.fn(() => E.succeed(true))
       } as unknown as AdministrationService),
       E.provide(CacheServiceLive),
@@ -91,15 +92,15 @@ describe('administrators and the members who are not', () => {
     expect(names(store.nonAdministrators)).toEqual(['Bob']);
   });
 
-  it('moves a member into the administrators the moment they are added', async () => {
+  it('leaves an invited member among the members until they accept (ruling 46)', async () => {
     const store = await makeStore();
     await E.runPromise(store.getAllNetworkAdministrators());
     await E.runPromise(store.fetchAllUsers());
 
-    await E.runPromise(store.addNetworkAdministrator(bobHash, [new Uint8Array(39).fill(8)]));
+    await E.runPromise(store.addNetworkAdministrator(bobHash));
 
-    expect(names(store.administrators)).toEqual(['Alice', 'Bob']);
-    expect(store.nonAdministrators).toEqual([]);
+    expect(names(store.administrators)).toEqual(['Alice']);
+    expect(names(store.nonAdministrators)).toEqual(['Bob']);
   });
 
   it('moves an administrator back among the members the moment they are removed', async () => {

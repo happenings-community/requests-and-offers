@@ -2,7 +2,7 @@ use administration_integrity::*;
 use hdk::prelude::*;
 use utils::{
   errors::CommonError,
-  grants::{grant_tag, Ability, Role},
+  grants::{grant_tag, Ability, Authority, Role},
   EntityActionHash, EntityActionHashAgents, EntityAgent,
 };
 
@@ -49,7 +49,18 @@ pub fn add_administrator(input: EntityActionHashAgents) -> ExternResult<bool> {
     if can_local_strict(&agent_pubkey, &Ability::Administer, &None)?.is_some() {
       continue;
     }
+    // Only the first administrators are written here, on the progenitor's root.
+    // Every later one accepts the role from an invitation (ruling 46), which
+    // validation enforces.
     let authority = authority_for(Role::Admin, &None, &agent_pubkey)?;
+    if !matches!(authority, Authority::Progenitor { .. }) {
+      return Err(
+        CommonError::InvalidData(
+          "An administrator accepts the role from an invitation: invite them instead".to_string(),
+        )
+        .into(),
+      );
+    }
     let grant = write_grant(Role::Admin, agent_pubkey.clone(), None, authority)?;
     create_link(
       agent_pubkey,

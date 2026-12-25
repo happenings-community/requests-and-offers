@@ -23,7 +23,7 @@ Every link type has a rule in three parts. The parts live in `dnas/requests_and_
 - **Shape.** A link's base and target are what its type declares: an agent key, one of its named paths, or a record that writes a named entry type. The tag is empty, except where a type declares otherwise:
   - the approved and rejected status paths of service types and mediums of exchange carry the administrator's grant;
   - the grants stack's roster and membership links carry a grant;
-  - `OrganizationContacts` carries the contact's role as 1 to 100 bytes of text.
+  - `OrganizationContacts` carries the writer's ManageOrganisation grant for the organisation, then the contact's role as 1 to 100 bytes of text.
 - **Writer.** The author of the record the link hangs from. Where a role acts for someone else, the tag names the writer's grant, checked with `check_act`.
 - **Tombstone.** A `DeleteLink` writes a tombstone; nothing is erased. Link types nothing tombstones refuse every tombstone. `AllOffers` and `AllRequests`, which nothing writes, refuse every create.
 
@@ -35,7 +35,7 @@ Every link type has a rule in three parts. The parts live in `dnas/requests_and_
 
 **Listings.** A request or offer is tombstoned only by its creator. A role holder removes one with `remove_request` or `remove_offer`, an update that carries their grant and a reason. The active list links each listing's original record once and is never rewritten; readers leave out archived and removed listings by their status.
 
-**Still open, and stated beside each type:** the writers and tombstones of the listing-to-catalogue links, of `UserOrganizations` and of `OrganizationContacts`. Coordinators and administrators write these for other members with no grant in the tag.
+**Still open, and stated beside each type:** the writers and tombstones of the listing-to-catalogue links and of `UserOrganizations`, written by coordinators and administrators for other members with no grant in the tag; and the tombstone of `OrganizationContacts`, `OrganizationMembers` and `OrganizationCoordinators`, which a removal record citing a grant closes in stewarding step 2 (a tombstone carries no tag).
 
 The full inventory, one row per link type, is in the first comment on #234.
 

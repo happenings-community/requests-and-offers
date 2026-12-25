@@ -94,21 +94,12 @@ async fn register_and_remove_network_administrator() {
         .await;
     assert!(!bob_is_admin, "Bob should not be an administrator");
 
-    // Add Bob as a second administrator (required before removing Alice — the
-    // remove_administrator function rejects removing the last admin).
-    let _: bool = conductors[0]
-        .call(
-            &alice.zome("administration"),
-            "add_administrator",
-            EntityActionHashAgents {
-                entity: ENTITY_NETWORK.to_string(),
-                entity_original_action_hash: bob_user_hash.clone(),
-                agent_pubkeys: vec![bob.agent_pubkey().clone()],
-            },
-        )
-        .await;
-
+    // Bob becomes a second administrator by invitation (required before removing
+    // Alice — the remove_administrator function rejects removing the last admin).
+    // Only an accepted member takes up a role (ruling 50): Bob is accepted first.
+    accept_entity(&conductors[0], &alice, ENTITY_USERS, bob_user_hash.clone()).await;
     await_consistency_s(15, [&alice, &bob]).await.unwrap();
+    invite_administrator((&conductors[0], &alice), &bob_user_hash, (&conductors[1], &bob), &[&alice, &bob]).await;
 
     let admins_with_bob: Vec<Link> = conductors[0]
         .call(&alice.zome("administration"), "get_all_administrators_links", ENTITY_NETWORK)

@@ -1,0 +1,370 @@
+//! Invitations (stewarding step 2, ruling 46): offered by someone who could
+//! give the role or membership, taken up by the person themselves.
+//!
+//! `invite` writes the offer and links it from the invited person's User
+//! record; `get_my_invitations` lists the live ones made to the caller;
+//! `accept_invitation` writes the caller's own grant (or membership link) from
+//! one; `withdraw_invitation` deletes it. Validation checks who may invite and
+//! that an acceptance is the invited person's, once per device. Whether an
+//! invitation was withdrawn, or its inviter's grant revoked, before it was
+//! accepted is checked here, on the read side ([`accepted_in_time`]).
+
+use administration_integrity::*;
+use hdk::prelude::*;
+use utils::{
+  errors::{AdministrationError, CommonError},
+  external_local_call,
+  grants::{grant_tag, Ability, Authority, Invitation, Offer, Role, RoleGrant},
+};
+
+use crate::grants::{can_local, write_grant};
+
+#[derive(Serialize, Deserialize, Debug, Clone)]
+pub struct InviteInput {
+  /// The invited person's User record, original hash.
+  pub invitee: ActionHash,
+  pub offer: Offer,
+}
+
+/// An invitation made to the caller that they can still accept.
+#[derive(Serialize, Deserialize, Debug, Clone)]
+pub struct InvitationView {
+  pub hash: ActionHash,
+  pub invitation: Invitation,
+  pub inviter: AgentPubKey,
+  pub at: Timestamp,
+}
+
+/// The caller's User record and the `UserAgents` link that proves this device
+/// is theirs.
+#[derive(Serialize, Deserialize, Debug, Clone)]
+pub struct MyDevice {
+  pub user: ActionHash,
+  pub device: ActionHash,
+}
+
+/// Input to `users_organizations`'s `accept_membership` and
+/// `link_accepted_coordinator`.
+#[derive(Serialize, Deserialize, Debug, Clone)]
+pub struct AcceptedInput {
+  pub invitation: ActionHash,
+  pub organization: ActionHash,
+  pub device: ActionHash,
+  /// The coordinator grant just written, for `link_accepted_coordinator`.
+  pub grant: Option<ActionHash>,
+}
+
+fn my_device() -> ExternResult<MyDevice> {
+  external_local_call("get_my_device", "users_organizations", ())
+}
+
+/// The caller's grant that may give what an offer offers.
+fn inviting_grant(offer: &Offer) -> ExternResult<ActionHash> {
+  let me = agent_info()?.agent_initial_pubkey;
+  let found = match offer {
+    Offer::Role { role, scope } => {
+      let role: Role = role.parse().map_err(|_| CommonError::InvalidData(format!("Unknown role: {role}")))?;
+      can_local(&me, &Ability::Grant(role), scope)?
+    }
+    Offer::Membership { organization } => {
+      can_local(&me, &Ability::AddMembers, &Some(organization.clone()))?
+    }
+  };
+  found.ok_or_else(|| AdministrationError::Unauthorized.into())
+}
+
+/// What one agent tells another directly, outside the DHT. Carries a hash and never
+/// content: the recipient reads its own invitations, under their own rules.
+#[derive(Serialize, Deserialize, Debug, Clone)]
+#[serde(tag = "type")]
+pub enum RemotePayload {
+  /// An invitation for you may be waiting at this hash.
+  InvitationWaiting { hash: ActionHash },
+  /// Your membership status may have changed: the new status is at this hash.
+  StatusChanged { hash: ActionHash },
+}
+
+/// What `recv_remote_signal` shows this agent's own interface.
+#[derive(Serialize, Deserialize, Debug, Clone)]
+#[serde(tag = "type")]
+pub enum RemoteSignal {
+  InvitationWaiting { hash: ActionHash, from: AgentPubKey },
+  StatusChanged { hash: ActionHash, from: AgentPubKey },
+}
+
+/// Signals a member's devices that their status changed, after an administrator or
+/// steward decided it. Best effort and never an error: the status on the DHT is the
+/// decision, and the member's app also reads it on start, on focus and on a slow poll.
+pub fn signal_status_changed(user: &ActionHash, status: &ActionHash) {
+  if let Ok(agents) = crate::external_calls::get_user_agents(user.clone()) {
+    if !agents.is_empty() {
+      let _ = send_remote_signal(RemotePayload::StatusChanged { hash: status.clone() }, agents);
+    }
+  }
+}
+
+/// Offers a role or a membership to a person, on the caller's grant, and tells
+/// their devices it is waiting. The invitation on the DHT is the delivery: the
+/// signal only saves them from waiting until they next open or return to the app.
+#[hdk_extern]
+pub fn invite(input: InviteInput) -> ExternResult<ActionHash> {
+  let grant = inviting_grant(&input.offer)?;
+  let invitation = Invitation {
+    invitee: input.invitee.clone(),
+    offer: input.offer,
+    grant,
+  };
+  let hash = create_entry(&EntryTypes::Invitation(invitation))?;
+  create_link(input.invitee.clone(), hash.clone(), LinkTypes::InvitationsFor, ())?;
+  // Best effort, as messaging's nudges: a device that is offline, or not yet in this
+  // agent's peer store, is skipped without an error, and finds the invitation itself.
+  if let Ok(agents) = crate::external_calls::get_user_agents(input.invitee) {
+    if !agents.is_empty() {
+      let _ = send_remote_signal(RemotePayload::InvitationWaiting { hash: hash.clone() }, agents);
+    }
+  }
+  Ok(hash)
+}
+
+/// Called remotely by an inviter, or by whoever decided this agent's status, permitted
+/// by the cap grant in `init`. The hash is a claim, not a fact: the interface only takes
+/// it as a cue to read this agent's own invitations or status again, which is where it
+/// decides what is really so.
+#[hdk_extern]
+pub fn recv_remote_signal(payload: RemotePayload) -> ExternResult<()> {
+  let from = call_info()?.provenance;
+  match payload {
+    RemotePayload::InvitationWaiting { hash } => {
+      emit_signal(RemoteSignal::InvitationWaiting { hash, from })
+    }
+    RemotePayload::StatusChanged { hash } => emit_signal(RemoteSignal::StatusChanged { hash, from }),
+  }
+}
+
+/// Withdraws an invitation the caller made. A grant already accepted from it
+/// stands; one accepted after this is not counted ([`accepted_in_time`]).
+#[hdk_extern]
+pub fn withdraw_invitation(invitation: ActionHash) -> ExternResult<ActionHash> {
+  delete_entry(invitation)
+}
+
+/// Whether the invitation was still open at `at`: not withdrawn, and its
+/// inviter's grant not revoked, before then. `None` when the invitation can't
+/// be read, which counts as not open.
+fn open_at(invitation_hash: &ActionHash, at: Timestamp) -> ExternResult<Option<Invitation>> {
+  let Some(details) = get_details(invitation_hash.clone(), GetOptions::default())? else {
+    return Ok(None);
+  };
+  let Details::Record(details) = details else {
+    return Ok(None);
+  };
+  if details.deletes.iter().any(|delete| delete.action().timestamp() <= at) {
+    return Ok(None);
+  }
+  let Ok(Some(invitation)) = details.record.entry().to_app_option::<Invitation>() else {
+    return Ok(None);
+  };
+  let revocations = get_links(
+    LinkQuery::new(
+      invitation.grant.clone(),
+      LinkTypes::GrantRevocations
+        .try_into_filter()
+        .map_err(|e| CommonError::LinkError(e.to_string()))?,
+    ),
+    GetStrategy::Network,
+  )?;
+  if revocations.iter().any(|link| link.timestamp <= at) {
+    return Ok(None);
+  }
+  Ok(Some(invitation))
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone)]
+pub struct InvitationOpenInput {
+  pub invitation: ActionHash,
+  pub at: Timestamp,
+}
+
+/// Whether an invitation was still open at a moment: for `users_organizations`,
+/// which counts a member link accepted from an invitation only if it was.
+#[hdk_extern]
+pub fn invitation_was_open(input: InvitationOpenInput) -> ExternResult<bool> {
+  Ok(open_at(&input.invitation, input.at)?.is_some())
+}
+
+/// For the grant readers: whether a grant counts as consented to (ruling 46).
+///
+/// - A grant accepted from an invitation counts only if the invitation was open
+///   when the grant was written.
+/// - A coordinator grant written by someone else counts only when it is the one
+///   an approval writes: for the organisation's own creator, whose proposal was the
+///   consent. One a coordinator, steward or administrator wrote for anyone else
+///   (with a modified client: no call does it) confers nothing.
+/// - Every other grant passes: the progenitor's root, and member grants issued on
+///   acceptance.
+pub fn accepted_in_time(grant_hash: &ActionHash, grant: &RoleGrant) -> ExternResult<bool> {
+  if let Authority::Grant(_) = &grant.authority {
+    if grant.parsed_role() == Ok(Role::OrgCoordinator) {
+      return held_by_the_creator(grant);
+    }
+    return Ok(true);
+  }
+  let Authority::Invitation { invitation, .. } = &grant.authority else {
+    return Ok(true);
+  };
+  let Some(record) = get(grant_hash.clone(), GetOptions::default())? else {
+    return Ok(false);
+  };
+  Ok(open_at(invitation, record.action().timestamp())?.is_some())
+}
+
+/// Whether a coordinator grant's holder is a device of the person who created the
+/// organisation it names.
+fn held_by_the_creator(grant: &RoleGrant) -> ExternResult<bool> {
+  let Some(organization) = &grant.scope else {
+    return Ok(false);
+  };
+  let Some(record) = get(organization.clone(), GetOptions::default())? else {
+    return Ok(false);
+  };
+  let user_of = |agent: AgentPubKey| -> ExternResult<Option<AnyLinkableHash>> {
+    Ok(crate::external_calls::get_agent_user(agent)?.into_iter().next().map(|link| link.target))
+  };
+  let creator = user_of(record.action().author().clone())?;
+  Ok(creator.is_some() && creator == user_of(grant.holder.clone())?)
+}
+
+/// The invitations made to the caller that are still open and that this device
+/// has not accepted.
+#[hdk_extern]
+pub fn get_my_invitations(_: ()) -> ExternResult<Vec<InvitationView>> {
+  let mine = my_device()?;
+  let me = agent_info()?.agent_initial_pubkey;
+  let accepted: Vec<ActionHash> = crate::grants::held_grants_of(&me)?
+    .into_iter()
+    .filter_map(|(_, grant)| match grant.authority {
+      Authority::Invitation { invitation, .. } => Some(invitation),
+      _ => None,
+    })
+    .collect();
+  let now = sys_time()?;
+  let mut open = Vec::new();
+  for link in get_links(
+    LinkQuery::new(
+      mine.user,
+      LinkTypes::InvitationsFor
+        .try_into_filter()
+        .map_err(|e| CommonError::LinkError(e.to_string()))?,
+    ),
+    GetStrategy::Network,
+  )? {
+    let Some(hash) = link.target.into_action_hash() else {
+      continue;
+    };
+    if accepted.contains(&hash) {
+      continue;
+    }
+    let Some(invitation) = open_at(&hash, now)? else {
+      continue;
+    };
+    if let Offer::Membership { organization } = &invitation.offer {
+      let member: bool = external_local_call(
+        "am_i_member_of",
+        "users_organizations",
+        organization.clone(),
+      )?;
+      if member {
+        continue;
+      }
+    }
+    open.push(InvitationView {
+      hash,
+      invitation,
+      inviter: link.author,
+      at: link.timestamp,
+    });
+  }
+  Ok(open)
+}
+
+/// Takes up an invitation made to the caller: writes their own grant from it,
+/// with the links that go with the role, or their membership link.
+#[hdk_extern]
+pub fn accept_invitation(invitation_hash: ActionHash) -> ExternResult<bool> {
+  let now = sys_time()?;
+  let invitation =
+    open_at(&invitation_hash, now)?.ok_or(CommonError::InvalidData("That invitation is no longer open".to_string()))?;
+  let mine = my_device()?;
+  if mine.user != invitation.invitee {
+    return Err(AdministrationError::Unauthorized.into());
+  }
+  // A member who is not accepted now (pending, suspended, rejected) accepts no
+  // invitation, a role least of all.
+  if !crate::status::check_if_entity_is_accepted(utils::EntityActionHash {
+    entity_original_action_hash: utils::OriginalActionHash(mine.user.clone()),
+    entity: "users".to_string(),
+  })? {
+    return Err(AdministrationError::EntityNotAccepted("user".to_string()).into());
+  }
+  let me = agent_info()?.agent_initial_pubkey;
+  match invitation.offer {
+    Offer::Role { role, scope } => {
+      let role: Role = role.parse().map_err(|_| CommonError::InvalidData(format!("Unknown role: {role}")))?;
+      let grant = write_grant(
+        role,
+        me.clone(),
+        scope.clone(),
+        Authority::Invitation {
+          invitation: invitation_hash.clone(),
+          device: mine.device.clone(),
+        },
+      )?;
+      match role {
+        Role::Admin => {
+          // The roster links, as `add_administrator` writes them: the holder
+          // wrote the grant, so the holder writes the links that carry it.
+          let path = Path::from("network.administrators");
+          create_link(me.clone(), path.path_entry_hash()?, LinkTypes::AgentAdministrators, grant_tag(&grant))?;
+          if !crate::administration::check_if_entity_is_administrator(utils::EntityActionHash {
+            entity_original_action_hash: utils::OriginalActionHash(mine.user.clone()),
+            entity: "network".to_string(),
+          })? {
+            create_link(
+              path.path_entry_hash()?,
+              mine.user.clone(),
+              LinkTypes::AllAdministrators,
+              grant_tag(&grant),
+            )?;
+          }
+        }
+        Role::OrgCoordinator => {
+          let organization = scope.ok_or(CommonError::InvalidData("a coordinator role names its organisation".to_string()))?;
+          let _: bool = external_local_call(
+            "link_accepted_coordinator",
+            "users_organizations",
+            AcceptedInput {
+              invitation: invitation_hash,
+              organization,
+              device: mine.device,
+              grant: Some(grant),
+            },
+          )?;
+        }
+        Role::Steward | Role::Member => {}
+      }
+    }
+    Offer::Membership { organization } => {
+      let _: bool = external_local_call(
+        "accept_membership",
+        "users_organizations",
+        AcceptedInput {
+          invitation: invitation_hash,
+          organization,
+          device: mine.device,
+          grant: None,
+        },
+      )?;
+    }
+  }
+  Ok(true)
+}

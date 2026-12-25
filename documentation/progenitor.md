@@ -61,7 +61,7 @@ So the progenitor can make themselves the first administrator before any adminis
 
 - Only the progenitor is auto-registered as admin when they call `create_user`.
 - Any other agent who creates a profile first receives standard `Pending` status — not admin.
-- After auto-registration the progenitor can add further administrators via `add_administrator`.
+- After auto-registration the progenitor invites further administrators (`invite`, in the administration zome), and each accepts by writing their own grant (stewarding ruling 46). `add_administrator` writes only the first administrators, on the root; validation refuses an administrator grant written by anyone else.
 
 ### Dev mode (no progenitor key)
 

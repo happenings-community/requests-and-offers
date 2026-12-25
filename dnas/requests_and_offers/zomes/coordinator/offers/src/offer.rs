@@ -652,7 +652,7 @@ fn set_offer_status(input: OfferStatusInput, from_removed: bool, to: ListingStat
   let reason = input.reason.map(|r| r.trim().to_string()).filter(|r| !r.is_empty());
   if !is_author && reason.is_none() {
     return Err(CommonError::InvalidData(
-      "Removing or restoring a offer someone else posted needs a reason".to_string(),
+      "Removing or restoring a listing someone else posted needs a reason".to_string(),
     )
     .into());
   }

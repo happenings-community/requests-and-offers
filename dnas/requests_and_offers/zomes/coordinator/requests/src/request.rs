@@ -650,7 +650,7 @@ fn set_request_status(input: RequestStatusInput, from_removed: bool, to: Listing
   let reason = input.reason.map(|r| r.trim().to_string()).filter(|r| !r.is_empty());
   if !is_author && reason.is_none() {
     return Err(CommonError::InvalidData(
-      "Removing or restoring a request someone else posted needs a reason".to_string(),
+      "Removing or restoring a listing someone else posted needs a reason".to_string(),
     )
     .into());
   }

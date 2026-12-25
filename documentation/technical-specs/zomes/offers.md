@@ -143,7 +143,7 @@ The application uses separate DHT paths for active and archived offers to optimi
 
 **Archive Flow**:
 1. New offers are created in `offers.active` path with `ActiveOffers` link type
-2. When archived, the link is deleted from `offers.active` and created in `offers.archived` with `ArchivedOffers` link type
+2. When archived, a link is created in `offers.archived` with the `ArchivedOffers` link type; the `offers.active` link stays, and readers leave the offer out of the active list by its status
 3. Entry status is also updated to `ListingStatus::Archived` for backward compatibility
 
 ## Core Functions
@@ -311,7 +311,7 @@ Retrieves all archived offers from the "offers.archived" path.
 
 **Implementation Details:**
 - Queries `Path("offers.archived")` with `LinkTypes::ArchivedOffers` filter
-- Each link points at the archived revision, not the chain root, so each is resolved to its root before its latest revision is read. Read from the revision, a offer removed or unarchived after archiving stayed in this list.
+- Each link points at the archived revision, not the chain root, so each is resolved to its root before its latest revision is read. Read from the revision, an offer removed or unarchived after archiving stayed in this list.
 - Leaves out offers whose latest revision is `Removed`; the active, user and organisation lists do too.
 - Uses `GetStrategy::Network` for DHT-wide queries
 
@@ -475,9 +475,11 @@ Retrieves the organization associated with an offer, if any.
 - Interaction type must be specified.
 - Links array must be present (can be empty).
 - **Timeframe, estimate and amount** (#380). A timeframe is a preset or a window of dates. A preset is a turnaround counted from agreeing (its due date is set when the exchange is accepted, however old the listing); a window is calendar dates, and its `start` and `end` are instants, not days: a form that offers a date (part 2 of #370) stores the end of the chosen day in the author's time zone. A window must end after the action that writes it, within 365 days of it, and must not start after it ends. An update that leaves the timeframe as it was is not checked again, so a listing whose window has passed can still be edited; one that changes it is. `time_estimate_hours` is an exact decimal string, checked by `decimal_problem`, and zero is allowed: it is an estimate of the task, not a quantity, and is never exchanged. `amount`, when present, is a quantity: a decimal above zero (`AmountNotPositive`), with a unit (`AmountWithoutUnit`), which is the name of a medium of exchange, as on an agreement; a proposal carries it only when it is in the medium chosen. The rules are in `utils::listing_rules`; the window is checked before the grant, so a refusal names the field.
-- **Grant** (#378). An offer carries, in its `grant` field, the grant it rests on, held by its author. Posting one needs a member grant, which acceptance issues. Changing one needs its creator, who carries no grant, an admin grant, or, for an organisation's listing, ManageListings there. The rule runs on the entry op, the record op and the op an update's original receives. The coordinator sets the field; it is never taken from the client. A tombstone carries no grant and is not checked by validation (see `documentation/architecture/validation.md`).
+- **Grant** (#378). An offer carries, in its `grant` field, the grant it rests on, held by its author. Posting one needs a member grant, which acceptance issues. Changing one needs its creator, who carries no grant, an admin grant, or, for an organisation's listing, ManageListings there. The rule runs on the entry op, the record op and the op an update's original receives. The coordinator sets the field; it is never taken from the client. An offer is never tombstoned: validation refuses a delete of one and of its own links; it is removed by status (below).
 
 - **Organisation, removal and restore** (stewarding step 3, `utils::listing_authority`). An offer posted for an organisation names its original Organization record and carries the poster's PostForOrganisation grant; an organisation grant with no organisation is refused, and the organisation is fixed from then on. An organisation link from it must join the organisation it names. It cannot be posted `Removed`, and a status reason is at most 500 bytes. A revision moving it to or from `Removed` changes nothing else. Its creator removes it, with or without a reason; anyone else needs ModerateListings, or ManageListings for its organisation, and a reason. A removed offer takes no change but a restore, and its creator restores only their own removal. Any other change needs its creator, an admin grant, or ManageListings for its organisation. Deletes are refused.
+- **A removal stands until a restore follows it.** Validation sees only the revision an update replaces, not which revision is latest, so readers do not simply take the newest `OfferUpdates` link: a removal no update follows wins over any newer revision (a restore is the only update validation lets follow a removal; `utils::listing_authority::latest_revision`). So a creator cannot undo someone else's removal by linking an older revision of their own again, or by branching an edit from one. Each `OfferUpdates` link must point at an `Update` in the chain its base roots, written by that update's author (`check_update_link`). A listing its creator removed is restored only by its creator. A restore always returns it to Active, even one archived before it was removed.
+- **Its links are never tombstoned.** The active and archived lists, the creator's user link and the `OfferCreator` link, like the organisation links, refuse every tombstone: the listing stays, removed or not, and so does whose it is. A catalogue list (a service type's or a medium's listings) leaves out a listing whose state cannot be read, with a warning, rather than failing the whole list.
 
 ## Client Integration
 

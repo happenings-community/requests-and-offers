@@ -45,7 +45,7 @@ describe('entry and link type names', () => {
 
   it("names R&O's types from this repository's integrity zomes", () => {
     const types = zomeTypes(roZomes, readZome);
-    expect(types[4].entries).toEqual(['User', 'Organization']);
+    expect(types[4].entries).toEqual(['User', 'Organization', 'Removal']);
     expect(types[6].entries.slice(0, 2)).toEqual(['Interest', 'Agreement']);
     expect(types.every((t) => t.links.length > 0)).toBe(true);
   });

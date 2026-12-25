@@ -774,8 +774,12 @@ fn without_removed(records: Vec<Record>, zome: &str) -> ExternResult<Vec<Record>
   let mut kept = Vec::new();
   for record in records {
     let root = utils::resolve_chain_root(record.action_address().clone());
-    if !utils::listing_authority::listing_is_removed(zome, root)? {
-      kept.push(record);
+    // One listing that cannot be read is left out, as the listing readers do,
+    // rather than failing the whole list.
+    match utils::listing_authority::listing_is_removed(zome, root.clone()) {
+      Ok(false) => kept.push(record),
+      Ok(true) => {}
+      Err(e) => warn!("leaving out a listing in {zome} whose state could not be read ({root}): {e:?}"),
     }
   }
   Ok(kept)

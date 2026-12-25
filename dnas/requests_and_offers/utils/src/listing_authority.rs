@@ -326,7 +326,7 @@ pub fn listing_is_removed(zome: &str, listing: ActionHash) -> ExternResult<bool>
   let function = match zome {
     "offers" => "get_latest_offer_record",
     "requests" => "get_latest_request_record",
-    other => return Err(wasm_error!(WasmErrorInner::Guest(format!("no listings in {other}")))),
+    other => return Err(crate::errors::CommonError::InvalidData(format!("no listings in {other}")).into()),
   };
   let latest: Option<Record> = crate::external_local_call(function, zome, listing)?;
   Ok(latest

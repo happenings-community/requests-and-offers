@@ -753,9 +753,13 @@ fn validate_response(action: &TypedAction<CreateData>, response: &Response) -> E
   // before any response to an agreement naming it can be, and bounds the read
   // below. Someone answering for an organisation's listing wrote neither, so
   // their whole chain is read: a cost paid only in that case.
+  let interest = match create_record(&agreement.interest, "interest")? {
+    Ok(record) => record,
+    Err(reason) => return invalid(reason),
+  };
   let own_record = if author_of(&listing) == *author {
     Some(agreement.listing.clone())
-  } else if author_of(&create_record(&agreement.interest, "interest")?.map_err(|e| wasm_error!(WasmErrorInner::Guest(e.to_string())))?) == *author {
+  } else if author_of(&interest) == *author {
     Some(agreement.interest.clone())
   } else {
     None

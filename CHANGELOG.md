@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Messages**: Enter sends a message, and so does Ctrl+Enter (Cmd+Enter on a Mac); Shift+Enter starts a new line ([#604](https://github.com/happenings-community/requests-and-offers/issues/604)).
 - **Release**: `scripts/progenitor-steward.ts update-profile` changes the steward's own name, bio, email or picture. The steward's profile shows in the member list and, with its name and email, under Contact the administrators, and `grant` could only set it once, as "Steward" with a placeholder email and no picture (`documentation/progenitor.md`).
 
 ### Known issues

@@ -87,7 +87,12 @@ export const MESSAGING_STRINGS = {
   conversation: {
     back: 'Messages',
     subtitle: 'Your conversation with {name}. Listings and exchanges appear here as cards.',
-    composer: { label: 'Write to {name}', placeholder: 'Write to {name}.' },
+    composer: {
+      label: 'Write to {name}',
+      placeholder: 'Write to {name}.',
+      /** DRAFT, for Anita. Under the box: which key sends, and which makes a new line. */
+      keys: 'Enter sends. Shift+Enter starts a new line.'
+    },
     encrypted: 'Encrypted between you and {name}.',
     send: 'Send',
     sendFailed: "Your message wasn't sent: {reason}",

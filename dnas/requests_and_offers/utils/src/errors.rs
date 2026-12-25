@@ -1235,6 +1235,9 @@ pub enum ListingValidationError {
   #[error("A {0} removed by someone else is restored only by someone who could remove it")]
   RestoreOfAnothersRemoval(String),
 
+  #[error("A {0} its creator removed is restored only by its creator")]
+  OwnRemovalRestoredByOther(String),
+
   #[error("A listing may be linked only to the organisation its entry names")]
   LinkedToAnotherOrganisation,
 }

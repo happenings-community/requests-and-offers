@@ -612,3 +612,156 @@ async fn a_listings_organisation_and_status_are_checked_past_the_coordinator() {
     let forged = forge_update(&w.conductors[3], &w.mallory, mine.action_address(), removed_and_renamed).await;
     refused(&forged, "changes its status and nothing else", "a removal that also renames the listing");
 }
+
+/// Mallory's own personal offer, edited once through the app: its root and her revision.
+async fn mallorys_edited_offer(w: &World) -> (ActionHash, ActionHash) {
+    let mine: Record = w.conductors[3]
+        .call(&w.mallory.zome("offers"), "create_offer", sample_offer("Mallory's", w.service_type.clone(), w.fpf.clone()))
+        .await;
+    let root = mine.action_address().clone();
+    w.sync().await;
+    let edited = sample_offer("Mallory's, edited", w.service_type.clone(), w.fpf.clone()).offer;
+    let revision: Record = w.conductors[3]
+        .call(
+            &w.mallory.zome("offers"),
+            "update_offer",
+            json!({
+                "original_action_hash": root,
+                "previous_action_hash": root,
+                "updated_offer": edited,
+                "service_type_hash": w.service_type,
+                "medium_of_exchange_hashes": [w.fpf],
+            }),
+        )
+        .await;
+    w.sync().await;
+    (root, revision.action_address().clone())
+}
+
+async fn status_of(w: &World, root: &ActionHash) -> FullOffer {
+    let latest: Option<Record> = w.conductors[0]
+        .call(&w.alice.zome("offers"), "get_latest_offer_record", root.clone())
+        .await;
+    offer_of(&latest.expect("the offer reads"))
+}
+
+async fn forge_offer_updates_link(w: &World, base: &ActionHash, target: &ActionHash) -> Result<ActionHash, String> {
+    const OFFER_UPDATES: u8 = 0; // LinkTypes::OfferUpdates in offers_integrity
+    let zome = zome_index(&w.conductors[3], &w.mallory, "offers_integrity").await;
+    reason(
+        w.conductors[3]
+            .call_fallible::<_, ActionHash>(
+                &w.mallory.zome("forge"),
+                "forge_link",
+                json!({
+                    "base": AnyLinkableHash::from(base.clone()),
+                    "target": AnyLinkableHash::from(target.clone()),
+                    "zome_index": zome,
+                    "link_type": OFFER_UPDATES,
+                    "tag": Vec::<u8>::new(),
+                }),
+            )
+            .await,
+    )
+}
+
+/// A removal stands until a restore follows it. Validation sees only the revision an
+/// update replaces, not which revision is latest, so after Alice removes Mallory's
+/// listing Mallory could try to bring it back without a restore:
+/// - by linking her listing again to her own earlier revision (valid: she wrote it);
+/// - by branching an edit from that earlier revision, and linking it (valid: it
+///   replaces an active revision she created).
+///
+/// Readers take a removal no update follows over any newer revision, so the listing
+/// reads removed after both. The update link itself must point at a real revision of
+/// that listing: not at the listing's own original, nor at another listing's revision.
+/// Alice's restore, a real one, brings it back.
+///
+/// **To make it go red:** have `latest_revision` in `utils/src/listing_authority.rs`
+/// skip the standing removal (the listing reads active after either forgery); or drop
+/// `check_update_link` from `OfferUpdates` (the last two links are written).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_removal_stands_until_a_restore_follows_it() {
+    let w = world().await;
+    let (root, revision) = mallorys_edited_offer(&w).await;
+    let (other_root, other_revision) = mallorys_edited_offer(&w).await;
+
+    let _: Record = w.conductors[0]
+        .call(&w.alice.zome("offers"), "remove_offer", json!({ "original_action_hash": root, "reason": "Spam" }))
+        .await;
+    w.sync().await;
+    assert_eq!(status_of(&w, &root).await.status, "Removed", "Alice removes Mallory's listing");
+
+    // Linked again to her own earlier revision: written, and the listing stays removed.
+    forge_offer_updates_link(&w, &root, &revision)
+        .await
+        .expect("a link to a revision of her own listing, by its author, is valid");
+    w.sync().await;
+    assert_eq!(status_of(&w, &root).await.status, "Removed", "a link to an older revision does not undo a removal");
+
+    // An edit branched from that earlier revision, linked: written, and still removed.
+    let mut branch = offer_of(&must_record(&w, &revision).await);
+    branch.title = "Back, without a restore".into();
+    let branch = forge_update(&w.conductors[3], &w.mallory, &revision, branch)
+        .await
+        .expect("an update of an active revision she created is valid");
+    forge_offer_updates_link(&w, &root, &branch).await.expect("and so is its link");
+    w.sync().await;
+    let read = status_of(&w, &root).await;
+    assert_eq!(read.status, "Removed", "a branch from an older revision does not undo a removal");
+    assert_ne!(read.title, "Back, without a restore", "nor does it show the branch");
+
+    // The update link must point at a revision of that listing.
+    let at_itself = forge_offer_updates_link(&w, &root, &root).await;
+    refused(&at_itself, "OfferUpdates link points at an update of an offer", "an OfferUpdates link to the listing's own original");
+    let at_another = forge_offer_updates_link(&w, &root, &other_revision).await;
+    refused(&at_another, "OfferUpdates link points at an update of the record it starts at", "an OfferUpdates link to another listing's revision");
+    let _ = other_root;
+
+    // A real restore brings it back.
+    let _: Record = w.conductors[0]
+        .call(&w.alice.zome("offers"), "restore_offer", json!({ "original_action_hash": root, "reason": "Not spam after all" }))
+        .await;
+    w.sync().await;
+    assert_eq!(status_of(&w, &root).await.status, "Active", "a restore follows the removal, so it no longer stands");
+}
+
+async fn must_record(w: &World, hash: &ActionHash) -> Record {
+    let record: Option<Record> = w.conductors[3]
+        .call(&w.mallory.zome("offers"), "get_offer", hash.clone())
+        .await;
+    record.expect("the revision reads")
+}
+
+/// A listing its creator removed is theirs to bring back: an administrator, who could
+/// restore a removal by someone else, cannot restore it; its creator can.
+///
+/// **To make it go red:** drop the `OwnRemovalRestoredByOther` check in
+/// `utils/src/listing_authority.rs` (Alice's restore is written).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_listing_its_creator_removed_is_restored_only_by_its_creator() {
+    let w = world().await;
+    let (root, _) = mallorys_edited_offer(&w).await;
+    let _: Record = w.conductors[3]
+        .call(&w.mallory.zome("offers"), "remove_offer", json!({ "original_action_hash": root, "reason": null }))
+        .await;
+    w.sync().await;
+    assert_eq!(status_of(&w, &root).await.status, "Removed", "Mallory withdraws her own listing");
+
+    let by_alice = reason(
+        w.conductors[0]
+            .call_fallible::<_, Record>(
+                &w.alice.zome("offers"),
+                "restore_offer",
+                json!({ "original_action_hash": root, "reason": "Putting it back" }),
+            )
+            .await,
+    );
+    refused(&by_alice, "its creator removed is restored only by its creator", "an administrator restoring a listing its creator removed");
+
+    let _: Record = w.conductors[3]
+        .call(&w.mallory.zome("offers"), "restore_offer", json!({ "original_action_hash": root, "reason": null }))
+        .await;
+    w.sync().await;
+    assert_eq!(status_of(&w, &root).await.status, "Active", "its creator restores it");
+}

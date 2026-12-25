@@ -20,15 +20,24 @@
 //! - **Restoring.** `Removed` back to `Active`, changing nothing else. Whoever could
 //!   remove it restores it, with a reason; a creator restores only a removal they
 //!   made themselves, so a moderator's decision is not undone by the person it was
-//!   about. A removed listing takes no other change until it is restored.
+//!   about; and a removal the creator made themselves is theirs to undo, so nobody
+//!   else puts a listing they withdrew back up. A removed listing takes no other
+//!   change until it is restored.
+//! - **A removal stands until a restore follows it.** Validation sees only the
+//!   revision an update replaces, not which revision is latest, so a creator could
+//!   link an older revision of their own again, or branch an edit from one. Readers
+//!   therefore take a removal that no update follows (a restore is the only update
+//!   validation lets follow one) over any newer revision: [`unanswered_removal`].
+//!   The update link itself must point at a real revision of that listing:
+//!   [`check_update_link`].
 //!
 //! What this cannot see, stated: validation cannot tell whether a grant was revoked
 //! or its holder suspended since (ruling 59). Readers that show acts check that.
 
 use hdk::prelude::*;
 
-use crate::errors::{invalid, ListingValidationError};
-use crate::grants::{check_act, creator_of, Ability};
+use crate::errors::{invalid, CommonValidationError, ListingValidationError};
+use crate::grants::{chain_root, check_act, creator_of, Ability};
 use crate::links::{writes, ORGANIZATION};
 
 /// Longest reason a removal or restore may carry, in bytes.
@@ -171,13 +180,17 @@ pub fn check_listing_authority(
     if new.status != ListingStatus::Active || !replaced.same_content {
       return refuse(ListingValidationError::ChangeWhileRemoved(kind));
     }
+    let removed_by = must_get_valid_record(replaced.action.clone())?.action().author().clone();
     if is_creator {
-      let removed_by = must_get_valid_record(replaced.action.clone())?.action().author().clone();
       return if &removed_by == author {
         Ok(ValidateCallbackResult::Valid)
       } else {
         refuse(ListingValidationError::RestoreOfAnothersRemoval(kind))
       };
+    }
+    // A creator's own withdrawal is theirs to undo.
+    if matches!(creator_of(replaced.action)?, Ok(creator) if creator == removed_by) {
+      return refuse(ListingValidationError::OwnRemovalRestoredByOther(kind));
     }
     return match may_moderate(new, author)? {
       Ok(()) if has_reason(new) => Ok(ValidateCallbackResult::Valid),
@@ -236,6 +249,67 @@ pub fn check_listing_organisation_link(listing: &AnyLinkableHash, organisation: 
     Some(org) if org == organisation => Ok(ValidateCallbackResult::Valid),
     _ => refuse(ListingValidationError::LinkedToAnotherOrganisation),
   }
+}
+
+/// The rule for `OfferUpdates` and `RequestUpdates`, beyond their shape (both ends
+/// listing records, written by the target's author). Readers take these links to find
+/// a listing's revisions, so a link must start at the listing's original `Create` and
+/// point at an `Update` in the chain that `Create` roots: not at the original itself,
+/// and not at a revision of another listing.
+pub fn check_update_link(base: &AnyLinkableHash, target: &AnyLinkableHash, name: &str, kind: &str) -> ExternResult<ValidateCallbackResult> {
+  let (Some(base), Some(target)) = (base.clone().into_action_hash(), target.clone().into_action_hash()) else {
+    return invalid(CommonValidationError::UpdatesLinkTarget { name: name.to_string(), kind: kind.to_string() });
+  };
+  if !matches!(must_get_valid_record(base.clone())?.action().data, ActionData::Create(_)) {
+    return invalid(CommonValidationError::UpdatesLinkBase { name: name.to_string(), kind: kind.to_string() });
+  }
+  if !matches!(must_get_valid_record(target.clone())?.action().data, ActionData::Update(_)) {
+    return invalid(CommonValidationError::UpdatesLinkTarget { name: name.to_string(), kind: kind.to_string() });
+  }
+  match chain_root(&target)? {
+    Ok((root, _)) if root == base => Ok(ValidateCallbackResult::Valid),
+    Ok(_) => invalid(CommonValidationError::UpdatesLinkOtherRecord(name.to_string())),
+    Err(reason) => invalid(reason),
+  }
+}
+
+/// When `revision` is a removal that no update follows, its timestamp. A restore is
+/// the only update validation lets follow a removal, so a removal with no update is
+/// standing, whatever newer revision a link points at.
+pub fn unanswered_removal(revision: &ActionHash) -> ExternResult<Option<Timestamp>> {
+  let Some(Details::Record(details)) = get_details(revision.clone(), GetOptions::default())? else {
+    return Ok(None);
+  };
+  let status: Option<ListingStatusOnly> = details.record.entry().to_app_option().ok().flatten();
+  if status.map(|s| s.status) != Some(ListingStatus::Removed) || !details.updates.is_empty() {
+    return Ok(None);
+  }
+  Ok(Some(details.record.action().timestamp()))
+}
+
+/// The revision readers take as a listing's latest, from its root and the targets of
+/// its update links (with their timestamps): a removal no update follows, the newest
+/// if there are several; otherwise the newest link's target; otherwise the root.
+pub fn latest_revision(root: ActionHash, links: &[Link]) -> ExternResult<ActionHash> {
+  let mut standing: Option<(Timestamp, ActionHash)> = None;
+  for link in links {
+    let Some(hash) = link.target.clone().into_action_hash() else { continue };
+    if let Some(at) = unanswered_removal(&hash)? {
+      if standing.as_ref().map_or(true, |(newest, _)| at > *newest) {
+        standing = Some((at, hash));
+      }
+    }
+  }
+  if let Some((_, hash)) = standing {
+    return Ok(hash);
+  }
+  Ok(
+    links
+      .iter()
+      .max_by(|a, b| a.timestamp.cmp(&b.timestamp))
+      .and_then(|link| link.target.clone().into_action_hash())
+      .unwrap_or(root),
+  )
 }
 
 /// The one field a reader needs to leave a removed listing out.

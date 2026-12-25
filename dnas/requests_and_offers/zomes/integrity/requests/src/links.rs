@@ -8,7 +8,7 @@ use utils::links::{
 };
 
 use crate::LinkTypes;
-use utils::listing_authority::check_listing_organisation_link;
+use utils::listing_authority::{check_listing_organisation_link, check_update_link};
 
 const ACTIVE: &[&str] = &["requests.active"];
 const ARCHIVED: &[&str] = &["requests.archived"];
@@ -94,6 +94,7 @@ pub fn validate_create_link(
       }
       // The listing names the organisation at the other end (stewarding step 3).
       match link_type {
+        LinkTypes::RequestUpdates => check_update_link(base, target, "RequestUpdates", "a request"),
         LinkTypes::OrganizationRequests => check_listing_organisation_link(target, base),
         LinkTypes::RequestOrganization => check_listing_organisation_link(base, target),
         _ => Ok(shape),

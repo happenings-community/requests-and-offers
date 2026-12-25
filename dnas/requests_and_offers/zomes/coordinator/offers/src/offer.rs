@@ -3,6 +3,7 @@ use offers_integrity::*;
 use utils::{
   errors::{AdministrationError, CommonError, UsersError},
   grants::{can_i, require_grant, Ability},
+  listing_authority::latest_revision,
   resolve_chain_root, EntityActionHash, MediumOfExchangeLinkInput, OriginalActionHash, PreviousActionHash,
   ServiceTypeLinkInput, UpdateMediumOfExchangeLinksInput, UpdateServiceTypeLinksInput,
 };
@@ -257,27 +258,18 @@ pub fn get_latest_offer_record(original_action_hash: ActionHash) -> ExternResult
   get(latest_action_hash, GetOptions::default())
 }
 
-/// The hash of the latest revision of an offer: the newest `OfferUpdates` target, or the
-/// original hash when it was never updated.
+/// The hash of the latest revision of an offer: a removal no restore follows, else the newest
+/// `OfferUpdates` target, else the original hash when it was never updated.
 fn latest_offer_action_hash(original_action_hash: ActionHash) -> ExternResult<ActionHash> {
   let link_type_filter = LinkTypes::OfferUpdates
     .try_into_filter()
-    .map_err(|e| wasm_error!(WasmErrorInner::Guest(e.to_string())))?;
+    .map_err(|e| CommonError::LinkError(e.to_string()))?;
   let links = get_links(
     LinkQuery::new(original_action_hash.clone(), link_type_filter),
     GetStrategy::Network,
   )?;
-  let latest_link = links
-    .into_iter()
-    .max_by(|link_a, link_b| link_a.timestamp.cmp(&link_b.timestamp));
-  Ok(match latest_link {
-    Some(link) => link
-      .target
-      .clone()
-      .into_action_hash()
-      .ok_or(CommonError::ActionHashNotFound("offer".to_string()))?,
-    None => original_action_hash,
-  })
+  // A removal no restore follows stands over any newer link (stewarding step 3).
+  latest_revision(original_action_hash, &links)
 }
 
 /// Resolve each link target to its latest revision, then fetch them all in one batched

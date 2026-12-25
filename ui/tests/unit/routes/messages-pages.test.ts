@@ -517,6 +517,21 @@ describe('the conversation page', () => {
       expect(sendMessage).not.toHaveBeenCalled();
     });
 
+    it('a held Enter does not send a refused message again', async () => {
+      sendMessage.mockReturnValue(E.fail(refusal));
+      render(ConversationPage);
+      const box = await composerFor('Anita Rossi');
+      await fireEvent.input(box, { target: { value: 'will be refused' } });
+
+      await fireEvent.keyDown(box, { key: 'Enter' });
+      await screen.findByText(/wasn't sent/);
+      const untouched = await fireEvent.keyDown(box, { key: 'Enter', repeat: true });
+      await new Promise((resolve) => setTimeout(resolve, 20));
+
+      expect(untouched, 'no new line either').toBe(false);
+      expect(sendMessage).toHaveBeenCalledTimes(1);
+    });
+
     it('sends once while a message is on its way', async () => {
       sendMessage.mockReturnValue(E.promise(() => new Promise(() => {})));
       render(ConversationPage);

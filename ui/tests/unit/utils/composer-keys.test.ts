@@ -18,6 +18,7 @@ describe('isSendKey', () => {
 
   it('is not the Enter that confirms a word in an input method', () => {
     expect(isSendKey(press({ isComposing: true }))).toBe(false);
+    expect(isSendKey(press({ keyCode: 229 })), 'as Safari reports it').toBe(false);
   });
 
   it('is no other key', () => {

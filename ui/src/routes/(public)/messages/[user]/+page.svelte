@@ -501,8 +501,10 @@
             if (!isSendKey(e)) return;
             // Also when nothing can be sent: Enter never makes a new line here.
             e.preventDefault();
-            sendDraft();
+            // One press, one send: a held key would send a refused message over and over.
+            if (!e.repeat) sendDraft();
           }}
+          enterkeyhint="send"
         ></textarea>
         <p class="text-xs text-surface-500" id="composer-keys">{S.conversation.composer.keys}</p>
         <div class="flex flex-wrap items-center gap-3">

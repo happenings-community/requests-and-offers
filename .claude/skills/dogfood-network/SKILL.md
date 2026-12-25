@@ -33,7 +33,7 @@ A release is keyed: to dogfood the keyed path, write a progenitor key into `work
 
 **The throwaway network.** A branch of the wrapper repository, `dogfood/<slug>-<YYYY-MM-DD>`, cut from the wrapper's `main`, with two changes in `kangaroo.config.ts`:
 
-- `networkSeed`: the throwaway seed.
+- `networkSeed`: the throwaway seed, new for each build as well (`-2` for a second one the same day). On a seed used before, the administrator seat stays with a key in the previous build's data folder.
 - `version`: the release's version with a dogfood suffix, new for each build: `0.6.0-alpha.2.dogfood.20261123`, or `0.6.0-dogfood.20261123` when the release has no pre-release part; a second build on the same day adds `.2`.
 
 The desktop app names its data folder after its version, and ignores the seed when that folder already holds the hApp (`breakingVersion` and `installHappIfNecessary` in the wrapper).
@@ -61,7 +61,7 @@ Once it is published: check the five installers (two .dmg, the setup .exe, the .
 
 ## The session
 
-- **Before anyone joins, check that the build is apart**: on a machine where the release has run, open the dogfood build and see that it asks for a new profile, and that its data sits in a folder named after the dogfood version (**Open Logs** in the app's menu opens its `logs` folder).
+- **Before anyone joins, check that the build is apart**: on a machine where the release has run, open the dogfood build and see that it asks for a new profile, and that its data sits in a folder named after the dogfood version (**Help**, **Open Logs** opens its `logs` folder).
 - One person takes the administrator seat first.
   On a keyless build that is the first profile with "I am creating this network" ticked; on a keyed build it is the steward (`documentation/progenitor.md`).
 - **The joiner check, every release** (`documentation/RELEASE_CHECKLIST.md`): a second person installs on a fresh device, creates a profile without ticking anything, and must be a pending member, never an administrator, even with a poor connection.
@@ -81,9 +81,9 @@ The `dogfood/*` wrapper branches are left in place unless a maintainer asks for 
 
 ## Gotchas
 
-- Installing a dogfood build replaces the installed release, since both are the same application to the system.
+- Installing a dogfood build replaces the installed release, since both are the same application to the system (the AppImage, a plain file, is the exception).
   Testers uninstall it and reinstall the real release when done: the release then opens its own data, untouched.
   The notes the workflow writes say the build has the release's version; correct that line when editing the `Webhapp:` one.
 - Quit the running app, from its tray icon too, before opening the other build.
-- A build from a branch with integrity or `utils` changes has a different DNA hash: nothing created on an earlier dogfood network carries over, and everyone joins the new build's network with a new profile.
+- Every build has its own data folder and its own network: whatever changed in it, everyone starts again with a new key and a new profile, and nothing created on an earlier dogfood network carries over.
 - Installers are not signed; the release notes carry the macOS quarantine command.

@@ -55,7 +55,7 @@ describe('useServiceTypeSorting', () => {
     it('should initialize with default parameters', () => {
       const sorting = useServiceTypeSorting();
 
-      expect(sorting.sortState.field).toBe('type');
+      expect(sorting.sortState.field).toBe('name');
       expect(sorting.sortState.direction).toBe('asc');
     });
 
@@ -90,6 +90,37 @@ describe('useServiceTypeSorting', () => {
         'Data Analysis',
         'Business Consulting'
       ]);
+    });
+  });
+
+  describe('Sort by name, as a reader expects', () => {
+    const named = (name: string, hash: string): UIServiceType => ({
+      ...mockServiceTypes[0],
+      name,
+      original_action_hash: createMockActionHash(hash)
+    });
+
+    it('reads numbers as numbers and ignores case', () => {
+      const sorting = useServiceTypeSorting('name', 'asc');
+      const sorted = sorting.sortServiceTypes([
+        named('Developer - 10', 'a'),
+        named('developer - 2', 'b'),
+        named('Developer - 1', 'c')
+      ]);
+      expect(sorted.map((st) => st.name)).toEqual([
+        'Developer - 1',
+        'developer - 2',
+        'Developer - 10'
+      ]);
+    });
+
+    it('puts two equal names in the same order whatever order they arrive in', () => {
+      const sorting = useServiceTypeSorting('name', 'asc');
+      const one = named('Gardening', 'hash-a');
+      const two = named('Gardening', 'hash-b');
+      const first = sorting.sortServiceTypes([one, two]).map((st) => st.original_action_hash);
+      const second = sorting.sortServiceTypes([two, one]).map((st) => st.original_action_hash);
+      expect(second).toEqual(first);
     });
   });
 

@@ -9,6 +9,7 @@ export { useServiceTypeFormManagement } from './domain/service-types/useServiceT
 export { useServiceTypeDetails } from './domain/service-types/useServiceTypeDetails.svelte';
 export { useUsersManagement } from './domain/users/useUsersManagement.svelte';
 export { useOrganizationsManagement } from './domain/organizations/useOrganizationsManagement.svelte';
+export { useCoordinatorNames } from './domain/organizations/useCoordinatorNames.svelte';
 export {
   useExchangesManagement,
   applyExchangeFilters,

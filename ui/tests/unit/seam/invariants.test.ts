@@ -34,10 +34,10 @@ import { join } from 'node:path';
  * the test's by the commented occurrences, and never lower.
  */
 const CEILINGS = {
-  /** INV1: store-to-store imports. Two cycles. */
-  storeToStoreImports: 13,
+  /** INV1: store-to-store imports. No cycle left (#628, PRs 1.6 and 1.7); the display joins remain. */
+  storeToStoreImports: 11,
   /** INV2, direct: `runPromise`, `runSync` and `runFork` in `.svelte` files. */
-  directRunsInComponents: 23,
+  directRunsInComponents: 11,
   /** INV2, widened: `runEffect(` in `.svelte` files. `runEffect` is `E.runPromise` under another name. */
   runEffectInComponents: 222,
   /** INV3, imports: production component and route files that mention `storeEvents`. */

@@ -70,8 +70,9 @@ export function initializeCoordination(): Unsubscribe {
 Boot:
 
 ```ts
-// ui/src/routes/+layout.svelte
-$effect(() => initializeCoordination());
+// ui/src/routes/+layout.svelte, at the top level of the script: an $effect here would run after
+// every child's effects and miss what they emit
+onDestroy(initializeCoordination());
 ```
 
 ```mermaid

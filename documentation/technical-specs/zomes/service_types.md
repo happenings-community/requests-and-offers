@@ -242,6 +242,14 @@ Input/Output structs (e.g., `SuggestServiceTypeInput`) are defined in Rust for c
   - **Access Control**: Public.
   - **Returns**: A vector of Offer `Record`s.
 
+- **`get_requests_for_service_type(service_type_hash: ActionHash) -> ExternResult<Vec<Record>>`**
+- **`get_offers_for_service_type(service_type_hash: ActionHash) -> ExternResult<Vec<Record>>`**
+  - **Description**: The active listings that name a service type, each once, as its latest revision.
+  - **Implementation**: Reads the service type's `ServiceTypeToRequest` or `ServiceTypeToOffer` links and hands their targets to `get_listed_requests` or `get_listed_offers`, which keep a target only when it is its listing's latest revision and that revision is active. An edit links its new revision and leaves the older links in place, so this is what keeps one entry per listing and drops a type an edit replaced. Archived listings are left out.
+  - **Paging**: Not paged yet; the page input waits on the pagination note (#626) and the search model (#632).
+  - **Access Control**: Public.
+  - **Returns**: A vector of Request or Offer `Record`s.
+
 **REMOVED FUNCTIONS :**
 
 - ~~`get_requests_by_tag`~~ - Tags functionality completely removed
@@ -254,7 +262,7 @@ Input/Output structs (e.g., `SuggestServiceTypeInput`) are defined in Rust for c
 
 - **Calls to `requests_coordinator` and `offers_coordinator`:**
   - During `reject_service_type` or `admin_delete_service_type`, cross-zome calls are made to clean up links from existing `Request` and `Offer` entries that referenced the affected `ServiceType`.
-  - Tag-based discovery functions coordinate with both coordinators to provide cross-entity discovery.
+  - `get_requests_for_service_type` and `get_offers_for_service_type` call `get_listed_requests` and `get_listed_offers`, which resolve each listing's latest revision and its status.
 
 ## 4. Testing Status
 

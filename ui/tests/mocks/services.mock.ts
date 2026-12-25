@@ -122,7 +122,6 @@ export const createMockOffersServiceLayer = async (): Promise<Layer.Layer<Offers
     getMyListings: vi.fn().mockReturnValue(E.succeed([mockRecord])),
     getOfferCreator: vi.fn().mockReturnValue(E.succeed(mockActionHash)),
     getOfferOrganization: vi.fn().mockReturnValue(E.succeed(mockActionHash)),
-    getOffersByTag: vi.fn().mockReturnValue(E.succeed([mockRecord])),
     getServiceTypesForOffer: vi.fn().mockReturnValue(E.succeed([])),
     getMediumsOfExchangeForOffer: vi.fn().mockReturnValue(E.succeed([]))
   };
@@ -154,7 +153,6 @@ export const createMockRequestsServiceLayer = async (): Promise<
     deleteRequest: vi.fn().mockReturnValue(E.succeed(true)),
     archiveRequest: vi.fn().mockReturnValue(E.succeed(true)),
     getMyListings: vi.fn().mockReturnValue(E.succeed([mockRecord])),
-    getRequestsByTag: vi.fn().mockReturnValue(E.succeed([mockRecord])),
     getServiceTypesForRequest: vi.fn().mockReturnValue(E.succeed([])),
     getMediumsOfExchangeForRequest: vi.fn().mockReturnValue(E.succeed([])),
     getRequestOrganization: vi.fn().mockReturnValue(E.succeed(null))

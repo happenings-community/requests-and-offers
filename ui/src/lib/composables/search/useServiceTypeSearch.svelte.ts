@@ -40,7 +40,7 @@ export function useServiceTypeSearch(
     debounceMs = 300,
     onStateChange,
     enableSorting = false,
-    initialSortField = 'type',
+    initialSortField = 'name',
     initialSortDirection = 'asc'
   } = options;
 

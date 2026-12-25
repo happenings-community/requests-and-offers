@@ -1,6 +1,7 @@
 import type { UIRequest, UIOffer, UIServiceType, UIUser, UIOrganization, UIExchange } from '$lib/types/ui';
 import type { UIMediumOfExchange } from '$lib/schemas/mediums-of-exchange.schemas';
 import type { ActionHash } from '@holochain/client';
+import { eventLog } from './event-log';
 
 /**
  * Defines the map of events used for communication between stores.
@@ -99,7 +100,9 @@ class StoreEventBus {
   /**
    * Emit an event to all subscribers
    */
-  emit<K extends keyof StoreEvents>(event: K, payload: StoreEvents[K]): void {
+  emit<K extends keyof StoreEvents>(event: K, payload: StoreEvents[K], source?: string): void {
+    // Dev builds only: the log records and a production build drops the call's work.
+    eventLog.record(event, payload, 'local', source);
     const eventHandlers = this.handlers.get(event);
     if (eventHandlers) {
       eventHandlers.forEach((handler) => {
@@ -148,18 +151,6 @@ class StoreEventBus {
       info[String(event)] = handlers.size;
     });
     return info;
-  }
-
-  /**
-   * Emit an event with enhanced debugging for status updates
-   */
-  emitStatusUpdate<K extends 'user:status:updated' | 'organization:status:updated'>(
-    event: K,
-    payload: StoreEvents[K],
-    source: string = 'unknown'
-  ): void {
-    console.log(`🚀 Emitting status update event: ${String(event)} from ${source}`, payload);
-    this.emit(event, payload);
   }
 }
 

@@ -660,3 +660,151 @@ async fn a_service_type_list_skips_a_link_whose_listing_reads_nothing() {
         "the list holds the listing that reads, and skips the one that does not"
     );
 }
+
+// ── What a service type lists (#633) ─────────────────────────
+
+fn titles_of_requests(records: &[Record]) -> Vec<String> {
+    records
+        .iter()
+        .map(|record| record.entry().to_app_option::<Request>().unwrap().expect("entry").title)
+        .collect()
+}
+
+fn titles_of_offers(records: &[Record]) -> Vec<String> {
+    records
+        .iter()
+        .map(|record| record.entry().to_app_option::<Offer>().unwrap().expect("entry").title)
+        .collect()
+}
+
+/// Each edit links the service type to its new revision and leaves the older links in
+/// place, so the list returned the linked revisions: the root, then each edit, three
+/// entries for one listing, the first of them stale.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_listing_edited_after_linking_is_listed_once_as_its_latest_revision() {
+    let (conductors, alice, bob, _, st_hash) = alice_ready().await;
+
+    let request: Record = conductors[0]
+        .call(&alice.zome("requests"), "create_request", sample_request("Created", st_hash.clone()))
+        .await;
+    let offer: Record = conductors[0]
+        .call(&alice.zome("offers"), "create_offer", sample_offer("Created", st_hash.clone()))
+        .await;
+    let (request_root, offer_root) = (hash_of(&request), hash_of(&offer));
+    let first_request =
+        hash_of(&edit_request(&conductors[0], &alice, &request_root, &request_root, "First edit", &st_hash).await);
+    let first_offer =
+        hash_of(&edit_offer(&conductors[0], &alice, &offer_root, &offer_root, "First edit", &st_hash).await);
+    await_consistency_s(15, [&alice, &bob]).await.unwrap();
+    // The interface's "original" after one edit is the revision it read back.
+    let second_request =
+        edit_request(&conductors[0], &alice, &first_request, &first_request, "Second edit", &st_hash).await;
+    let second_offer =
+        edit_offer(&conductors[0], &alice, &first_offer, &first_offer, "Second edit", &st_hash).await;
+    await_consistency_s(15, [&alice, &bob]).await.unwrap();
+
+    let requests: Vec<Record> = conductors[1]
+        .call(&bob.zome("service_types"), "get_requests_for_service_type", st_hash.clone())
+        .await;
+    assert_eq!(requests.iter().map(hash_of).collect::<Vec<_>>(), vec![hash_of(&second_request)]);
+    assert_eq!(titles_of_requests(&requests), vec!["Second edit"], "the request, once, as its latest revision");
+
+    let offers: Vec<Record> = conductors[1]
+        .call(&bob.zome("service_types"), "get_offers_for_service_type", st_hash)
+        .await;
+    assert_eq!(offers.iter().map(hash_of).collect::<Vec<_>>(), vec![hash_of(&second_offer)]);
+    assert_eq!(titles_of_offers(&offers), vec!["Second edit"], "the offer, once, as its latest revision");
+}
+
+/// Archiving keeps a listing's service type links, so the list returned it.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_archived_listing_is_not_listed_under_its_service_type() {
+    let (conductors, alice, bob, _, st_hash) = alice_ready().await;
+
+    let kept_request: Record = conductors[0]
+        .call(&alice.zome("requests"), "create_request", sample_request("Kept", st_hash.clone()))
+        .await;
+    let archived_request: Record = conductors[0]
+        .call(&alice.zome("requests"), "create_request", sample_request("Archived", st_hash.clone()))
+        .await;
+    let kept_offer: Record = conductors[0]
+        .call(&alice.zome("offers"), "create_offer", sample_offer("Kept", st_hash.clone()))
+        .await;
+    let archived_offer: Record = conductors[0]
+        .call(&alice.zome("offers"), "create_offer", sample_offer("Archived", st_hash.clone()))
+        .await;
+    // Edited first, so a revision's link names the service type as well as the root's.
+    let request_root = hash_of(&archived_request);
+    let offer_root = hash_of(&archived_offer);
+    let request_revision =
+        hash_of(&edit_request(&conductors[0], &alice, &request_root, &request_root, "Archived", &st_hash).await);
+    let offer_revision =
+        hash_of(&edit_offer(&conductors[0], &alice, &offer_root, &offer_root, "Archived", &st_hash).await);
+    await_consistency_s(15, [&alice, &bob]).await.unwrap();
+    let _: bool = conductors[0]
+        .call(&alice.zome("requests"), "archive_request", request_revision)
+        .await;
+    let _: bool = conductors[0]
+        .call(&alice.zome("offers"), "archive_offer", offer_revision)
+        .await;
+    await_consistency_s(15, [&alice, &bob]).await.unwrap();
+
+    let requests: Vec<Record> = conductors[1]
+        .call(&bob.zome("service_types"), "get_requests_for_service_type", st_hash.clone())
+        .await;
+    assert_eq!(
+        requests.iter().map(hash_of).collect::<Vec<_>>(),
+        vec![hash_of(&kept_request)],
+        "the active request only"
+    );
+    let offers: Vec<Record> = conductors[1]
+        .call(&bob.zome("service_types"), "get_offers_for_service_type", st_hash)
+        .await;
+    assert_eq!(
+        offers.iter().map(hash_of).collect::<Vec<_>>(),
+        vec![hash_of(&kept_offer)],
+        "the active offer only"
+    );
+}
+
+/// An edit that names another service type links the new one from the revision and
+/// leaves the root's link to the old one, so the old type kept listing it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_listing_whose_edit_changed_its_service_type_leaves_the_old_one() {
+    let (conductors, alice, bob, _, old_type) = alice_ready().await;
+    let new_type: Record = conductors[0]
+        .call(&alice.zome("service_types"), "create_service_type", sample_service_type("The new type"))
+        .await;
+    let new_type = hash_of(&new_type);
+
+    let request: Record = conductors[0]
+        .call(&alice.zome("requests"), "create_request", sample_request("Created", old_type.clone()))
+        .await;
+    let offer: Record = conductors[0]
+        .call(&alice.zome("offers"), "create_offer", sample_offer("Created", old_type.clone()))
+        .await;
+    await_consistency_s(15, [&alice, &bob]).await.unwrap();
+    let edited_request =
+        edit_request(&conductors[0], &alice, &hash_of(&request), &hash_of(&request), "Moved", &new_type).await;
+    let edited_offer =
+        edit_offer(&conductors[0], &alice, &hash_of(&offer), &hash_of(&offer), "Moved", &new_type).await;
+    await_consistency_s(15, [&alice, &bob]).await.unwrap();
+
+    let under_old: Vec<Record> = conductors[1]
+        .call(&bob.zome("service_types"), "get_requests_for_service_type", old_type.clone())
+        .await;
+    assert!(under_old.is_empty(), "the request left its old type");
+    let under_new: Vec<Record> = conductors[1]
+        .call(&bob.zome("service_types"), "get_requests_for_service_type", new_type.clone())
+        .await;
+    assert_eq!(under_new.iter().map(hash_of).collect::<Vec<_>>(), vec![hash_of(&edited_request)]);
+
+    let under_old: Vec<Record> = conductors[1]
+        .call(&bob.zome("service_types"), "get_offers_for_service_type", old_type)
+        .await;
+    assert!(under_old.is_empty(), "the offer left its old type");
+    let under_new: Vec<Record> = conductors[1]
+        .call(&bob.zome("service_types"), "get_offers_for_service_type", new_type)
+        .await;
+    assert_eq!(under_new.iter().map(hash_of).collect::<Vec<_>>(), vec![hash_of(&edited_offer)]);
+}

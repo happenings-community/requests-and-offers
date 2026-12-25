@@ -6,6 +6,7 @@
   import { decodeHashFromBase64 } from '@holochain/client';
   import UserProfile from '$lib/components/users/UserProfile.svelte';
   import { runEffect } from '$lib/utils/effect';
+  import { hashesEqual } from '$lib/utils/hash-label';
 
   const userHash = page.params.id ? decodeHashFromBase64(page.params.id) : null;
   const { currentUser } = $derived(usersStore);
@@ -49,6 +50,6 @@
 {:else}
   <UserProfile
     {user}
-    isCurrentUser={currentUser?.original_action_hash === user.original_action_hash}
+    isCurrentUser={hashesEqual(currentUser?.original_action_hash, user.original_action_hash)}
   />
 {/if}

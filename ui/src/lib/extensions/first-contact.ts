@@ -9,7 +9,7 @@ import type { Component } from 'svelte';
  * conversations exist, because what it says about who can read what depends on them, so
  * the formal page asks for a link and renders a plain one when nothing is plugged in.
  *
- * **The page keeps the word and the address.** "Make a proposal", and where it goes, are
+ * **The page keeps the word and the address.** "Create a proposal", and where it goes, are
  * the formal route's own business; only the notice in front of it belongs to whatever
  * provides conversations. That is why this carries a label and an href rather than a
  * listing: whatever is plugged in has nothing to decide about either.

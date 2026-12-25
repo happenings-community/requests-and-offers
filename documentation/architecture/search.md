@@ -9,7 +9,7 @@ It rests on the pagination note (#626), not merged yet: its `PageInput` and `Pag
 
 File references are to `dev` at `aca22995`.
 Coordinator paths are relative to `dnas/requests_and_offers/zomes/coordinator/`, integrity paths to `dnas/requests_and_offers/zomes/integrity/`, and interface paths to `ui/src/`.
-Three open PRs matter here and were read at these commits: #687 (`9e33e45b`), #689 (`2de36209`), #690 (`a43b429a`).
+Five open PRs matter here and were read at these commits: #687 (`9e33e45b`), #689 (`2de36209`), #690 (`a43b429a`), and above them #697 (`7c181b16`) and #698 (`baa4e298`), which lets people post for an organisation and turns a delete into a removal.
 Holochain references are to the 0.7.0 crates.
 
 ## Words
@@ -55,7 +55,7 @@ Rejected: intersecting two indexes.
 | Service type | **zome**: the driving index | the same |
 | Medium of exchange | loaded page | zome check; its own index drives when the medium is rare |
 | Timeframe | loaded page | zome check, never an index |
-| Organisation the listing was posted for | loaded page, as the toggle does today | drives its own list, once its read is repaired |
+| Organisation the listing was posted for | loaded page, as the toggle does today | drives its own list, once its read is paged and leaves out archived listings (#698 repairs the rest) |
 | Location | none | decision 7 |
 
 With no service type chosen, the active list drives.
@@ -65,6 +65,7 @@ Filters apply to active listings; the archived list keeps its text search and My
 Today it filters the loaded list by creator (`lib/composables/domain/requests/useRequestsManagement.svelte.ts:122-125`, `lib/composables/domain/offers/useOffersManagement.svelte.ts:102-105`), so once lists page, a member's older listings would go missing.
 It calls `get_user_active_requests` and `get_user_archived_requests` instead (`requests/src/request.rs:309-337`), or `get_user_active_offers` and `get_user_archived_offers` (`offers/src/offer.rs:315-343`).
 The My listings page already uses them (`lib/components/shared/listings/MyListings.svelte:92-95`).
+#698 adds a third read for the listings that were removed, `get_user_removed_requests` and its twin for offers.
 They are not paged, since one member's listings are few, and the other filters then check the whole result.
 
 "Organisation" means the one named when the listing was posted, not every organisation its author belongs to.
@@ -84,7 +85,7 @@ Flexible always matches, and so does a listing that gives no timeframe, which is
 Two changes must land together with this, or edited listings vanish or lose their details:
 
 - **The read on `dev` keeps a target only when it is the latest revision** (`requests/src/request.rs:738-772`). Once links name the original, that test drops every edited listing. The read must go from original to latest instead.
-- **The interface reads a listing's service type, mediums and organisation from the revision it was given** (`lib/stores/requests.store.svelte.ts:167-197`). It must start from the original record, or read the fields #689 and #690 put on the entry. The organisation already looks wrong today on an edited listing: its link hangs from the original only, and `get_request_organization` does not walk back to it (`requests/src/request.rs:291-307`).
+- **The interface reads a listing's service type, mediums and organisation from the revision it was given** (`lib/stores/requests.store.svelte.ts:167-197`). It must start from the original record, or read the fields #689, #690 and #698 put on the entry: the service type, the mediums and the organisation. The organisation already looks wrong today on an edited listing: its link hangs from the original only, and `get_request_organization` does not walk back to it (`requests/src/request.rs:291-307`).
 
 **Links already on the network name revisions,** and #633 needs no DNA change, so it can land before the next reset.
 Until that reset, the read resolves each target to its original first (`resolve_chain_root`), and keeps one per original, at its oldest link.
@@ -102,7 +103,8 @@ The latest revision says whether to show them.
 |---|---|---|
 | Edit | nothing written | shows the latest revision, in the same place; a row already on screen learns of it through the pagination note's `get_changed_*` |
 | Archive | the link stays, as in the pagination note | drops it: the status is not `Active` |
-| Delete | the link is removed, as on `dev` | drops it: the record no longer reads, even if the link lingers |
+| Delete, on `dev` | the link is removed | drops it: the record no longer reads, even if the link lingers |
+| Remove or restore, with #698 | nothing written: a removal is a revision, and validation refuses a delete | drops it while the status is `Removed`, and shows it again in the same place once restored |
 | Service type rejected or retired | nothing written | the picker no longer offers it; the listings stay in the active list |
 | Author suspended | nothing written | the accepted-member check of #221, in the shared resolver, so every filter inherits it |
 
@@ -196,13 +198,17 @@ Both fields always exist, no rule reads them (`user.rs:60-83`, `organization.rs:
 ### 8. Text search at beta 1
 
 Text search reads the title and description of the listings loaded, and says so.
+It loads more by the rule of decision 5: once typing pauses, the interface asks for the next page by itself until 20 match or 100 listings have been loaded, then offers **Look further**.
+So "Scroll for more" is never the only way on, since a search with few matches leaves nothing to scroll.
+Whether a search in the zome should follow instead of the button is still the team's to settle (requests-offers-design-system#118).
 
 | State | Text shown |
 |---|---|
 | No search | "60 requests loaded" |
-| Searching | "7 matches in the 60 requests loaded. Scroll for more, or filter by service type." |
+| Searching, still loading | "7 matches in the 60 requests loaded. Loading more…" |
+| Searching, stopped at 100 | "7 matches in the 100 requests loaded." with **Look further**, and "or filter by service type" |
 | With a service type | "7 matches in the 40 Web design requests loaded." |
-| No match, more to load | "No match in the 60 requests loaded." with **Look further** |
+| No match, stopped at 100 | "No match in the 100 requests loaded." with **Look further** |
 | List fully loaded | "7 matches in all 84 requests." |
 | My | "2 matches in all 9 of your requests." |
 
@@ -250,15 +256,15 @@ Nothing is written: a stored match would go stale, and would publish who needs w
 |---|---|
 | **Beta 1, #633 (SC8), coordinator and interface** | index links written once from the original record; the service type reads paged as in decision 5; the read on `dev` adapted, links that name revisions included; Sweettest for a page past the first, a short page, and an edited listing keeping its place |
 | **Beta 1, with #637** | the service type picker, My from the member's own reads, the checks on the loaded page, **Look further**, the wording of decision 8, a separate store list per filter |
-| **Needs an integrity change, so a new DNA hash** | #689 and #690; tighter rules on the index links (follow-up 1); the location property; profile skills; anything in a link tag |
+| **Needs an integrity change, so a new DNA hash** | #689, #690, #697 and #698; tighter rules on the index links (follow-up 1); the location property; profile skills; anything in a link tag |
 | **Later** | follow-ups 4 to 7 |
 
 SC8 itself needs no integrity change.
 
 ## Follow-up issues, proposed
 
-1. **Tighten the listing index links, with #689 and #690.** Both leave the writer and the tombstone open, because an administrator's edit writes those links. Without that write, the rule can be: written by the listing's author, naming its original record, tombstoned by that author only. The edit paths and the rejection clean-up must stop touching the links first. Beta 1.
-2. **Repair the organisation's listing reads:** latest revision, active only, paged. Beta 1 if it fits.
+1. **Tighten the listing index links, with #689 and #690.** Both leave the writer and the tombstone open, because an edit by someone else writes those links: an administrator, or with #698 anyone holding ManageListings for the listing's organisation. Without that write, the rule can be: written by the listing's author, naming its original record, tombstoned by that author only. The edit paths and the rejection clean-up must stop touching the links first. Beta 1.
+2. **Repair the organisation's listing reads:** active only, and paged. #698 already returns the latest revision and leaves removed listings out. Beta 1 if it fits.
 3. **Location as a network's choice:** the DNA property, the optional field, the validation rule. Before any location filter.
 4. **Profile skills,** for members and organisations. Later.
 5. **Combined filters in the zome,** with the medium as a driver. Later.

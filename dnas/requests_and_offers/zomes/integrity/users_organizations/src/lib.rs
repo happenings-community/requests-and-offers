@@ -1,4 +1,5 @@
 pub mod organization;
+mod links;
 mod tests;
 pub mod user;
 
@@ -202,7 +203,15 @@ pub fn validate(op: Op) -> ExternResult<ValidateCallbackResult> {
           action.author(),
         );
       }
-      _ => (),
+      other => {
+        return links::validate_create_link(
+          &other,
+          action.author(),
+          &action.base_address,
+          &action.target_address,
+          &action.tag,
+        );
+      }
     },
     FlatOp::Link(OpLink::DeleteLink {
       link_type,
@@ -231,7 +240,9 @@ pub fn validate(op: Op) -> ExternResult<ValidateCallbackResult> {
       LinkTypes::UserAgents | LinkTypes::MyUser => {
         return invalid(UserValidationError::IdentityLinkDeleteRefused);
       }
-      _ => (),
+      other => {
+        return Ok(links::validate_delete_link(&other, original_action.author(), action.author()));
+      }
     },
     _ => (),
   }

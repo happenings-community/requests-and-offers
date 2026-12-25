@@ -222,9 +222,14 @@
       organizationsStore.getUserOrganizations(me).pipe(
         E.tap((organizations) =>
           E.sync(() => {
-            // Filter to only keep accepted organizations
+            // Only accepted organisations this member coordinates: posting for an
+            // organisation is a coordinator's act (stewarding step 3), and the zome
+            // refuses anyone else.
+            const me = usersStore.currentUser?.original_action_hash?.toString();
             userCoordinatedOrganizations = organizations.filter(
-              (org) => org.status?.status_type === 'accepted'
+              (org) =>
+                org.status?.status_type === 'accepted' &&
+                (org.coordinators ?? []).some((c) => c.toString() === me)
             );
           })
         ),
@@ -314,6 +319,10 @@
       // Convert to RequestInput and use the selected service types
       const requestInput: RequestInput = {
         ...mockedRequest,
+        // The organisation comes from the form's choice, not the mock (ruling 52)
+        organization: undefined,
+        organization_grant: null,
+        status_reason: null,
         service_type_hash: finalServiceTypeHashes[0],
         medium_of_exchange_hashes: [...selectedMediumOfExchange]
       };

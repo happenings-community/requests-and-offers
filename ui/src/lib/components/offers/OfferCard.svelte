@@ -13,6 +13,8 @@
   import MediumOfExchangeTag from '$lib/components/mediums-of-exchange/MediumOfExchangeTag.svelte';
   import ServiceTypeTag from '$lib/components/service-types/ServiceTypeTag.svelte';
   import ConfirmModal from '$lib/components/shared/dialogs/ConfirmModal.svelte';
+  import PromptModal from '$lib/components/shared/dialogs/PromptModal.svelte';
+  import { listingStatusPrompt, reasonFrom } from '$lib/utils/listing-removal';
   import { TimePreferenceHelpers } from '$lib/types/holochain';
   import { Effect as E } from 'effect';
   import { useEffectTask, taskValue } from '$lib/composables/ui/useEffectTask.svelte';
@@ -46,6 +48,7 @@
   const toastStore = getToastStore();
   const modalStore = getModalStore();
   const confirmModalComponent: ModalComponent = { ref: ConfirmModal };
+  const promptModalComponent: ModalComponent = { ref: PromptModal };
   let isProcessing = $state(false);
 
   const creatorPictureUrl = $derived(
@@ -131,22 +134,18 @@
     }
   }
 
-  // Delete offer
+  // Remove offer: hidden from public lists, kept, restorable (ruling 51)
   function handleDelete() {
     if (!offer.original_action_hash) return;
 
     const modalSettings: ModalSettings = {
       type: 'component',
-      component: confirmModalComponent,
-      meta: {
-        message: 'Are you sure you want to delete this offer? This action cannot be undone.',
-        confirmLabel: 'Delete',
-        cancelLabel: 'Cancel'
-      } as ConfirmModalMeta,
-      response: (confirmed: boolean) => {
-        if (confirmed) {
+      component: promptModalComponent,
+      meta: listingStatusPrompt('offer', 'remove', true),
+      response: (response: { data: FormData } | undefined) => {
+        if (response) {
           modalStore.close();
-          performDelete();
+          performDelete(reasonFrom(response.data));
         }
       }
     };
@@ -154,21 +153,21 @@
     queueAndReverseModal(modalSettings, modalStore);
   }
 
-  async function performDelete() {
+  async function performDelete(reason: string | null) {
     if (!offer.original_action_hash) return;
 
     isProcessing = true;
     try {
-      await runEffect(offersStore.deleteOffer(offer.original_action_hash));
+      await runEffect(offersStore.removeOffer(offer.original_action_hash, reason));
       toastStore.trigger({
-        message: 'Offer deleted successfully',
+        message: 'Offer removed',
         background: 'variant-filled-success'
       });
       onUpdate?.();
     } catch (error) {
-      console.error('Failed to delete offer:', error);
+      console.error('Failed to remove offer:', error);
       toastStore.trigger({
-        message: 'Failed to delete offer',
+        message: `Couldn't remove this offer: ${error instanceof Error ? error.message : String(error)}`,
         background: 'variant-filled-error'
       });
     } finally {
@@ -324,7 +323,7 @@
       {/if}
 
       <button class="variant-ghost-error btn btn-sm" onclick={handleDelete} disabled={isProcessing}>
-        <span>🗑️</span> Delete
+        <span>🗑️</span> Remove
       </button>
     </div>
   {/if}

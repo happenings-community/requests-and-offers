@@ -8,6 +8,7 @@ use utils::links::{
 };
 
 use crate::LinkTypes;
+use utils::listing_authority::check_listing_organisation_link;
 
 const ACTIVE: &[&str] = &["requests.active"];
 const ARCHIVED: &[&str] = &["requests.archived"];
@@ -59,7 +60,7 @@ fn spec(link_type: &LinkTypes) -> Option<Spec> {
       base: End::Record(&[ORGANIZATION]),
       target: End::Record(&[REQUEST]),
       writer: Writer::AuthorOfTarget,
-      tombstone: Tombstone::Author,
+      tombstone: Tombstone::Never,
     },
     LinkTypes::RequestCreator => Spec {
       name: "RequestCreator",
@@ -73,7 +74,7 @@ fn spec(link_type: &LinkTypes) -> Option<Spec> {
       base: End::Record(&[REQUEST]),
       target: End::Record(&[ORGANIZATION]),
       writer: Writer::AuthorOfBase,
-      tombstone: Tombstone::Author,
+      tombstone: Tombstone::Never,
     },
   })
 }
@@ -86,7 +87,18 @@ pub fn validate_create_link(
   tag: &LinkTag,
 ) -> ExternResult<ValidateCallbackResult> {
   match spec(link_type) {
-    Some(spec) => check_create(&spec, author, base, target, tag),
+    Some(spec) => {
+      let shape = check_create(&spec, author, base, target, tag)?;
+      if shape != ValidateCallbackResult::Valid {
+        return Ok(shape);
+      }
+      // The listing names the organisation at the other end (stewarding step 3).
+      match link_type {
+        LinkTypes::OrganizationRequests => check_listing_organisation_link(target, base),
+        LinkTypes::RequestOrganization => check_listing_organisation_link(base, target),
+        _ => Ok(shape),
+      }
+    }
     None => Ok(unused("AllRequests")),
   }
 }

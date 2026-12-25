@@ -3,6 +3,7 @@ pub mod dna_properties;
 pub mod errors;
 pub mod grants;
 pub mod links;
+pub mod listing_authority;
 pub mod listing_rules;
 pub mod listings;
 pub mod types;

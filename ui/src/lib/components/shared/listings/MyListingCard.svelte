@@ -2,6 +2,13 @@
   import { encodeHashToBase64 } from '@holochain/client';
   import { getModalStore, getToastStore, type ModalComponent } from '@skeletonlabs/skeleton';
   import ConfirmModal from '$lib/components/shared/dialogs/ConfirmModal.svelte';
+  import PromptModal from '$lib/components/shared/dialogs/PromptModal.svelte';
+  import {
+    changeListingStatus,
+    listingStatusPrompt,
+    reasonFrom,
+    type ListingStatusAction
+  } from '$lib/utils/listing-removal';
   import ServiceTypeTag from '$lib/components/service-types/ServiceTypeTag.svelte';
   import exchangesStore from '$lib/stores/exchanges.store.svelte';
   import offersStore from '$lib/stores/offers.store.svelte';
@@ -13,6 +20,9 @@
   import type { ConfirmModalMeta } from '$lib/types/ui';
   import type { MyListing } from '$lib/utils/my-listings';
   import { paths } from '$lib/paths';
+  import usersStore from '$lib/stores/users.store.svelte';
+  import { getMyAgentPubKey } from '$lib/utils/holochain-client.utils';
+  import { changedBySomeoneElse } from '$lib/utils/listing-authorship';
   import { EXCHANGE_STRINGS as S } from '$lib/strings/exchanges.strings';
   import { getFirstContact } from '$lib/extensions/first-contact';
 
@@ -28,8 +38,23 @@
   const modalStore = getModalStore();
   const toastStore = getToastStore();
   const confirmModal: ModalComponent = { ref: ConfirmModal };
+  const promptModal: ModalComponent = { ref: PromptModal };
 
   const listing = $derived(item.listing);
+
+  /**
+   * Removed by a coordinator, steward or administrator, not by you on any of your
+   * devices (ruling 71): only someone who could have removed it can restore it, so the
+   * card says who removed it and offers no Restore. Read from the removal's own author,
+   * which the record already carries (#692), so no extra read.
+   */
+  const removedBySomeoneElse = $derived.by(() => {
+    if (!item.removed) return false;
+    const mine = [...(usersStore.currentUser?.agents ?? [])];
+    const me = getMyAgentPubKey();
+    if (me) mine.push(me);
+    return changedBySomeoneElse(listing.lastChangedBy, mine);
+  });
   const hash = $derived(listing.original_action_hash);
   const isOffer = $derived(item.kind === 'Offer');
   const noun = $derived(isOffer ? 'offer' : 'request');
@@ -98,20 +123,34 @@
       )
     );
 
-  const remove = () =>
-    confirm(
-      `Are you sure you want to delete this ${noun}? This action cannot be undone.`,
-      'Delete',
-      () =>
-        act(
-          () =>
-            isOffer
-              ? runEffect(offersStore.deleteOffer(hash))
-              : runEffect(requestsStore.deleteRequest(hash)),
-          `${isOffer ? 'Offer' : 'Request'} deleted`,
-          `Couldn't delete this ${noun}`
-        )
+  /**
+   * Remove or restore, with a reason box (ruling 51). These are your own listings, so
+   * the reason is yours to give or leave out. A removal by someone else (a coordinator,
+   * a moderator) shows with their reason and no Restore: undoing it is theirs (ruling 71).
+   */
+  function changeStatus(action: ListingStatusAction) {
+    queueAndReverseModal(
+      {
+        type: 'component',
+        component: promptModal,
+        meta: listingStatusPrompt(noun, action, true),
+        response: (response: { data: FormData } | undefined) => {
+          if (!response) return;
+          modalStore.close();
+          const reason = reasonFrom(response.data);
+          act(
+            () => runEffect(changeListingStatus(item.kind, action, hash, reason)),
+            `${isOffer ? 'Offer' : 'Request'} ${action === 'remove' ? 'removed' : 'restored'}`,
+            `Couldn't ${action} this ${noun}`
+          );
+        }
+      },
+      modalStore
     );
+  }
+
+  const remove = () => changeStatus('remove');
+  const restore = () => changeStatus('restore');
 </script>
 
 <div class="card flex flex-col gap-3 p-4" data-testid="my-listing-card">
@@ -119,7 +158,9 @@
     <span class="badge {isOffer ? 'variant-filled-warning' : 'variant-filled-secondary'}"
       >{isOffer ? '💡 Offer' : '📝 Request'}</span
     >
-    {#if item.archived}
+    {#if item.removed}
+      <span class="variant-soft-error badge" data-testid="removed-badge">Removed</span>
+    {:else if item.archived}
       <span class="variant-soft-warning badge">Archived</span>
     {:else}
       <span class="variant-soft-success badge">Active</span>
@@ -137,6 +178,20 @@
       >
     {/if}
   </div>
+
+  {#if item.removed}
+    {#if removedBySomeoneElse}
+      <p class="text-sm text-surface-600 dark:text-surface-300" data-testid="removed-by-other">
+        Removed by a coordinator or moderator. It can't be restored from here; if what it was
+        removed for no longer applies, post a new {noun}.
+      </p>
+    {/if}
+    {#if listing.status_reason}
+      <p class="text-sm text-surface-600 dark:text-surface-300" data-testid="removed-reason">
+        Reason: {listing.status_reason}
+      </p>
+    {/if}
+  {/if}
 
   <h3 class="h4"><a class="hover:underline" href={base}>{listing.title}</a></h3>
   {#if listing.description}
@@ -200,12 +255,21 @@
 
   <div class="mt-auto flex flex-wrap gap-2">
     <a class="variant-ghost-surface btn btn-sm" href={base}>View</a>
-    {#if !item.archived}
+    {#if item.removed}
+      {#if !removedBySomeoneElse}
+        <button class="variant-ghost-success btn btn-sm" onclick={restore} disabled={busy}
+          >Restore</button
+        >
+      {/if}
+    {:else if !item.archived}
       <a class="variant-ghost-surface btn btn-sm" href={editHref}>Edit</a>
       <button class="variant-ghost-warning btn btn-sm" onclick={archive} disabled={busy}
         >Archive</button
       >
     {/if}
-    <button class="variant-ghost-error btn btn-sm" onclick={remove} disabled={busy}>Delete</button>
+    {#if !item.removed}
+      <button class="variant-ghost-error btn btn-sm" onclick={remove} disabled={busy}>Remove</button
+      >
+    {/if}
   </div>
 </div>

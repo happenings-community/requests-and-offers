@@ -117,7 +117,7 @@ async fn basic_request_crud_operations() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn request_archive_and_delete() {
+async fn request_archive_remove_and_restore() {
     let (conductors, alice, bob) = setup_two_agents_with_alice_as_progenitor().await;
 
     // Create users. Alice (progenitor) is auto-registered as admin via init callback.
@@ -159,7 +159,8 @@ async fn request_archive_and_delete() {
         .await;
     let req_hash = req_record.signed_action.hashed.hash.clone();
 
-    // Archive the request (set status to Archived).
+    // An edit that names another status leaves the status alone: archiving and
+    // removing have their own calls and rules (stewarding step 3).
     let archived_request = RequestData {
         title: "Request to archive".to_string(),
         status: "Archived".to_string(),
@@ -186,7 +187,10 @@ async fn request_archive_and_delete() {
         .await;
     let archived_req: Request =
         archived.unwrap().entry().to_app_option().unwrap().expect("entry");
-    assert_eq!(archived_req.status, "Archived");
+    assert_eq!(
+        archived_req.status, "Active",
+        "update_request does not change the status"
+    );
 
     // archive_request moves the listing onto the archived path, and the archived
     // list resolves it to its latest revision like every other list.
@@ -203,25 +207,42 @@ async fn request_archive_and_delete() {
     let listed: Request = archived_list[0].entry().to_app_option().unwrap().expect("entry");
     assert_eq!(listed.status, "Archived");
 
-    // Delete the request.
-    let _: bool = conductors[0]
-        .call(&alice.zome("requests"), "delete_request", req_hash.clone())
+    // Remove the request: a new revision, nothing erased (ruling 51).
+    let removed: Record = conductors[0]
+        .call(
+            &alice.zome("requests"),
+            "remove_request",
+            serde_json::json!({ "original_action_hash": req_hash, "reason": null }),
+        )
         .await;
+    let removed: Request = removed.entry().to_app_option().unwrap().expect("entry");
+    assert_eq!(removed.status, "Removed");
 
     await_consistency_s(15, [&alice, &bob]).await.unwrap();
 
-    let after_delete: Option<Record> = conductors[1]
-        .call(&bob.zome("requests"), "get_latest_request_record", req_hash)
+    // Still readable, as removed, with who removed it on its record.
+    let after: Option<Record> = conductors[1]
+        .call(&bob.zome("requests"), "get_latest_request_record", req_hash.clone())
         .await;
-    assert!(after_delete.is_none(), "Deleted request should not be found");
+    let after: Request = after.expect("a removed request is still read").entry().to_app_option().unwrap().expect("entry");
+    assert_eq!(after.status, "Removed");
 
-    // The delete leaves the request's archived link in place, so only the tombstone
-    // keeps it off the archived list. The lists read the tombstones in one batch
-    // (#234 with #390); this is the check that would fail without that rule.
+    // Out of every public list, archived included.
     let archived_after: Vec<Record> = conductors[1]
         .call(&bob.zome("requests"), "get_archived_requests", ())
         .await;
-    assert!(archived_after.is_empty(), "a deleted request is not in the archived list");
+    assert!(archived_after.is_empty(), "a removed request is not in the archived list");
+
+    // Restored by its creator, who removed it: active again.
+    let restored: Record = conductors[0]
+        .call(
+            &alice.zome("requests"),
+            "restore_request",
+            serde_json::json!({ "original_action_hash": req_hash, "reason": "Posted again" }),
+        )
+        .await;
+    let restored: Request = restored.entry().to_app_option().unwrap().expect("entry");
+    assert_eq!(restored.status, "Active");
 }
 
 /// Archiving through a revision hash, the hash a client holds once a listing has

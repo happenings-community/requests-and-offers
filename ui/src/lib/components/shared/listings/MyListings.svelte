@@ -8,6 +8,7 @@
   import usersStore from '$lib/stores/users.store.svelte';
   import { runEffect } from '$lib/utils/effect';
   import MyListingCard from './MyListingCard.svelte';
+  import { removedListingsOf } from '$lib/utils/listing-removal';
   import {
     listingCounts,
     listingsFor,
@@ -19,8 +20,8 @@
 
   /**
    * My Listings (#344), as the design system lays it out: count cards that
-   * choose the view (active requests, active offers, archived), then the
-   * listings as managed cards.
+   * choose the view (active requests, active offers, archived, removed), then
+   * the listings as managed cards.
    */
   let { userHash }: { userHash: Uint8Array } = $props();
 
@@ -45,6 +46,13 @@
       icon: '\u{1F4E6}',
       blurb: 'Requests and offers you have archived.',
       ring: 'ring-surface-500'
+    },
+    {
+      key: 'removed',
+      label: 'Removed',
+      icon: '\u{1F5D1}\u{FE0F}',
+      blurb: 'Hidden from everyone else. You can restore them.',
+      ring: 'ring-error-500'
     }
   ];
 
@@ -76,7 +84,9 @@
     activeRequests: [],
     activeOffers: [],
     archivedRequests: [],
-    archivedOffers: []
+    archivedOffers: [],
+    removedRequests: [],
+    removedOffers: []
   });
   let loading = $state(true);
   let error = $state<string | null>(null);
@@ -88,13 +98,27 @@
   async function load() {
     error = null;
     try {
-      const [activeRequests, activeOffers, archivedRequests, archivedOffers] = await Promise.all([
+      const [
+        activeRequests,
+        activeOffers,
+        archivedRequests,
+        archivedOffers,
+        [removedRequests, removedOffers]
+      ] = await Promise.all([
         runEffect(requestsStore.getUserActiveRequests(userHash)),
         runEffect(offersStore.getUserActiveOffers(userHash)),
         runEffect(requestsStore.getUserArchivedRequests(userHash)),
-        runEffect(offersStore.getUserArchivedOffers(userHash))
+        runEffect(offersStore.getUserArchivedOffers(userHash)),
+        runEffect(removedListingsOf(userHash))
       ]);
-      sets = { activeRequests, activeOffers, archivedRequests, archivedOffers };
+      sets = {
+        activeRequests,
+        activeOffers,
+        archivedRequests,
+        archivedOffers,
+        removedRequests,
+        removedOffers
+      };
     } catch (e) {
       error = e instanceof Error ? e.message : String(e);
     } finally {
@@ -112,13 +136,14 @@
   const emptyText: Record<ListingView, string> = {
     requests: "You haven't posted any requests yet.",
     offers: "You haven't posted any offers yet.",
-    archived: "You haven't archived anything."
+    archived: "You haven't archived anything.",
+    removed: 'Nothing of yours has been removed.'
   };
 </script>
 
 <div class="space-y-6">
   <!-- Toggle buttons, not tabs: no arrow-key movement and no panel to point at -->
-  <div class="grid gap-4 md:grid-cols-3" role="group" aria-label="Listing views">
+  <div class="grid gap-4 md:grid-cols-2 xl:grid-cols-4" role="group" aria-label="Listing views">
     {#each VIEWS as v (v.key)}
       <button
         class="card space-y-2 p-4 text-left transition-colors hover:bg-surface-100 dark:hover:bg-surface-700 {view ===

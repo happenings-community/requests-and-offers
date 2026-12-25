@@ -10,6 +10,7 @@ import {
 import type { UIOffer } from '$lib/types/ui';
 import type { OfferInDHT, OfferInput } from '$lib/types/holochain';
 import { actionHashToSchemaType } from '$lib/utils/type-bridges';
+import { listingAuthorship } from '$lib/utils/listing-authorship';
 import usersStore from '$lib/stores/users.store.svelte';
 import serviceTypesStore from '$lib/stores/serviceTypes.store.svelte';
 
@@ -70,6 +71,8 @@ export type OffersStore = {
   getUserOffers: (userHash: ActionHash) => E.Effect<UIOffer[], OfferError>;
   getUserActiveOffers: (userHash: ActionHash) => E.Effect<UIOffer[], OfferError>;
   getUserArchivedOffers: (userHash: ActionHash) => E.Effect<UIOffer[], OfferError>;
+  /** A member's own removed offers, read fresh each time, for My Listings. */
+  getUserRemovedOffers: (userHash: ActionHash) => E.Effect<UIOffer[], OfferError>;
   getOrganizationOffers: (organizationHash: ActionHash) => E.Effect<UIOffer[], OfferError>;
   createOffer: (offer: OfferInput, organizationHash?: ActionHash) => E.Effect<Record, OfferError>;
   updateOffer: (
@@ -77,7 +80,10 @@ export type OffersStore = {
     previousActionHash: ActionHash,
     updatedOffer: OfferInput
   ) => E.Effect<Record, OfferError>;
-  deleteOffer: (offerHash: ActionHash) => E.Effect<void, OfferError>;
+  /** Removes an offer (ruling 51); `reason` is required from anyone but its creator. */
+  removeOffer: (offerHash: ActionHash, reason?: string | null) => E.Effect<void, OfferError>;
+  /** Restores a removed offer to active. */
+  restoreOffer: (offerHash: ActionHash, reason?: string | null) => E.Effect<void, OfferError>;
   archiveOffer: (offerHash: ActionHash) => E.Effect<void, OfferError>;
   getMyListings: (userHash: ActionHash) => E.Effect<UIOffer[], OfferError>;
   getOffersByTag: (tag: string) => E.Effect<UIOffer[], OfferError>;
@@ -125,7 +131,7 @@ const createUIOffer = createUIEntityFromRecord<OfferInDHT, UIOffer>(
     const serviceTypeHashes = (additionalData?.serviceTypeHashes as ActionHash[]) || [];
     const mediumOfExchangeHashes = (additionalData?.mediumOfExchangeHashes as ActionHash[]) || [];
     const creator = additionalData?.creator as ActionHash; // Only ActionHash, no fallback
-    const authorPubKey = additionalData?.authorPubKey;
+    const authorPubKey = additionalData?.authorPubKey as Uint8Array | undefined;
     const organization = additionalData?.organization as ActionHash;
 
     return {
@@ -143,7 +149,8 @@ const createUIOffer = createUIEntityFromRecord<OfferInDHT, UIOffer>(
       // links nobody has read yet.
       terms_load: additionalData?.termsLoad as 'ok' | 'failed' | undefined,
       // Temporary field for permission checking fallback
-      authorPubKey
+      authorPubKey,
+      lastChangedBy: additionalData?.lastChangedBy as Uint8Array | undefined
     };
   }
 );
@@ -157,14 +164,11 @@ const createEnhancedUIOffer = (
   offersService: OffersService
 ): E.Effect<UIOffer, OfferError> => {
   const offerHash = record.signed_action.hashed.hash;
-  const authorPubKey = record.signed_action.hashed.content.header.author;
 
   return pipe(
     E.all({
-      userProfile: pipe(
-        usersStore.getUserByAgentPubKey(authorPubKey),
-        E.catchAll(() => E.succeed(null))
-      ),
+      // Who posted it and who last changed it: never the last editor as creator (#692).
+      authorship: listingAuthorship(record, offersService.getOfferCreator),
       serviceTypeHashes: pipe(
         serviceTypesStore.getServiceTypesForEntity({
           original_action_hash: actionHashToSchemaType(offerHash),
@@ -191,13 +195,14 @@ const createEnhancedUIOffer = (
         E.orElse(() => E.succeed(null))
       )
     }),
-    E.flatMap(({ userProfile, serviceTypeHashes, mediumOfExchangeHashes, organization }) => {
+    E.flatMap(({ authorship, serviceTypeHashes, mediumOfExchangeHashes, organization }) => {
       const additionalData = {
         termsLoad: serviceTypeHashes.ok && mediumOfExchangeHashes.ok ? 'ok' : 'failed',
         serviceTypeHashes: serviceTypeHashes.hashes,
         mediumOfExchangeHashes: mediumOfExchangeHashes.hashes,
-        creator: userProfile?.original_action_hash, // Only set if user profile exists
-        authorPubKey, // Keep AgentPubKey separately for fallback comparison
+        creator: authorship.creator,
+        authorPubKey: authorship.authorPubKey, // only for an original record (#692)
+        lastChangedBy: authorship.lastChangedBy,
         organization: organization ?? undefined
       };
 
@@ -557,11 +562,14 @@ export const createOffersStore = (): E.Effect<
         )
       )(setters);
 
-    const deleteOffer = (offerHash: ActionHash): E.Effect<void, OfferError> =>
+    const removeOffer = (
+      offerHash: ActionHash,
+      reason?: string | null
+    ): E.Effect<void, OfferError> =>
       withLoadingState(() =>
         pipe(
-          // The chain is read first: once deleted, no revision of it can be read, and the
-          // hREA store needs it to find the proposals an edit noted under another hash.
+          // The chain is read first: the hREA store needs it to find the proposals an
+          // edit noted under another hash, and a removed listing's proposal goes with it.
           E.promise(() =>
             listingChain(
               offerHash,
@@ -569,7 +577,7 @@ export const createOffersStore = (): E.Effect<
               (h) => E.runPromise(offersService.getOfferRecord(h))
             )
           ),
-          E.tap(() => offersService.deleteOffer(offerHash)),
+          E.tap(() => offersService.removeOffer(offerHash, reason)),
           E.tap(() => {
             E.runSync(cache.invalidate(offerHash.toString()));
             const existing = offers.find(
@@ -582,6 +590,28 @@ export const createOffersStore = (): E.Effect<
           }),
           E.tap((chainHashes) =>
             E.sync(() => eventEmitters.emitDeleted(offerHash, { chainHashes }))
+          ),
+          E.asVoid,
+          E.catchAll((error) => E.fail(OfferError.fromError(error, OFFER_CONTEXTS.DELETE_OFFER)))
+        )
+      )(setters);
+
+    const restoreOffer = (
+      offerHash: ActionHash,
+      reason?: string | null
+    ): E.Effect<void, OfferError> =>
+      withLoadingState(() =>
+        pipe(
+          offersService.restoreOffer(offerHash, reason),
+          E.flatMap((record) => createEnhancedUIOffer(record, offersService)),
+          E.tap((uiOffer) =>
+            E.sync(() => {
+              // Keyed by the original, as every list is, not by the restoring revision.
+              uiOffer.original_action_hash = offerHash;
+              E.runSync(cache.invalidate(offerHash.toString()));
+              // Back on the public lists, and its proposal back in the hREA mirror.
+              eventEmitters.emitCreated(uiOffer);
+            })
           ),
           E.asVoid,
           E.catchAll((error) => E.fail(OfferError.fromError(error, OFFER_CONTEXTS.DELETE_OFFER)))
@@ -686,6 +716,17 @@ export const createOffersStore = (): E.Effect<
           errorContext: OFFER_CONTEXTS.GET_USER_ACTIVE_OFFERS,
           setters
         }
+      );
+
+    const getUserRemovedOffers = (userHash: ActionHash): E.Effect<UIOffer[], OfferError> =>
+      pipe(
+        offersService.getUserRemovedOffersRecords(userHash),
+        E.flatMap((records) =>
+          E.all(records.map((record) => createEnhancedUIOffer(record, offersService)))
+        ),
+        E.catchAll((error) =>
+          E.fail(OfferError.fromError(error, OFFER_CONTEXTS.GET_USER_ARCHIVED_OFFERS))
+        )
       );
 
     const getUserArchivedOffers = (userHash: ActionHash): E.Effect<UIOffer[], OfferError> =>
@@ -877,11 +918,13 @@ export const createOffersStore = (): E.Effect<
       getUserOffers,
       getUserActiveOffers,
       getUserArchivedOffers,
+      getUserRemovedOffers,
       getOrganizationOffers,
       getMyListings,
       createOffer,
       updateOffer,
-      deleteOffer,
+      removeOffer,
+      restoreOffer,
       archiveOffer,
       getOffersByTag,
       hasActiveOffers,

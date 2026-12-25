@@ -2,18 +2,14 @@ use hdi::prelude::*;
 use utils::{
   decimal::Quantity,
   errors::{invalid, OfferValidationError},
-  grants::{check_act, check_author_or_act, Ability},
+  grants::{check_act, Ability},
+  listing_authority::ListingFacts,
   listing_rules::{amount_problem, time_estimate_problem, timeframe_problem},
   InteractionType, TimePreference, TimeZone, Timeframe,
 };
 
-/// Represents the status of a listing
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
-pub enum ListingStatus {
-  Active,
-  Archived,
-  Deleted, // Soft delete
-}
+/// A listing's state, shared by requests and offers (ruling 51).
+pub use utils::listing_authority::ListingStatus;
 
 /// Represents an Offer Entry with various attributes
 #[hdk_entry_helper]
@@ -46,13 +42,26 @@ pub struct Offer {
   #[serde(default)]
   pub amount: Option<Quantity>,
   /// The status of the offer (defaults to Active for new offers)
-  #[serde(default = "default_listing_status")]
+  #[serde(default)]
   pub status: ListingStatus,
-  /// The grant this write rests on: a member grant held by the
-  /// author on a create; on an update, an admin grant when the author is not
-  /// the offer's creator.
+  /// The grant this write rests on: a member grant held by the author on a
+  /// create; on an update by someone other than the creator, the grant that
+  /// lets them change, remove or restore it (`utils::listing_authority`).
   #[serde(default)]
   pub grant: Option<ActionHash>,
+  /// The organisation this offer is posted for, by the original record of its
+  /// `Organization`, or `None` for a personal offer. Set when posted, never
+  /// changed: the offer is then the organisation's (rulings 29, 52).
+  #[serde(default)]
+  pub organization: Option<ActionHash>,
+  /// The poster's grant for PostForOrganisation in `organization`, carried so
+  /// validation can check it. Set with the organisation, never changed.
+  #[serde(default)]
+  pub organization_grant: Option<ActionHash>,
+  /// Why the offer was removed or restored. Required when someone other than
+  /// its creator does either; at most 500 bytes (ruling 51).
+  #[serde(default)]
+  pub status_reason: Option<String>,
   /// The offer's one service type, its subject: set at creation, the same on
   /// every revision (#257). Validation requires it and holds it fixed; see
   /// `utils::listings`. Optional only so the interface's input shape is
@@ -78,10 +87,6 @@ pub struct Offer {
   pub medium_of_exchange_approvals: Vec<ActionHash>,
 }
 
-/// Default function for listing status
-fn default_listing_status() -> ListingStatus {
-  ListingStatus::Active
-}
 
 /// Validates an offer entry
 pub fn validate_offer(offer: Offer) -> ExternResult<ValidateCallbackResult> {
@@ -141,23 +146,41 @@ pub fn validate_offer_timeframe(
   }
 }
 
-/// The grant rule for an offer, run after the field rules.
-/// A create needs a member grant held by the author. An update (`update` is the
-/// action it updates) needs the offer's creator, or an admin grant.
+/// The member grant a create needs, run after the field rules. Who may change,
+/// remove or restore an offer is `utils::listing_authority`.
 pub fn validate_offer_grant(
   grant: &Option<ActionHash>,
   author: &AgentPubKey,
   update: Option<&ActionHash>,
 ) -> ExternResult<ValidateCallbackResult> {
-  let verdict = match update {
-    None => check_act(grant, author, &Ability::Participate, &None)?
-      .map(|_| ())
-      .map_err(|reason| OfferValidationError::PostIsRoleAct(reason.to_string())),
-    Some(original) => check_author_or_act(original, grant, author, &Ability::Administer, &None)?
-      .map_err(|reason| OfferValidationError::ChangeIsRoleAct(reason.to_string())),
-  };
-  match verdict {
-    Ok(()) => Ok(ValidateCallbackResult::Valid),
-    Err(reason) => invalid(reason),
+  if update.is_some() {
+    return Ok(ValidateCallbackResult::Valid);
   }
+  match check_act(grant, author, &Ability::Participate, &None)? {
+    Ok(_) => Ok(ValidateCallbackResult::Valid),
+    Err(reason) => invalid(OfferValidationError::PostIsRoleAct(reason.to_string())),
+  }
+}
+
+/// The fields `utils::listing_authority` reads.
+pub fn offer_facts(offer: &Offer) -> ListingFacts {
+  ListingFacts {
+    organization: offer.organization.clone(),
+    organization_grant: offer.organization_grant.clone(),
+    grant: offer.grant.clone(),
+    status: offer.status.clone(),
+    status_reason: offer.status_reason.clone(),
+  }
+}
+
+/// Whether two revisions differ only in their status, its reason and the
+/// writer's grant.
+pub fn same_offer_content(a: &Offer, b: &Offer) -> bool {
+  let plain = |x: &Offer| Offer {
+    status: ListingStatus::Active,
+    status_reason: None,
+    grant: None,
+    ..x.clone()
+  };
+  plain(a) == plain(b)
 }

@@ -1,0 +1,614 @@
+//! Listings posted for an organisation, removal and restore, and an organisation's
+//! people standing for its listings in exchanges (stewarding step 3; rulings 29, 38,
+//! 51, 52, 53).
+//!
+//! Cast: Alice (progenitor, administrator); Bob, who creates an organisation, Alice
+//! approves it, so he is its coordinator; Carol, a member Bob invites as a second
+//! coordinator; Mallory, an accepted member with the forge zome, who writes past the
+//! coordinator what a modified client would.
+//!
+//! Red legs, each in the shared rules unless named:
+//! - `utils/src/listing_authority.rs`: in `check_listing_authority`, accept any
+//!   organisation grant on a create; let an update change the organisation; let
+//!   anyone remove or restore; let a creator restore a moderator's removal.
+//! - `check_listing_organisation_link`: return `Valid`.
+//! - `exchanges_integrity`: make `stands_for_listing` return `true`.
+
+use holochain::prelude::*;
+use holochain::sweettest::*;
+use requests_and_offers_sweettest::common::*;
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+
+/// Every field of an `Offer` entry, the organisation and reason included, so Mallory
+/// can write one past the coordinator.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+struct FullOffer {
+    title: String,
+    description: String,
+    time_preference: String,
+    time_zone: Option<String>,
+    interaction_type: String,
+    links: Vec<String>,
+    #[serde(default)]
+    timeframe: Option<Timeframe>,
+    #[serde(default)]
+    time_estimate_hours: Option<String>,
+    #[serde(default)]
+    amount: Option<Quantity>,
+    status: String,
+    #[serde(default)]
+    grant: Option<ActionHash>,
+    #[serde(default)]
+    organization: Option<ActionHash>,
+    #[serde(default)]
+    organization_grant: Option<ActionHash>,
+    #[serde(default)]
+    status_reason: Option<String>,
+    #[serde(default)]
+    service_type_hash: Option<ActionHash>,
+    #[serde(default)]
+    service_type_approval: Option<ActionHash>,
+    #[serde(default)]
+    medium_of_exchange_hashes: Vec<ActionHash>,
+    #[serde(default)]
+    medium_of_exchange_approvals: Vec<ActionHash>,
+}
+holochain_serialized_bytes::holochain_serial!(FullOffer);
+
+/// A `Response` entry, with the stand-in's grant.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct ForgedResponse {
+    agreement: ActionHash,
+    accepted: bool,
+    note: String,
+    listing_grant: Option<ActionHash>,
+}
+holochain_serialized_bytes::holochain_serial!(ForgedResponse);
+
+#[derive(Debug, Deserialize)]
+struct Exchange {
+    status: String,
+}
+
+fn reason<T, E: std::fmt::Debug>(outcome: Result<T, E>) -> Result<T, String> {
+    outcome.map_err(|e| format!("{e:?}"))
+}
+
+fn refused<T: std::fmt::Debug>(outcome: &Result<T, String>, why: &str, what: &str) {
+    match outcome {
+        Ok(v) => panic!("{what}: expected a refusal naming \"{why}\", but it was accepted: {v:?}"),
+        Err(e) => assert!(e.contains(why), "{what}: refused, but not for \"{why}\". The error was: {e}"),
+    }
+}
+
+async fn user_of(conductor: &SweetConductor, cell: &SweetCell) -> ActionHash {
+    let links: Vec<Link> = conductor
+        .call(&cell.zome("users_organizations"), "get_agent_user", cell.agent_pubkey().clone())
+        .await;
+    links[0].target.clone().into_action_hash().unwrap()
+}
+
+async fn zome_index(conductor: &SweetConductor, mallory: &SweetCell, name: &str) -> u8 {
+    let names: Vec<String> = conductor.call(&mallory.zome("forge"), "integrity_zome_names", ()).await;
+    names.iter().position(|n| n == name).unwrap_or_else(|| panic!("{name} not in {names:?}")) as u8
+}
+
+async fn forge_entry<E: TryInto<SerializedBytes>>(
+    conductor: &SweetConductor,
+    mallory: &SweetCell,
+    zome: &str,
+    entry_index: u8,
+    entry: E,
+) -> Result<ActionHash, String>
+where
+    E::Error: std::fmt::Debug,
+{
+    let zome_index = zome_index(conductor, mallory, zome).await;
+    let bytes: SerializedBytes = entry.try_into().expect("serializes");
+    reason(
+        conductor
+            .call_fallible(
+                &mallory.zome("forge"),
+                "forge_entry",
+                json!({ "zome_index": zome_index, "entry_index": entry_index, "entry": bytes }),
+            )
+            .await,
+    )
+}
+
+async fn forge_update<E: TryInto<SerializedBytes>>(
+    conductor: &SweetConductor,
+    mallory: &SweetCell,
+    original: &ActionHash,
+    entry: E,
+) -> Result<ActionHash, String>
+where
+    E::Error: std::fmt::Debug,
+{
+    let bytes: SerializedBytes = entry.try_into().expect("serializes");
+    reason(
+        conductor
+            .call_fallible(&mallory.zome("forge"), "forge_update", json!({ "original_action_hash": original, "entry": bytes }))
+            .await,
+    )
+}
+
+async fn grant_for(conductor: &SweetConductor, cell: &SweetCell, role: &str, scope: Option<&ActionHash>) -> ActionHash {
+    let records: Vec<Record> = conductor
+        .call(&cell.zome("administration"), "get_agent_grants", cell.agent_pubkey().clone())
+        .await;
+    records
+        .into_iter()
+        .find(|r| {
+            let g: RoleGrant = r.entry().to_app_option().unwrap().expect("grant");
+            g.role == role && g.scope.as_ref() == scope
+        })
+        .unwrap_or_else(|| panic!("no {role} grant"))
+        .action_address()
+        .clone()
+}
+
+fn offer_of(record: &Record) -> FullOffer {
+    record.entry().to_app_option().unwrap().expect("an offer entry")
+}
+
+struct World {
+    conductors: SweetConductorBatch,
+    alice: SweetCell,
+    bob: SweetCell,
+    carol: SweetCell,
+    mallory: SweetCell,
+    org: ActionHash,
+    service_type: ActionHash,
+    fpf: ActionHash,
+    /// Bob's offer, posted for the organisation.
+    offer: ActionHash,
+}
+
+impl World {
+    async fn sync(&self) {
+        await_consistency_s(30, [&self.alice, &self.bob, &self.carol, &self.mallory]).await.unwrap();
+    }
+
+    async fn latest(&self, i: usize, cell: &SweetCell) -> Record {
+        let latest: Option<Record> = self.conductors[i]
+            .call(&cell.zome("offers"), "get_latest_offer_record", self.offer.clone())
+            .await;
+        latest.expect("the offer reads")
+    }
+}
+
+async fn world() -> World {
+    let (conductors, cells, mallory) = setup_agents_and_a_forger(3, true).await;
+    let (alice, bob, carol) = (cells[0].clone(), cells[1].clone(), cells[2].clone());
+    let all = [&alice, &bob, &carol, &mallory];
+    for (i, cell) in all.iter().enumerate() {
+        conductors[i]
+            .call::<_, Record>(&cell.zome("users_organizations"), "create_user", sample_user(format!("Agent {i}")))
+            .await;
+        if i == 0 {
+            claim_first_administrator_if_open(&conductors[0], cell).await;
+        }
+    }
+    await_consistency_s(30, all).await.unwrap();
+    let mut users = Vec::new();
+    for (i, cell) in all.iter().enumerate() {
+        users.push(user_of(&conductors[i], cell).await);
+    }
+    for user in &users {
+        accept_entity(&conductors[0], &alice, ENTITY_USERS, user.clone()).await;
+    }
+    await_consistency_s(30, all).await.unwrap();
+
+    let org: Record = conductors[1]
+        .call(&bob.zome("users_organizations"), "create_organization", sample_organization("Bob's"))
+        .await;
+    let org = org.action_address().clone();
+    await_consistency_s(30, all).await.unwrap();
+    accept_entity(&conductors[0], &alice, ENTITY_ORGANIZATIONS, org.clone()).await;
+    await_consistency_s(30, all).await.unwrap();
+    invite_and_accept(
+        (&conductors[1], &bob),
+        "users_organizations",
+        "invite_coordinator_to_organization",
+        json!({ "organization_original_action_hash": org, "user_original_action_hash": users[2] }),
+        (&conductors[2], &carol),
+        &all,
+    )
+    .await;
+
+    let service_type = a_service_type(&conductors[0], &alice, "Web Design").await;
+    let fpf = a_medium(&conductors[0], &alice, "PIF", "Free/Pay it Forward").await;
+    await_consistency_s(30, all).await.unwrap();
+
+    let mut input = sample_offer("Bob's org offer", service_type.clone(), fpf.clone());
+    input.organization = Some(org.clone());
+    let offer: Record = conductors[1].call(&bob.zome("offers"), "create_offer", input).await;
+    let offer = offer.action_address().clone();
+    await_consistency_s(30, all).await.unwrap();
+
+    World { conductors, alice, bob, carol, mallory, org, service_type, fpf, offer }
+}
+
+/// A listing posted for an organisation names it, with the poster's grant to post
+/// there, and the organisation's other coordinator changes it; a member outside it
+/// cannot.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_listing_posted_for_an_organisation_is_managed_by_its_coordinators() {
+    let w = world().await;
+
+    let posted = offer_of(&w.latest(0, &w.alice).await);
+    assert_eq!(posted.organization.as_ref(), Some(&w.org), "the entry names the organisation");
+    assert!(posted.organization_grant.is_some(), "with the poster's grant to post there");
+
+    let listed: Vec<Record> = w.conductors[0]
+        .call(&w.alice.zome("offers"), "get_organization_offers", w.org.clone())
+        .await;
+    assert_eq!(listed.len(), 1, "the organisation lists it");
+
+    // Carol, the second coordinator, edits Bob's listing: it is the organisation's.
+    let mut edited = sample_offer("Edited by Carol", w.service_type.clone(), w.fpf.clone()).offer;
+    edited.description = "Carol carries on".to_string();
+    let revision: Record = w.conductors[2]
+        .call(
+            &w.carol.zome("offers"),
+            "update_offer",
+            json!({
+                "original_action_hash": w.offer,
+                "previous_action_hash": w.offer,
+                "updated_offer": edited,
+                "service_type_hash": w.service_type,
+                "medium_of_exchange_hashes": [w.fpf],
+            }),
+        )
+        .await;
+    w.sync().await;
+    let latest = offer_of(&w.latest(0, &w.alice).await);
+    assert_eq!(latest.title, "Edited by Carol");
+    assert_eq!(latest.organization.as_ref(), Some(&w.org), "the organisation stays");
+
+    // Bob still posted it (#692): the creator is read from the chain root, so asking
+    // with Carol's revision names Bob, not Carol, the last editor.
+    let bob_links: Vec<Link> = w.conductors[1]
+        .call(&w.bob.zome("users_organizations"), "get_agent_user", w.bob.agent_pubkey().clone())
+        .await;
+    let bob_user = bob_links[0].target.clone().into_action_hash().unwrap();
+    let creator: Option<ActionHash> = w.conductors[0]
+        .call(&w.alice.zome("offers"), "get_offer_creator", revision.action_address().clone())
+        .await;
+    assert_eq!(creator, Some(bob_user), "a revision by Carol leaves Bob as the creator");
+
+    // Mallory, a member outside it, is refused, at the coordinator and past it.
+    let attempt = reason(
+        w.conductors[3]
+            .call_fallible::<_, Record>(
+                &w.mallory.zome("offers"),
+                "update_offer",
+                json!({
+                    "original_action_hash": w.offer,
+                    "previous_action_hash": w.offer,
+                    "updated_offer": sample_offer("Mallory's edit", w.service_type.clone(), w.fpf.clone()).offer,
+                    "service_type_hash": w.service_type,
+                    "medium_of_exchange_hashes": [w.fpf],
+                }),
+            )
+            .await,
+    );
+    assert!(
+        attempt.as_ref().is_err_and(|e| e.contains("Not the author")),
+        "Mallory may not edit the organisation's listing: {attempt:?}"
+    );
+    let latest_record = w.latest(3, &w.mallory).await;
+    let mut forged = offer_of(&latest_record);
+    forged.title = "Mallory's edit".into();
+    forged.grant = Some(grant_for(&w.conductors[3], &w.mallory, "member", None).await);
+    let past = forge_update(&w.conductors[3], &w.mallory, latest_record.action_address(), forged).await;
+    refused(&past, "Changing an offer is a role act", "Mallory editing the organisation's listing past the coordinator");
+}
+
+/// Past the coordinator: a member cannot post in an organisation's name, a listing's
+/// organisation never changes, and an organisation link must join the organisation the
+/// listing names.
+#[tokio::test(flavor = "multi_thread")]
+async fn posting_for_an_organisation_is_checked_past_the_coordinator() {
+    let w = world().await;
+    let template = offer_of(&w.latest(3, &w.mallory).await);
+    let member = grant_for(&w.conductors[3], &w.mallory, "member", None).await;
+
+    // Mallory's own listing, claiming Bob's organisation with her member grant.
+    let mut claim = template.clone();
+    claim.title = "In Bob's name".into();
+    claim.grant = Some(member.clone());
+    claim.organization_grant = Some(member.clone());
+    let forged = forge_entry(&w.conductors[3], &w.mallory, "offers_integrity", 0, claim).await;
+    refused(&forged, "Posting an offer for an organisation is a role act", "a member posting in an organisation's name");
+
+    // Her own personal listing, then an update moving it into the organisation.
+    let mine: Record = w.conductors[3]
+        .call(&w.mallory.zome("offers"), "create_offer", sample_offer("Mallory's", w.service_type.clone(), w.fpf.clone()))
+        .await;
+    w.sync().await;
+    let mut moved = offer_of(&mine);
+    moved.organization = Some(w.org.clone());
+    let moved = forge_update(&w.conductors[3], &w.mallory, mine.action_address(), moved).await;
+    refused(&moved, "organisation is set when it is posted and never changes", "moving a listing into an organisation");
+
+    // A link from the organisation to her personal listing.
+    let organization_offers = 5u8; // LinkTypes::OrganizationOffers in offers_integrity
+    let zome = zome_index(&w.conductors[3], &w.mallory, "offers_integrity").await;
+    let link = reason(
+        w.conductors[3]
+            .call_fallible::<_, ActionHash>(
+                &w.mallory.zome("forge"),
+                "forge_link",
+                json!({
+                    "base": AnyLinkableHash::from(w.org.clone()),
+                    "target": AnyLinkableHash::from(mine.action_address().clone()),
+                    "zome_index": zome,
+                    "link_type": organization_offers,
+                    "tag": Vec::<u8>::new(),
+                }),
+            )
+            .await,
+    );
+    refused(&link, "linked only to the organisation its entry names", "linking an organisation to a listing that does not name it");
+}
+
+/// An administrator holds PostForOrganisation for every organisation, so for them the
+/// only guard against posting "for" something that is not an organisation (a profile, a
+/// service type) is the rule that it is one. Mallory, made an administrator, names her
+/// own profile with her admin grant.
+/// **To make it go red:** drop the `OrganisationNotAnOriginal` check in
+/// `utils/src/listing_authority.rs` (the stewarding mutation legs do this).
+#[tokio::test(flavor = "multi_thread")]
+async fn an_administrator_cannot_post_for_something_that_is_not_an_organisation() {
+    let w = world().await;
+    let all = [&w.alice, &w.bob, &w.carol, &w.mallory];
+    let hers = user_of(&w.conductors[3], &w.mallory).await;
+    invite_administrator((&w.conductors[0], &w.alice), &hers, (&w.conductors[3], &w.mallory), &all).await;
+    w.sync().await;
+
+    let member = grant_for(&w.conductors[3], &w.mallory, "member", None).await;
+    let admin = grant_for(&w.conductors[3], &w.mallory, "admin", None).await;
+    let mut for_a_profile = offer_of(&w.latest(3, &w.mallory).await);
+    for_a_profile.grant = Some(member);
+    for_a_profile.organization = Some(hers);
+    for_a_profile.organization_grant = Some(admin);
+    for_a_profile.status = "Active".into();
+    for_a_profile.status_reason = None;
+    let forged = forge_entry(&w.conductors[3], &w.mallory, "offers_integrity", 0, for_a_profile).await;
+    refused(&forged, "must be the original record of an organisation", "an administrator posting for her own profile");
+}
+
+/// The app refuses a removal of someone else's listing without a reason before
+/// writing anything, so validation's own rule is checked here: Mallory, a
+/// coordinator of the organisation with the forge zome, writes the removal herself.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_removal_by_someone_else_needs_a_reason_past_the_coordinator() {
+    let w = world().await;
+    let all = [&w.alice, &w.bob, &w.carol, &w.mallory];
+    let mallory_user = user_of(&w.conductors[3], &w.mallory).await;
+    invite_and_accept(
+        (&w.conductors[1], &w.bob),
+        "users_organizations",
+        "invite_coordinator_to_organization",
+        json!({ "organization_original_action_hash": w.org, "user_original_action_hash": mallory_user }),
+        (&w.conductors[3], &w.mallory),
+        &all,
+    )
+    .await;
+    w.sync().await;
+
+    let latest = w.latest(3, &w.mallory).await;
+    let grant = grant_for(&w.conductors[3], &w.mallory, "org_coordinator", Some(&w.org)).await;
+
+    let mut unexplained = offer_of(&latest);
+    unexplained.status = "Removed".into();
+    unexplained.status_reason = None;
+    unexplained.grant = Some(grant.clone());
+    let forged = forge_update(&w.conductors[3], &w.mallory, latest.action_address(), unexplained).await;
+    refused(&forged, "someone else posted needs a reason", "a coordinator's own write removing a listing without a reason");
+
+    // The same write with a reason is accepted, so the refusal above is the reason rule.
+    let mut explained = offer_of(&latest);
+    explained.status = "Removed".into();
+    explained.status_reason = Some("Out of date".into());
+    explained.grant = Some(grant);
+    let written = forge_update(&w.conductors[3], &w.mallory, latest.action_address(), explained).await;
+    assert!(written.is_ok(), "a coordinator's own removal with a reason is accepted: {written:?}");
+}
+
+/// Removal and restore: a coordinator removes the organisation's listing with a reason;
+/// it leaves the organisation's list and the active list; its creator cannot undo a
+/// coordinator's removal; the coordinator restores it. Past the coordinator, a member
+/// cannot remove someone else's listing, and a removed listing takes no edit.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_coordinator_removes_and_restores_an_organisations_listing() {
+    let w = world().await;
+
+    let no_reason = reason(
+        w.conductors[2]
+            .call_fallible::<_, Record>(&w.carol.zome("offers"), "remove_offer", json!({ "original_action_hash": w.offer, "reason": null }))
+            .await,
+    );
+    refused(&no_reason, "needs a reason", "a coordinator removing someone else's listing without a reason");
+
+    // The app refuses that before writing anything; validation's own reason rule is
+    // checked past the coordinator in
+    // `a_removal_by_someone_else_needs_a_reason_past_the_coordinator`.
+
+    let removed: Record = w.conductors[2]
+        .call(&w.carol.zome("offers"), "remove_offer", json!({ "original_action_hash": w.offer, "reason": "Out of date" }))
+        .await;
+    assert_eq!(offer_of(&removed).status, "Removed");
+    w.sync().await;
+
+    let listed: Vec<Record> = w.conductors[0].call(&w.alice.zome("offers"), "get_organization_offers", w.org.clone()).await;
+    assert!(listed.is_empty(), "a removed listing leaves the organisation's list");
+    let active: Vec<Record> = w.conductors[0].call(&w.alice.zome("offers"), "get_active_offers", ()).await;
+    assert!(active.is_empty(), "and the active list");
+
+    // A removed listing takes no edit, even from its creator.
+    let latest = w.latest(3, &w.mallory).await;
+    let creator_edit = reason(
+        w.conductors[1]
+            .call_fallible::<_, Record>(
+                &w.bob.zome("offers"),
+                "update_offer",
+                json!({
+                    "original_action_hash": w.offer,
+                    "previous_action_hash": latest.action_address(),
+                    "updated_offer": sample_offer("Edited while removed", w.service_type.clone(), w.fpf.clone()).offer,
+                    "service_type_hash": w.service_type,
+                    "medium_of_exchange_hashes": [w.fpf],
+                }),
+            )
+            .await,
+    );
+    refused(&creator_edit, "restore it before changing it", "editing a removed listing");
+
+    // Bob, its creator, cannot undo Carol's removal.
+    let undo = reason(
+        w.conductors[1]
+            .call_fallible::<_, Record>(&w.bob.zome("offers"), "restore_offer", json!({ "original_action_hash": w.offer, "reason": "Mine" }))
+            .await,
+    );
+    refused(&undo, "restored only by someone who could remove it", "a creator undoing a coordinator's removal");
+
+    let restored: Record = w.conductors[2]
+        .call(&w.carol.zome("offers"), "restore_offer", json!({ "original_action_hash": w.offer, "reason": "Brought up to date" }))
+        .await;
+    assert_eq!(offer_of(&restored).status, "Active");
+    w.sync().await;
+
+    // Past the coordinator: Mallory removes Alice's personal listing with her member grant.
+    let alices: Record = w.conductors[0]
+        .call(&w.alice.zome("offers"), "create_offer", sample_offer("Alice's", w.service_type.clone(), w.fpf.clone()))
+        .await;
+    w.sync().await;
+    let mut removal = offer_of(&alices);
+    removal.status = "Removed".into();
+    removal.status_reason = Some("Because I can".into());
+    removal.grant = Some(grant_for(&w.conductors[3], &w.mallory, "member", None).await);
+    let forged = forge_update(&w.conductors[3], &w.mallory, alices.action_address(), removal).await;
+    refused(&forged, "Removing or restoring an offer someone else posted is a role act", "a member removing someone else's listing");
+}
+
+/// An organisation's people stand for its listing in an exchange: Mallory proposes to
+/// Bob, the poster; Carol, the other coordinator, accepts and marks the organisation's
+/// side done; the exchange completes. Past the coordinator, a member who is not
+/// standing for the listing cannot answer for it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_second_coordinator_carries_an_exchange_on_the_organisations_listing() {
+    let w = world().await;
+
+    let interest: Record = w.conductors[3]
+        .call(&w.mallory.zome("exchanges"), "create_interest", json!({ "listing": w.offer, "listing_type": "Offer" }))
+        .await;
+    w.sync().await;
+    let agreement: Record = w.conductors[3]
+        .call(
+            &w.mallory.zome("exchanges"),
+            "create_agreement",
+            json!({
+                "listing": w.offer,
+                "listing_type": "Offer",
+                "interest": interest.action_address(),
+                "primary": { "direction": "Provide", "resource_conforms_to": "Web design", "resource_kind": "Service", "quantity": { "value": "2", "unit": "h" } },
+                "reciprocal": { "direction": "Receive", "resource_conforms_to": "", "resource_kind": "Gift", "quantity": null },
+                "medium": "Free/Pay it Forward",
+                "medium_hash": w.fpf,
+                "terms": "Two hours, agreed by phone.",
+                "delivery_timeframe": { "Preset": "WithinTwoWeeks" }
+            }),
+        )
+        .await;
+    let agreement = agreement.action_address().clone();
+    w.sync().await;
+
+    // Past the coordinator: Mallory, the proposer, answers for the organisation with
+    // her member grant.
+    let forged = forge_entry(
+        &w.conductors[3],
+        &w.mallory,
+        "exchanges_integrity",
+        2, // EntryTypes::Response
+        ForgedResponse {
+            agreement: agreement.clone(),
+            accepted: true,
+            note: "Accepted for them".into(),
+            listing_grant: Some(grant_for(&w.conductors[3], &w.mallory, "member", None).await),
+        },
+    )
+    .await;
+    refused(&forged, "only the counterparty responds to an agreement", "a member answering for an organisation's listing");
+
+    // Carol accepts for the organisation, in Bob's place.
+    let _: Record = w.conductors[2]
+        .call(&w.carol.zome("exchanges"), "respond_to_agreement", json!({ "agreement": agreement, "accepted": true, "note": "Yes, for Bob's" }))
+        .await;
+    w.sync().await;
+    let _: Record = w.conductors[3].call(&w.mallory.zome("exchanges"), "complete_agreement", agreement.clone()).await;
+    let _: Record = w.conductors[2].call(&w.carol.zome("exchanges"), "complete_agreement", agreement.clone()).await;
+    w.sync().await;
+
+    let ex: Exchange = w.conductors[1].call(&w.bob.zome("exchanges"), "get_exchange", agreement.clone()).await;
+    assert_eq!(ex.status, "Complete", "the organisation's side was done by Carol, and counts");
+
+    // Bob cannot mark it done again: his side is already done.
+    let again = reason(w.conductors[1].call_fallible::<_, Record>(&w.bob.zome("exchanges"), "complete_agreement", agreement).await);
+    refused(&again, "your side has already marked this exchange done", "a second completion for the same side");
+}
+
+/// The rest of a listing's step 3 rules, past the coordinator: an organisation grant
+/// needs an organisation, the organisation is a real one, a listing cannot start
+/// removed, a status reason has a limit, and removing changes nothing but the status.
+/// **To make one go red:** remove its rule in `utils/src/listing_authority.rs` (the
+/// stewarding mutation legs do this).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_listings_organisation_and_status_are_checked_past_the_coordinator() {
+    let w = world().await;
+    let template = offer_of(&w.latest(3, &w.mallory).await);
+    let member = grant_for(&w.conductors[3], &w.mallory, "member", None).await;
+    let hers = user_of(&w.conductors[3], &w.mallory).await;
+    let mut fresh = template.clone();
+    fresh.grant = Some(member.clone());
+    fresh.organization = None;
+    fresh.organization_grant = None;
+    fresh.status = "Active".into();
+    fresh.status_reason = None;
+
+    let mut grant_alone = fresh.clone();
+    grant_alone.organization_grant = Some(member.clone());
+    let forged = forge_entry(&w.conductors[3], &w.mallory, "offers_integrity", 0, grant_alone).await;
+    refused(&forged, "organisation grant needs an organisation", "an organisation grant with no organisation");
+
+    let mut not_an_org = fresh.clone();
+    not_an_org.organization = Some(hers);
+    not_an_org.organization_grant = Some(member.clone());
+    let forged = forge_entry(&w.conductors[3], &w.mallory, "offers_integrity", 0, not_an_org).await;
+    refused(&forged, "must be the original record of an organisation", "a listing naming a profile as its organisation");
+
+    let mut born_removed = fresh.clone();
+    born_removed.status = "Removed".into();
+    born_removed.status_reason = Some("never live".into());
+    let forged = forge_entry(&w.conductors[3], &w.mallory, "offers_integrity", 0, born_removed).await;
+    refused(&forged, "cannot start removed", "a listing posted already removed");
+
+    let mut long_reason = fresh.clone();
+    long_reason.status_reason = Some("x".repeat(501));
+    let forged = forge_entry(&w.conductors[3], &w.mallory, "offers_integrity", 0, long_reason).await;
+    refused(&forged, "status reason cannot exceed 500 bytes", "a status reason over the limit");
+
+    // Her own listing: removing it may give a reason, but changes nothing else.
+    let mine: Record = w.conductors[3]
+        .call(&w.mallory.zome("offers"), "create_offer", sample_offer("Mallory's own", w.service_type.clone(), w.fpf.clone()))
+        .await;
+    w.sync().await;
+    let mut removed_and_renamed = offer_of(&mine);
+    removed_and_renamed.status = "Removed".into();
+    removed_and_renamed.title = "Renamed on the way out".into();
+    let forged = forge_update(&w.conductors[3], &w.mallory, mine.action_address(), removed_and_renamed).await;
+    refused(&forged, "changes its status and nothing else", "a removal that also renames the listing");
+}

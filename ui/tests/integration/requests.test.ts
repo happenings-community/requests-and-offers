@@ -269,7 +269,7 @@ describe('Requests Store-Service Integration', () => {
     expect(result.requests.length).toBeGreaterThanOrEqual(1);
   });
 
-  it('should delete a request and update store state', async () => {
+  it('should remove a request and update store state', async () => {
     const testEffect = pipe(
       createRequestsStore(),
       E.flatMap((store) =>
@@ -281,7 +281,7 @@ describe('Requests Store-Service Integration', () => {
             expect(store.requests.length).toBeGreaterThanOrEqual(1);
 
             // Delete the request
-            return store.deleteRequest(mockHash);
+            return store.removeRequest(mockHash);
           }),
           // Wait a bit for the delete operation to complete
           E.flatMap(() => E.sleep('10 millis')),
@@ -307,7 +307,7 @@ describe('Requests Store-Service Integration', () => {
     expect(result.error).toBe(null);
     expect(result.deleteCompleted).toBe(true);
     // Note: We don't assert the requests array length because in the mock environment,
-    // the deleteRequest service call doesn't actually affect the mock data that getAllRequests returns
+    // the removeRequest service call doesn't actually affect the mock data that getAllRequests returns
   });
 
   it('should handle cache operations correctly', async () => {

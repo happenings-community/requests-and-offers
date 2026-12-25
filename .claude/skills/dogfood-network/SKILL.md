@@ -12,7 +12,8 @@ The updater of an installed release never sees it, and its own version number ke
 
 - One test pre-release on `happenings-community/requests-and-offers-kangaroo-electron`, tagged `test-v<version>-dryrun-…`, with installers for Linux (AppImage, deb), macOS (arm64, x64) and Windows, and a `SHA256SUMS.txt`.
 - Its webhapp is the one built from the branch under test, and its sha256 is the one printed when it was packed.
-- Its network seed is a throwaway seed, `<version>-dogfood-<YYYY-MM-DD>` style, never the seed in the wrapper's `main` or `release`.
+- Its network seed is a throwaway seed, `<version>-dogfood-<YYYY-MM-DD>` style, new for each build, never the seed in the wrapper's `main` or `release`.
+- Its version is its own too, new for each build, so its data stays apart from the release's and from the previous build's.
 - The previous dogfood pre-release is gone: there is only ever one, and it is replaced at each new build.
 - When dogfooding is over, every test pre-release and every hosting release is deleted, so only real releases remain.
 
@@ -55,7 +56,7 @@ gh workflow run test-installers.yaml \
 ```
 
 The workflow refuses a seed that differs from the branch's `kangaroo.config.ts`, builds all four platforms, and publishes only if all four succeed (about seven minutes).
-Its tag ends in the first twelve hex characters of the webhapp's sha256, so a new webhapp makes a new pre-release: the old one is not updated, it is deleted once the new one is published and checked.
+Its tag carries the version and the first twelve hex characters of the webhapp's sha256, so each build makes a new pre-release: the old one is not updated, it is deleted once the new one is published and checked.
 
 Once it is published: check the five installers (two .dmg, the setup .exe, the .AppImage and the .deb) and `SHA256SUMS.txt` are there, attach the webhapp to the new pre-release, point its notes' `Webhapp:` line at that copy (with the branch and commit it was built from), check the attached copy's sha256, then delete the hosting release and the previous dogfood pre-release with `--cleanup-tag`.
 

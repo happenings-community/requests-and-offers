@@ -1,10 +1,9 @@
-import { Effect as E, pipe } from 'effect';
+import { Effect as E } from 'effect';
 import { HreaError } from '$lib/errors';
 import { HREA_CONTEXTS } from '$lib/errors/error-contexts';
 import type { UIRequest } from '$lib/types/ui';
 import { measureFor } from '$lib/services/mappers/agreement-commitment.mapper';
-import { decimalProblem, isZeroDecimal } from '$lib/utils/decimal';
-import { estimateLabel } from '$lib/utils/estimate';
+import { estimateLabel, hasEstimate } from '$lib/utils/estimate';
 import { timeframeLabel } from '$lib/utils/timeframe';
 import type { Agent, ResourceSpecification, Proposal, Intent } from '$lib/types/hrea';
 
@@ -33,7 +32,7 @@ import type { Agent, ResourceSpecification, Proposal, Intent } from '$lib/types/
 function estimateForHrea(
   hours: string | null | undefined
 ): { hasNumericalValue: number; hasUnit: string } | undefined {
-  if (hours == null || decimalProblem(hours) !== null || isZeroDecimal(hours)) return undefined;
+  if (!hasEstimate(hours)) return undefined;
   return measureFor(hours, 'hours');
 }
 
@@ -152,8 +151,7 @@ function createProposalNote(request: UIRequest, requesterAgent: Agent): string {
   lines.push(`Requested by: ${requesterAgent.name} (${requesterAgent.id})`);
 
   // Time and scheduling information
-  // The listing's estimate, printed as written (#525): zero is an estimate too.
-  if (request.time_estimate_hours != null) {
+  if (hasEstimate(request.time_estimate_hours)) {
     lines.push(`Estimated time: ${estimateLabel(request.time_estimate_hours)}`);
   }
 

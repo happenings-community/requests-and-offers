@@ -15,7 +15,7 @@ Key properties:
 - The progenitor pubkey is fixed at DNA install time (in `workdir/happ.yaml` and at test setup via `rolesSettings`).
 - Auto-registration happens inside `create_user` via a cross-zome call to `add_administrator` in the `administration` coordinator.
 - In **production** (progenitor key configured): ONLY the progenitor is auto-registered. Any user who creates a profile before the progenitor receives standard pending status — they are NOT made admin.
-- In **dev mode** (no `progenitor_pubkey` set): the first user to call `create_user` becomes admin automatically as a convenience bootstrap.
+- In **dev mode** (no `progenitor_pubkey` set): `create_user` makes nobody administrator; the first administrator claims the seat with `users_organizations::claim_first_administrator` (the "I am creating this network" box on the profile form), allowed only while no administrator is visible.
 - The progenitor still receives "pending" status like any other user after `create_user`.
 - The progenitor's admin grant can be revoked by another administrator like any other. That removes it from the app's reading of who administers; it does not stop the progenitor key signing a fresh root, which validation accepts. On a keyed network the key is the last word, which is why it is kept offline (`MEMBRANE_MANAGEMENT_OFF_DHT.md`).
 
@@ -34,7 +34,7 @@ pub fn is_progenitor(_: ()) -> ExternResult<bool>
 
 ### Administrator Registration
 
-The first administrator is registered automatically when the progenitor calls `create_user` (production mode). In dev mode (no progenitor key configured), the first user to call `create_user` is registered instead. Subsequent administrators are added explicitly via `add_administrator` (which requires an existing administrator or the progenitor to call it).
+The first administrator is registered automatically when the progenitor calls `create_user` (production mode). In dev mode (no progenitor key configured), nobody is registered by `create_user`: the first administrator claims the seat with `users_organizations::claim_first_administrator`, refused once an administrator is visible (#600). Subsequent administrators are added explicitly via `add_administrator` (which requires an existing administrator or the progenitor to call it).
 
 ## Technical Implementation
 
@@ -119,7 +119,7 @@ pub fn is_there_an_administrator(_: ()) -> ExternResult<bool>
 ```
 
 - Whether any agent holds a live network administrator grant, read from the grants
-- `create_user` asks it before offering the first user the root on a network with no progenitor key, so it and `add_administrator` decide "first" from the same source
+- `can_claim_first_administrator` and `claim_first_administrator` ask it on a network with no progenitor key, so they and `add_administrator` decide "first" from the same source
 
 ##### `get_live_administrator_agents`
 
@@ -341,15 +341,15 @@ Grants and revocations are records: never updated, never deleted. The only way t
 
 ### Reading authority
 
-`can(agent, ability, scope)` returns the agent's live grant that covers the ability, or none: it reads the holder's `AgentGrants` index, leaves out any grant that has been revoked, and checks `grant_covers`. Coordinators call `require` before a write and put the grant on the record; integrity checks the record with `check_act`, which reloads the grant and confirms its holder is the author and its role covers the ability.
+`can(agent, ability, scope)` returns the agent's live grant that covers the ability, or none: it reads the holder's `AgentGrants` index, leaves out any grant that has been revoked or whose record it cannot fetch, and checks `grant_covers`. Coordinators call `require` before a write and put the grant on the record; integrity checks the record with `check_act`, which reloads the grant and confirms its holder is the author and its role covers the ability.
 
 **Revocation is checked on the read side only, and it is a record, not a wall.** Validation can prove a grant exists; it cannot prove that no revocation names it. So a record written while a grant was live stays valid after the grant is revoked, and a holder whose grant has been revoked can still, with a modified client, write records that pass validation. `can` leaves out a grant that has itself been revoked, which is what an honest client asks before every gated write. It does not ask whether the grant *beneath* a grant was revoked: what a holder gave while they held a role stands when they lose it (removing a role never undoes past acts), and by the same reading a grant they write afterwards with a modified client, resting on their revoked one, is valid and is returned once they index it. A revocation records who was removed, by whom and when, for every honest reader and for the people who run the network; it does not stop a modified client. The case `a_removed_administrator_with_a_modified_client` shows the limit, so it is seen and not discovered.
 
-The remedy for a removed holder who goes on acting is with people, not with this zome: the graduated response of the stewarding module, where removal needs a second signature, and the founder's key as the last resort (alpha 3).
+The remedy for a removed holder who goes on acting is with people, not with this zome: the graduated response of the stewarding module, where removal needs a second signature, and the founder's key as the last resort (beta 1).
 
-A record `can` needs and cannot fetch is an error, not a refusal: the caller hears that the question could not be answered. The same holds for `is_there_an_administrator`, and so for `create_user` on a network with no key: a newcomer whose node can see an admin grant's index link and not yet the grant itself is told to try again, where the roster count it replaces fetched nothing. `get_live_administrator_agents` reads the same way, so a `send_role_message` to the administrators fails in the same window, where the roster read it replaces fetched only links.
+A grant record `can` cannot fetch counts as not held: `can` answers from the agent's grants it can read, and `get_agent_grants` leaves the record out. An `AgentGrants` link only validates once its grant does, so such a grant is valid and simply out of this node's reach; leaving it out can only find fewer powers, never more. Before #646 one such record failed every check the agent made, and the interface read that as having no profile. The readers that revoke or decide whether to write a grant still treat it as an error, not a refusal, so the caller hears that the question could not be answered: `revoke_all` (and so suspension), `grant_role`, the last-administrator count, `issue_member_grants`, and the two granting decisions, the authority a new grant rests on and whether `add_administrator` writes an admin grant (`can_local_strict`). Adding an organisation coordinator asks the lenient `can` whether the member already coordinates, then calls `grant_role`, whose own refusing read errors rather than write a second grant. Counting administrators refuses in the same way: `is_there_an_administrator` does, and so do `can_claim_first_administrator` and `claim_first_administrator` on a network with no key: a newcomer whose node can see an admin grant's index link and not yet the grant itself is told to try again, where the roster count it replaces fetched nothing. `get_live_administrator_agents` reads the same way, so a `send_role_message` to the administrators fails in the same window, where the roster read it replaces fetched only links.
 
-**Not closed here, and open for alpha 3** (they matter on a network with a progenitor key; without one a modified client can write itself a root and needs none of them):
+**Not closed here, and open for beta 1** (they matter on a network with a progenitor key; without one a modified client can write itself a root and needs none of them):
 
 - **A revocation is believed whoever wrote it.** `can` treats any valid `GrantRevocations` link as a revocation, and a revocation is valid whenever its author holds a grant record that could have given the role, live or not. So an administrator who has been removed can still, with a modified client, revoke another administrator's grant. Two administrators who each claim to have removed the other first cannot be ordered from the records alone; it needs a rule for who may remove whom (a second signature, or the founder's key as arbiter).
 - **Status and acceptance are read from their links,** not from the grants: `check_if_entity_is_accepted` and the status readers follow `AcceptedEntity` and `EntityStatus`, so a status change forged by a removed administrator is honoured on read until those readers ask whether the grant on the status stood.

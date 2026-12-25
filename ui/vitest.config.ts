@@ -3,7 +3,8 @@ import { svelte } from '@sveltejs/vite-plugin-svelte';
 import type { PluginOption } from 'vite';
 
 export default defineConfig({
-  plugins: [svelte({ hot: false })] as PluginOption[],
+  // vite-plugin-svelte 7 removed the `hot` option; `compilerOptions.hmr` replaces it.
+  plugins: [svelte({ compilerOptions: { hmr: false } })] as PluginOption[],
   test: {
     environment: 'jsdom',
     globals: true,

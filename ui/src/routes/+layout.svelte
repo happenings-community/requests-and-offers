@@ -1,6 +1,6 @@
 <script lang="ts">
   import '../app.postcss';
-  import { onMount } from 'svelte';
+  import { onDestroy, onMount } from 'svelte';
   import type { Snippet } from 'svelte';
   import type { AgentPubKey } from '@holochain/client';
   import usersStore from '$lib/stores/users.store.svelte';
@@ -37,6 +37,7 @@
   import { page } from '$app/state';
   import MenuDrawer from '$lib/components/shared/drawers/MenuDrawer.svelte';
   import hreaStore from '$lib/stores/hrea.store.svelte';
+  import { initializeCoordination } from '$lib/stores/store-coordination';
   import { useBackgroundAdminCheck } from '$lib/composables/connection/useBackgroundAdminCheck.svelte';
   import NavBar from '$lib/components/shared/NavBar.svelte';
   import { setConnectionStatusContext } from '$lib/context/connection-status.context.svelte';
@@ -61,6 +62,13 @@
   };
 
   const { children } = $props() as Props;
+
+  // Every cross-domain store reaction is routed from one module (store-coordination.ts).
+  // It initialises at the top level of this script, which runs before any child component
+  // initialises, so a child that emits synchronously in its own `$effect` or `onMount` is
+  // routed. (A `$effect` here would run after every child's effects and miss those emits.)
+  // The disposer runs when the root layout is torn down.
+  onDestroy(initializeCoordination());
 
   // Background admin status checking
   const backgroundAdminCheck = useBackgroundAdminCheck();

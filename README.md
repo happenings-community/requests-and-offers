@@ -9,7 +9,7 @@
 [![License: CAL-1.0](https://img.shields.io/badge/license-CAL--1.0-green)](LICENSE.md)
 [![Holochain](https://img.shields.io/badge/Holochain-0.7.0-1D9BF0)](https://www.holochain.org/)
 [![hREA](https://img.shields.io/badge/hREA-happ--0.5.0--beta.1-orange)](https://github.com/h-REA/hREA/releases/tag/happ-0.5.0-beta.1)
-[![Valueflows](https://img.shields.io/badge/Valueflows-vf--graphql%200.9.1--alpha.6-orange)](https://www.valueflo.ws/)
+[![Valueflows](https://img.shields.io/badge/Valueflows-1.0-orange)](https://www.valueflo.ws/)
 [![SvelteKit](https://img.shields.io/badge/UI-SvelteKit%202%20%2B%20Svelte%205-FF3E00)](https://svelte.dev/)
 [![Effect](https://img.shields.io/badge/Effect--TS-3-black)](https://effect.website/)
 [![Ask DeepWiki](https://img.shields.io/badge/DeepWiki-Ask-blue)](https://deepwiki.com/happenings-community/requests-and-offers)
@@ -160,13 +160,13 @@ See [Architecture Overview](documentation/architecture.md) for detailed system d
 
 ## 🗺️ Where the Project Stands
 
-The bulletin board MVP is done, and the 0.6.0 alphas build the exchange process on top of it.
+The simplified MVP is done, and the 0.6.0 alphas build the exchange process on top of it.
 The code on `dev` is **0.6.0-alpha.2**: Holochain 0.7 and hREA `happ-0.5.0-beta.1`, on a new, empty network, because the DNA changed and alpha 1 data does not carry over ([notice to testers](documentation/releases/v0.6.0-alpha.2-network-reset.md)).
 [CHANGELOG.md](CHANGELOG.md) records each change as it lands, and [status.md](documentation/status.md) holds the measured counts.
 
 ### Shipped
 
-- **Bulletin Board**: Requests and offers, each with one approved service type, a typed timeframe, and an optional estimate in hours and amount
+- **Listings**: Requests and offers, each with one approved service type, a typed timeframe, and an optional estimate in hours and amount
 - **Members and Organizations**: Profiles, organizations, and an administration that reviews applications with reasons
 - **Roles as grants**: Administrator and member roles are `RoleGrant` entries the network validates
 - **Search & Browse**: Find requests and offers by title or description, and browse them by service type
@@ -175,12 +175,13 @@ The code on `dev` is **0.6.0-alpha.2**: Holochain 0.7 and hREA `happ-0.5.0-beta.
 
 ### Known gaps
 
-Alpha 2 runs without a progenitor key, so the first profile on a new network becomes its admin, and a member running a modified client can still give itself a role.
+Alpha 2's release network carries a progenitor key, held by a steward node, so validation refuses any root administrator grant that key did not sign (#600).
+A test build with no key gives the administrator seat only to the person who ticks "I am creating this network" on their profile, and there a member running a modified client can still give itself a role.
 The CHANGELOG's *Known gaps* and [validation.md](documentation/architecture/validation.md) list every limit and the work that closes it.
 
 ### Next
 
-- **0.6.0-alpha.3, Membrane & Stewarding**: Creating and joining a network with the creator's key bound as progenitor ([#95](https://github.com/happenings-community/requests-and-offers/issues/95)), onboarding, and stewarding
+- **0.6.0-beta.1, Onboarding, Stewarding & Scale**: Creating and joining a network with the creator's key bound as progenitor ([#95](https://github.com/happenings-community/requests-and-offers/issues/95)), onboarding, and stewarding
 - **0.6.0, Stabilization**: Breaking-version migration, so data survives a DNA upgrade ([#144](https://github.com/happenings-community/requests-and-offers/issues/144))
 - **0.7.0**: Holo hosting, reputation built from exchange reviews, chat attachments, and an admin inbox with an audit trail
 - **Later**: Algorithmic request and offer matching

@@ -7,7 +7,8 @@ use utils::{
 };
 
 use crate::grants::{
-  authority_for, can_local, refuse_to_leave_no_administrator, require, revoke_all, write_grant,
+  authority_for, can_local, can_local_strict, refuse_to_leave_no_administrator, require,
+  revoke_all, write_grant,
 };
 
 /// Returns `true` if the calling agent is the network progenitor.
@@ -24,8 +25,9 @@ pub fn is_progenitor(_: ()) -> ExternResult<bool> {
 /// Every administrator holds an `admin` grant. The caller's authority
 /// for it is settled by [`authority_for`]: their own admin grant, or, for the first
 /// administrators, the progenitor's signature over the grant, which is open to the
-/// progenitor key and, where no key is configured, to the first user while no agent
-/// holds a live admin grant. Anyone else gets `Err(AdministrationError::Unauthorized)`
+/// progenitor key and, where no key is configured, to any caller while no agent
+/// holds a live admin grant (which the app reaches only through
+/// `users_organizations::claim_first_administrator`, #600). Anyone else gets `Err(AdministrationError::Unauthorized)`
 /// when there is a grant to write; when every key already holds one, nothing is written
 /// and any caller gets `Ok(true)`.
 ///
@@ -44,7 +46,7 @@ pub fn add_administrator(input: EntityActionHashAgents) -> ExternResult<bool> {
   let path = Path::from(format!("{}.administrators", input.entity));
   let mut first_grant = None;
   for agent_pubkey in input.agent_pubkeys.clone() {
-    if can_local(&agent_pubkey, &Ability::Administer, &None)?.is_some() {
+    if can_local_strict(&agent_pubkey, &Ability::Administer, &None)?.is_some() {
       continue;
     }
     let authority = authority_for(Role::Admin, &None, &agent_pubkey)?;

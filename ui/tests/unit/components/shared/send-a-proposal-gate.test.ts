@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
-// #349 review: Send a proposal is a member act. The zome refuses a proposal from
+// #349 review: Create a proposal is a member act. The zome refuses a proposal from
 // anyone who is not an accepted member, so an owner who has been suspended but
 // still has listings must not be offered the link. Both places an owner sees who
 // is interested gate it on the composable's `canAct`. The suite does not mount
@@ -27,18 +27,19 @@ const cases = [
   ['the listing page', 'src/lib/components/exchanges/ListingInterest.svelte']
 ] as const;
 
-describe('Send a proposal is offered only to a member who may act (#349 review)', () => {
+describe('Create a proposal is offered only to a member who may act (#349 review)', () => {
   for (const [where, path] of cases) {
-    it(`on ${where}, every Send a proposal to an interested member sits inside a canAct guard`, () => {
+    it(`on ${where}, every Create a proposal to an interested member sits inside a canAct guard`, () => {
       const source = read(path);
       const markup = source.slice(source.indexOf('</script>'));
-      const links = [...markup.matchAll(/Send a proposal/g)].map((m) => m.index!);
+      // The button's words come from the one string, so the links are found by it.
+      const links = [...markup.matchAll(/S\.listing\.makeProposal/g)].map((m) => m.index!);
       expect(links.length).toBeGreaterThan(0);
       for (const at of links) {
         const guards = openGuards(markup, at);
         expect(
           guards.some((g) => /\bcanAct\b/.test(g)),
-          `"Send a proposal" at offset ${at} in ${path} is guarded by [${guards.join(' | ')}], none of which checks canAct`
+          `"Create a proposal" at offset ${at} in ${path} is guarded by [${guards.join(' | ')}], none of which checks canAct`
         ).toBe(true);
       }
     });

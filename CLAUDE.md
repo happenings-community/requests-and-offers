@@ -52,7 +52,8 @@ Three rules worth holding when touching the pipeline. Change any `package.json` 
 
 ## Architecture Overview
 
-**Holochain hApp** with **SvelteKit frontend** using a **7-layer Effect-TS architecture**. Peer-to-peer bulletin board for requests and offers.
+**Holochain hApp** with **SvelteKit frontend** using a **7-layer Effect-TS architecture**. Peer-to-peer mutual aid app for requests and offers.
+R&O is a mutual aid app, and the term "bulletin board" is retired (Soushi, 25 November 2026): do not use it in code, docs, commits or PRs.
 
 ### 7-Layer Pattern
 1. **Service** - Effect-native services with `Context.Tag` dependency injection
@@ -185,6 +186,7 @@ All 9 domains follow the 7-layer pattern. Use **Service Types** as the reference
 - **msgpack encoding**: `createUIEntityFromRecord` uses `@msgpack/msgpack` `decode()` — mock records must use `encode()` for entry fields
 - **Module-level mocks**: `administrationStore` is imported at module level in several stores — `vi.mock()` it BEFORE importing the store under test
 - **Promise-based mocks**: Mock `callZome` with `mockResolvedValue`/`mockRejectedValue` (it's Promise-based, not Effect)
+- **Plain data across effect boundaries**: desktop zome calls cross Electron IPC, which cannot clone a `$state` proxy ("An object could not be cloned", #621); web and e2e never see it. Every payload goes through `toZomePayload` (`ui/src/lib/utils/zome-payload.ts`) at the raw client, pinned by INV9 in `tests/unit/seam/invariants.test.ts`; never hand a raw client or a new boundary a reactive value, and test one with `structuredClone`. Invariant 9 in `documentation/architecture/frontend-refactoring/00-unified-refactoring-design.md`
 - **Path aliases**: `$lib` → `src/lib`, `@` → `src` (configured in `ui/vitest.config.ts`)
 - **hREA service tests**: Need module mocks for `@valueflows/vf-graphql-holochain` and `@apollo/client/link/schema`
 - **Sweettest**: run tests the way CI does, one case per process (`cargo test ... --test <target> -- --exact <case>`). The `bun run test:sweettest*` scripts run one case at a time, which is fine for a quick check. A bare `cargo test` at default parallelism fails on setup timeouts that are not bugs, and a setup failure locally (app install, database timeout, conductor start) is environment, not a result: re-run that case alone before concluding. `cargo test` also does **not** repack the DNA, so run `bun run build:happ` after any zome change or you are testing the previous wasm.

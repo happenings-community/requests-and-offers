@@ -80,7 +80,6 @@ export type OffersStore = {
   deleteOffer: (offerHash: ActionHash) => E.Effect<void, OfferError>;
   archiveOffer: (offerHash: ActionHash) => E.Effect<void, OfferError>;
   getMyListings: (userHash: ActionHash) => E.Effect<UIOffer[], OfferError>;
-  getOffersByTag: (tag: string) => E.Effect<UIOffer[], OfferError>;
   hasActiveOffers: () => E.Effect<boolean, OfferError>;
   invalidateCache: () => void;
 };
@@ -804,36 +803,6 @@ export const createOffersStore = (): E.Effect<
         )
       )(setters);
 
-    const getOffersByTag = (tag: string): E.Effect<UIOffer[], OfferError> =>
-      offerEntityFetcher(
-        () =>
-          pipe(
-            offersService.getOffersByTag(tag),
-            E.flatMap((records) =>
-              E.all(records.map((record) => createEnhancedUIOffer(record, offersService)))
-            ),
-            E.tap((uiOffers) =>
-              E.sync(() => {
-                uiOffers.forEach((uiOffer) => {
-                  const offerHash = uiOffer.original_action_hash;
-                  if (offerHash) {
-                    E.runSync(cache.set(offerHash.toString(), uiOffer));
-                    syncCacheToState(uiOffer, 'add');
-                  }
-                });
-              })
-            ),
-            E.catchAll((error) =>
-              E.fail(OfferError.fromError(error, OFFER_CONTEXTS.GET_OFFERS_BY_TAG))
-            )
-          ),
-        {
-          targetArray: offers,
-          errorContext: OFFER_CONTEXTS.GET_OFFERS_BY_TAG,
-          setters
-        }
-      );
-
     const hasActiveOffers = (): E.Effect<boolean, OfferError> =>
       pipe(
         getActiveOffers(),
@@ -883,7 +852,6 @@ export const createOffersStore = (): E.Effect<
       updateOffer,
       deleteOffer,
       archiveOffer,
-      getOffersByTag,
       hasActiveOffers,
       invalidateCache
     };

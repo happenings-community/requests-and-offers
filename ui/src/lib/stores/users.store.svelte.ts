@@ -1,6 +1,9 @@
 import type { ActionHash, AgentPubKey, Link } from '@holochain/client';
 import { UsersServiceTag, UsersServiceLive } from '$lib/services/zomes/users.service';
-import { AdministrationServiceLive } from '$lib/services/zomes/administration.service';
+import {
+  AdministrationServiceTag,
+  AdministrationServiceLive
+} from '$lib/services/zomes/administration.service';
 import {
   CacheServiceTag,
   CacheServiceLive,
@@ -16,7 +19,7 @@ import { Effect as E, pipe } from 'effect';
 import type { UIUser, UIStatus } from '$lib/types/ui';
 import type { UserInDHT } from '$lib/schemas/users.schemas';
 import { AdministrationEntity } from '$lib/types/holochain';
-import administrationStore from '$lib/stores/administration.store.svelte';
+import { readLatestStatusForEntity } from '$lib/utils/latest-status';
 import { CACHE_EXPIRY } from '$lib/utils/constants';
 
 // Import standardized store helpers
@@ -73,11 +76,24 @@ export type UsersStore = {
   readonly error: string | null;
   readonly cache: EntityCacheService<UIUser>;
 
-  createUser: (input: UserInDHT) => E.Effect<UIUser, UserError>;
+  /**
+   * Creates the agent's profile. With `claimFirstAdministrator`, then claims the first
+   * administrator seat of a network with no progenitor key (#600); a refused claim leaves the
+   * profile in place and sets `firstAdministratorClaimRefused`.
+   */
+  createUser: (
+    input: UserInDHT,
+    options?: { claimFirstAdministrator?: boolean }
+  ) => E.Effect<UIUser, UserError>;
+  /** True when the last `createUser` asked for the seat and the network refused it. */
+  readonly firstAdministratorClaimRefused: boolean;
   getLatestUser: (originalActionHash: ActionHash) => E.Effect<UIUser | null, UserError>;
   getUserByActionHash: (actionHash: ActionHash) => E.Effect<UIUser | null, UserError>;
   setCurrentUser: (user: UIUser) => E.Effect<void, UserError>;
   refreshCurrentUser: () => E.Effect<UIUser | null, UserError>;
+  /** True on a network with no progenitor key where no administrator is visible yet. */
+  canClaimFirstAdministrator: () => E.Effect<boolean, UserError>;
+
   updateCurrentUser: (input: UserInDHT) => E.Effect<UIUser | null, UserError>;
   getAcceptedUsers: () => E.Effect<UIUser[], UserError>;
   getUserStatusLink: (userHash: ActionHash) => E.Effect<Link | null, UserError>;
@@ -138,10 +154,15 @@ const createUIUser = createUIEntityFromRecord<UserInDHT, UIUser>(
 export const createUsersStore = (): E.Effect<
   UsersStore,
   never,
-  UsersServiceTag | CacheServiceTag | HolochainClientServiceTag
+  UsersServiceTag | CacheServiceTag | HolochainClientServiceTag | AdministrationServiceTag
 > =>
   E.gen(function* () {
     const usersService = yield* UsersServiceTag;
+    // A member's status is read through the administration service, not the administration
+    // store: administration depends on users, never the reverse (Phase 1, PR 1.6).
+    const administrationService = yield* AdministrationServiceTag;
+    const getLatestStatusForEntity = (hash: ActionHash, entityType: AdministrationEntity) =>
+      readLatestStatusForEntity(administrationService, hash, entityType);
     const holochainClient = yield* HolochainClientServiceTag;
     const cacheService = yield* CacheServiceTag;
 
@@ -200,7 +221,32 @@ export const createUsersStore = (): E.Effect<
 
     // ===== CORE CRUD OPERATIONS =====
 
-    const createUser = (input: UserInDHT): E.Effect<UIUser, UserError> =>
+    let firstAdministratorClaimRefused = $state(false);
+
+    // A refused claim is said, never thrown: the profile it follows exists either way.
+    const claimSeatIfAsked = (
+      user: UIUser,
+      options?: { claimFirstAdministrator?: boolean }
+    ): E.Effect<UIUser, never> => {
+      firstAdministratorClaimRefused = false;
+      if (!options?.claimFirstAdministrator) return E.succeed(user);
+      return pipe(
+        usersService.claimFirstAdministrator(),
+        E.map(() => user),
+        E.catchAll((error) =>
+          E.sync(() => {
+            console.warn('Claiming the first administrator seat failed:', error);
+            firstAdministratorClaimRefused = true;
+            return user;
+          })
+        )
+      );
+    };
+
+    const createUser = (
+      input: UserInDHT,
+      options?: { claimFirstAdministrator?: boolean }
+    ): E.Effect<UIUser, UserError> =>
       withLoadingState(() =>
         pipe(
           usersService.createUser(input),
@@ -217,7 +263,8 @@ export const createUsersStore = (): E.Effect<
 
             throw new Error('Failed to create UI user');
           }),
-          E.catchAll((error) => E.fail(UserError.fromError(error, USER_CONTEXTS.CREATE_USER)))
+          E.catchAll((error) => E.fail(UserError.fromError(error, USER_CONTEXTS.CREATE_USER))),
+          E.flatMap((user) => claimSeatIfAsked(user, options))
         )
       )(setters);
 
@@ -229,10 +276,7 @@ export const createUsersStore = (): E.Effect<
             if (!record) return E.succeed(null);
 
             return pipe(
-              administrationStore.getLatestStatusForEntity(
-                originalActionHash,
-                AdministrationEntity.Users
-              ),
+              getLatestStatusForEntity(originalActionHash, AdministrationEntity.Users),
               E.map((status) => {
                 const user = createUIUser(record, { status: status || undefined });
                 if (user) {
@@ -362,11 +406,7 @@ export const createUsersStore = (): E.Effect<
                         console.log('🔍 [refreshCurrentUser] Found user record, fetching status');
 
                         return pipe(
-                          administrationStore.getLatestStatusForEntity(
-                            links[0].target,
-                            AdministrationEntity.Users
-                          ),
-                          E.provide(AdministrationServiceLive),
+                          getLatestStatusForEntity(links[0].target, AdministrationEntity.Users),
                           E.provide(CacheServiceLive),
                           E.provide(HolochainClientServiceLive),
                           E.map((status) => {
@@ -506,10 +546,7 @@ export const createUsersStore = (): E.Effect<
                     E.flatMap((user) => {
                       if (!user) return E.succeed(null);
                       return pipe(
-                        administrationStore.getLatestStatusForEntity(
-                          link.target,
-                          AdministrationEntity.Users
-                        ),
+                        getLatestStatusForEntity(link.target, AdministrationEntity.Users),
                         E.map((status) => ({ ...user, status: status || undefined }) as UIUser)
                       );
                     })
@@ -599,6 +636,11 @@ export const createUsersStore = (): E.Effect<
         catch: (error) => UserError.fromError(error, USER_CONTEXTS.GET_NETWORK_PEERS)
       });
 
+    // ===== FIRST ADMINISTRATOR (#600) =====
+
+    const canClaimFirstAdministrator = (): E.Effect<boolean, UserError> =>
+      usersService.canClaimFirstAdministrator();
+
     // ===== STORE INTERFACE =====
 
     return {
@@ -617,12 +659,16 @@ export const createUsersStore = (): E.Effect<
       get cache() {
         return cache;
       },
+      get firstAdministratorClaimRefused() {
+        return firstAdministratorClaimRefused;
+      },
 
       createUser,
       getLatestUser,
       getUserByActionHash,
       setCurrentUser,
       refreshCurrentUser,
+      canClaimFirstAdministrator,
       updateCurrentUser,
       getAcceptedUsers,
       getUserStatusLink,
@@ -642,6 +688,7 @@ export const createUsersStore = (): E.Effect<
 const usersStore: UsersStore = pipe(
   createUsersStore(),
   E.provide(UsersServiceLive),
+  E.provide(AdministrationServiceLive),
   E.provide(CacheServiceLive),
   E.provide(HolochainClientServiceLive),
   E.runSync

@@ -200,7 +200,7 @@ The fold is idempotent for repeated copies of one event, since a send fans out o
 
 ### 6.6. Known limits of cases in alpha 2
 
-None of these lets anybody read or write what they should not. They are about how a case behaves, and are recorded here so that nobody relies on behaviour cases do not have. #483 tracks them for alpha 3.
+None of these lets anybody read or write what they should not. They are about how a case behaves, and are recorded here so that nobody relies on behaviour cases do not have. #483 tracks them for beta 1.
 
 - **Readers do not share an event order.** Each reader orders a case by the timestamps of its own copies, and a send writes a separate copy, with its own timestamp, for every recipient agent. So two holders acting within moments of each other can be folded in a different order by different readers, and reach different states; and a holder with a wrong clock can put a `Complete` before a `Reopen` that followed it.
 - **The latest hand-over offer wins.** A second offer replaces the first, and an accept of the earlier one is then ignored without a trace.
@@ -283,7 +283,7 @@ Whether a network has messaging is read from the DNA: it does when `messaging_in
 | `unread-count.ts` | the number of conversations with something unopened (and `unreadCountLabel`, what a screen reader is told it counts) | the nav bar and the menu drawer | no badge |
 | `share-listing.ts` | `ShareListing`: send the listing just published into the conversation, and go back to it | `AfterPublish` on the publish pages | only the page's own links |
 | `back-to-chat.ts` | "Back to your conversation with …" and its address | an exchange page reached from a conversation | the page's own Back |
-| `first-contact.ts` | the notice before a member's first proposal | `ListingInterest`, before Make a proposal | a plain link |
+| `first-contact.ts` | the notice before a member's first proposal | `ListingInterest`, before Create a proposal | a plain link |
 
 The root layout is the one place that sees both sides, so it plugs each one in, except where the DNA has been read and has no messaging (until then they are plugged in, so a page that renders early still offers them). A page that asks gets nothing back otherwise, and shows what it owns itself. The rule this keeps: the import walk from any page that is not messaging stops at `extensions/`, a folder that belongs to no feature.
 

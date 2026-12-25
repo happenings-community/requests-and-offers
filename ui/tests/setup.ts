@@ -8,11 +8,15 @@ vi.mock('.svelte', () => {
 });
 
 // Mock any browser/DOM APIs that might be missing in the test environment
-global.ResizeObserver = vi.fn().mockImplementation(() => ({
-  observe: vi.fn(),
-  unobserve: vi.fn(),
-  disconnect: vi.fn()
-}));
+// A `function`, not an arrow: callers write `new ResizeObserver(...)`, and Vitest 4 constructs
+// the mock's implementation, which an arrow function cannot be.
+global.ResizeObserver = vi.fn().mockImplementation(function () {
+  return {
+    observe: vi.fn(),
+    unobserve: vi.fn(),
+    disconnect: vi.fn()
+  };
+});
 
 // jsdom has no matchMedia, and some component libraries read it as soon as they are
 // imported, which fails the whole file before a test runs. Reports no preference, which

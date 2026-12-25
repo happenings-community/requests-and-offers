@@ -96,7 +96,7 @@ test.describe.serial('05 — requests: full lifecycle through the UI', () => {
     await page
       .getByPlaceholder('Describe your request in detail (Markdown supported)')
       .fill('Created by the requests e2e journey.');
-    // Filter-first to dodge ServiceTypeSelector's unkeyed re-render race
+    // Filter-first to dodge ServiceTypeSelector's re-render race
     // (see 04-offers.spec.ts) and verify the selection chip.
     await page.getByPlaceholder('Search and select service types...').fill('E2E Service Type');
     await page.locator('label:has-text("E2E Service Type") input[type="radio"]').first().check();

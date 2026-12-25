@@ -42,12 +42,12 @@ Components are organized by domain with a feature-based approach, located in `ui
 
 #### ServiceTypeSelector.svelte
 
-**Purpose**: Multi-select component for choosing service types with search capability.
+**Purpose**: Chooses service types, with search: one, with radio buttons, when `single` is set (offers and requests), or several, with checkboxes.
 
 **Props**:
 
 - `selectedServiceTypes`: ServiceTypeOutput[] - Currently selected service types
-- `multiple`: boolean - Whether multiple selection is allowed
+- `single`: boolean - Whether one service type is picked, a new pick replacing the last (default `false`)
 - `required`: boolean - Whether selection is required
 - `disabled`: boolean - Whether the component is disabled
 

@@ -311,7 +311,7 @@ Components are organized by domain with complete Effect integration support:
 #### Service Types Components - ✅ FULLY STANDARDIZED:
 
 - **`ServiceTypeCard.svelte`**: Complete integration with standardized composables
-- **`ServiceTypeSelector.svelte`**: Multi-select with Effect-based search
+- **`ServiceTypeSelector.svelte`**: Radio buttons when `single` (offers and requests), checkboxes otherwise, with Effect-based search
 - **`ServiceTypeSuggestionForm.svelte`**: Form with Effect validation
 - **`TagAutocomplete.svelte`**: Real-time suggestions with Effect debouncing
 - **`TagCloud.svelte`**: Statistical visualization with Effect data fetching

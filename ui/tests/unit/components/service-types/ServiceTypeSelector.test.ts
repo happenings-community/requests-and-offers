@@ -90,4 +90,48 @@ describe('ServiceTypeSelector', () => {
     expect(inputs.map((i) => i.type)).toEqual(['checkbox', 'checkbox']);
     expect(inputs.every((i) => !i.name)).toBe(true);
   });
+
+  it('names the radio group for a screen reader, and says it is required', async () => {
+    const { container, getByRole } = render(ServiceTypeSelector, {
+      single: true,
+      required: true,
+      label: 'Service Type'
+    });
+    await options(container);
+    const group = getByRole('radiogroup', { name: 'Service Type' });
+    expect(group.getAttribute('aria-required')).toBe('true');
+  });
+
+  it('keeps the pick when the text around the options is clicked', async () => {
+    const onSelectionChange = vi.fn();
+    const { container, getByText } = render(ServiceTypeSelector, {
+      single: true,
+      selectedServiceTypes: [fixtures[0].original_action_hash],
+      onSelectionChange
+    });
+    await options(container);
+    onSelectionChange.mockClear();
+    await fireEvent.click(getByText(/Pick the one service this listing is about/));
+    expect(onSelectionChange).not.toHaveBeenCalled();
+    expect((await options(container)).filter((i) => i.checked)).toHaveLength(1);
+  });
+
+  it('the chip drops the pick, and it can be picked again', async () => {
+    let selected: ActionHash[] = [fixtures[0].original_action_hash];
+    const view = render(ServiceTypeSelector, {
+      single: true,
+      selectedServiceTypes: selected,
+      onSelectionChange: (hashes: ActionHash[]) => {
+        selected = hashes;
+        void view.rerender({ selectedServiceTypes: hashes });
+      }
+    });
+    await options(view.container);
+    await fireEvent.click(view.getByTitle('Remove Web Development'));
+    expect(selected).toEqual([]);
+    const [first] = await options(view.container);
+    await vi.waitFor(() => expect(first.checked).toBe(false));
+    await fireEvent.click(first);
+    expect(selected).toHaveLength(1);
+  });
 });

@@ -122,7 +122,7 @@ test.describe.serial('04 — offers: full lifecycle through the UI', () => {
     await page
       .getByPlaceholder('Describe your offer in detail (Markdown supported)')
       .fill('Created by the offers e2e journey.');
-    // ServiceTypeSelector renders an UNKEYED {#each} over a list that
+    // ServiceTypeSelector renders a list that
     // re-sorts after async loads — clicking a radio can race the
     // re-render and toggle a different item. Filter down to a single option
     // first, then verify the selection chip shows the intended name.

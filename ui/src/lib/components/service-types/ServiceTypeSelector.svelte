@@ -229,7 +229,9 @@
 </script>
 
 <div class="space-y-2">
-  <label class="label">
+  <!-- Not a <label>: it would hand a click on any text in here to the first button inside,
+       the chip's ×, and drop the pick. -->
+  <div class="label" role="group" aria-label={label}>
     {label} <span class="text-error-500">{required ? '*' : ''}</span>
 
     <!-- Selected service types display -->
@@ -398,7 +400,12 @@
             </span>
           {/if}
         </h4>
-        <div class="max-h-80 space-y-2 overflow-y-auto">
+        <div
+          class="max-h-80 space-y-2 overflow-y-auto"
+          role={single ? 'radiogroup' : undefined}
+          aria-label={single ? label : undefined}
+          aria-required={single ? required : undefined}
+        >
           {#each filteredServiceTypes as serviceType (serviceType.original_action_hash)}
             {@const isSelected = selectedHashes.some(
               (hash) => hash.toString() === serviceType.original_action_hash?.toString()
@@ -450,5 +457,5 @@
         </div>
       </div>
     {/if}
-  </label>
+  </div>
 </div>

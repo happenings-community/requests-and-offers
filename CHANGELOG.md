@@ -31,6 +31,7 @@ The enforcement limits are listed under Known gaps in 0.6.0-alpha.2 below.
 
 ### Changed
 
+- **Offers and requests**: a listing's service type is picked with radio buttons, since a listing names one; clicking the text around them no longer drops the pick ([#256](https://github.com/happenings-community/requests-and-offers/issues/256)).
 - **Navigation**: My Listings now comes before My Exchanges, on the bar, in the menu drawer and among the home page's cards.
 
 ## [0.6.0-alpha.2] - 2026-11-23

@@ -28,32 +28,32 @@ fn spec(link_type: &LinkTypes) -> Option<Spec> {
     },
     LinkTypes::AllOffers => return None,
     // Written once, by the creator, at creation, and never rewritten: readers
-    // take the latest revision's status. Only the creator tombstones it, when
-    // they tombstone the offer.
+    // take the latest revision's status. Never tombstoned: a listing is removed,
+    // never deleted (stewarding step 3), and archiving moves its status.
     LinkTypes::ActiveOffers => Spec {
       name: "ActiveOffers",
       base: End::Path(ACTIVE),
       target: End::Record(&[OFFER]),
       writer: Writer::AuthorOfTarget,
-      tombstone: Tombstone::Author,
+      tombstone: Tombstone::Never,
     },
     LinkTypes::ArchivedOffers => Spec {
       name: "ArchivedOffers",
       base: End::Path(ARCHIVED),
       target: End::Record(&[OFFER]),
       writer: Writer::AuthorOfTarget,
-      // The author takes it out when they delete the listing, as from the active
-      // list: an archived listing with no exchanges may be deleted (ruling 39).
-      tombstone: Tombstone::Author,
+      // Never tombstoned, like the active list: a listing is removed, never
+      // deleted, and readers take the latest revision's status.
+      tombstone: Tombstone::Never,
     },
-    // The creator's own user to the offer. Tombstoned with the offer, by its
-    // creator.
+    // The creator's own user to the offer. Never tombstoned: the listing stays,
+    // removed or not, and so does whose it is.
     LinkTypes::UserOffers => Spec {
       name: "UserOffers",
       base: End::Record(&[USER]),
       target: End::Record(&[OFFER]),
       writer: Writer::AuthorOfBoth,
-      tombstone: Tombstone::Author,
+      tombstone: Tombstone::Never,
     },
     LinkTypes::OrganizationOffers => Spec {
       name: "OrganizationOffers",
@@ -67,7 +67,7 @@ fn spec(link_type: &LinkTypes) -> Option<Spec> {
       base: End::Record(&[OFFER]),
       target: End::Record(&[USER]),
       writer: Writer::AuthorOfBoth,
-      tombstone: Tombstone::Author,
+      tombstone: Tombstone::Never,
     },
     LinkTypes::OfferOrganization => Spec {
       name: "OfferOrganization",

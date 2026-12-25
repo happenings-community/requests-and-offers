@@ -765,3 +765,36 @@ async fn a_listing_its_creator_removed_is_restored_only_by_its_creator() {
     w.sync().await;
     assert_eq!(status_of(&w, &root).await.status, "Active", "its creator restores it");
 }
+
+/// A listing's own links are never tombstoned, its creator's included: the listing is
+/// removed, never deleted, so whose it is and the lists it is on stay. A tombstone of
+/// Mallory's own `OfferCreator` link is refused, and `get_offer_creator` still finds her.
+///
+/// **To make it go red:** set `OfferCreator`'s tombstone rule back to `Author` in
+/// `offers_integrity/src/links.rs`.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_listings_own_links_are_never_tombstoned() {
+    const OFFER_CREATOR: u8 = 6; // LinkTypes::OfferCreator in offers_integrity
+    let w = world().await;
+    let (root, _) = mallorys_edited_offer(&w).await;
+    let zome = zome_index(&w.conductors[3], &w.mallory, "offers_integrity").await;
+    let links: Vec<Link> = w.conductors[3]
+        .call(
+            &w.mallory.zome("forge"),
+            "forge_get_links",
+            json!({ "base": AnyLinkableHash::from(root.clone()), "zome_index": zome, "link_type": OFFER_CREATOR }),
+        )
+        .await;
+    let own = links.first().expect("her OfferCreator link").create_link_hash.clone();
+    let tombstone = reason(
+        w.conductors[3]
+            .call_fallible::<_, ActionHash>(&w.mallory.zome("forge"), "forge_delete_link", own)
+            .await,
+    );
+    refused(&tombstone, "never tombstoned", "a tombstone of her own OfferCreator link");
+
+    let creator: Option<ActionHash> = w.conductors[0]
+        .call(&w.alice.zome("offers"), "get_offer_creator", root)
+        .await;
+    assert!(creator.is_some(), "the listing's creator still reads");
+}

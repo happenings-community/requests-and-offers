@@ -28,32 +28,32 @@ fn spec(link_type: &LinkTypes) -> Option<Spec> {
     },
     LinkTypes::AllRequests => return None,
     // Written once, by the creator, at creation, and never rewritten: readers
-    // take the latest revision's status. Only the creator tombstones it, when
-    // they tombstone the request.
+    // take the latest revision's status. Never tombstoned: a listing is removed,
+    // never deleted (stewarding step 3), and archiving moves its status.
     LinkTypes::ActiveRequests => Spec {
       name: "ActiveRequests",
       base: End::Path(ACTIVE),
       target: End::Record(&[REQUEST]),
       writer: Writer::AuthorOfTarget,
-      tombstone: Tombstone::Author,
+      tombstone: Tombstone::Never,
     },
     LinkTypes::ArchivedRequests => Spec {
       name: "ArchivedRequests",
       base: End::Path(ARCHIVED),
       target: End::Record(&[REQUEST]),
       writer: Writer::AuthorOfTarget,
-      // The author takes it out when they delete the listing, as from the active
-      // list: an archived listing with no exchanges may be deleted (ruling 39).
-      tombstone: Tombstone::Author,
+      // Never tombstoned, like the active list: a listing is removed, never
+      // deleted, and readers take the latest revision's status.
+      tombstone: Tombstone::Never,
     },
-    // The creator's own user to the request. Tombstoned with the request, by its
-    // creator.
+    // The creator's own user to the request. Never tombstoned: the listing stays,
+    // removed or not, and so does whose it is.
     LinkTypes::UserRequests => Spec {
       name: "UserRequests",
       base: End::Record(&[USER]),
       target: End::Record(&[REQUEST]),
       writer: Writer::AuthorOfBoth,
-      tombstone: Tombstone::Author,
+      tombstone: Tombstone::Never,
     },
     LinkTypes::OrganizationRequests => Spec {
       name: "OrganizationRequests",
@@ -67,7 +67,7 @@ fn spec(link_type: &LinkTypes) -> Option<Spec> {
       base: End::Record(&[REQUEST]),
       target: End::Record(&[USER]),
       writer: Writer::AuthorOfBoth,
-      tombstone: Tombstone::Author,
+      tombstone: Tombstone::Never,
     },
     LinkTypes::RequestOrganization => Spec {
       name: "RequestOrganization",

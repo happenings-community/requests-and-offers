@@ -196,13 +196,13 @@ Six domain coordinator zomes emit a five-variant `Signal` enum from `post_commit
 `exchanges` emits nothing, and `misc`, which owns no entries, does not either.
 `messaging` emits a different union, `Signal::Nudge` and `Signal::Receipt`, from `recv_remote_signal` (D8, from #213 and #364).
 Since #308 the frontend has one signal listener: `HolochainClientService.onZomeSignal` keeps per-zome handlers across reconnects, and `messaging.store.svelte.ts` registers one, outside `StoreEvents` and so outside invariant 8 (D19).
-No handler is registered for the six domain zomes.
+PR 3.2 (#629) registers one for each of the six domain zomes, in a dev build only (`stores/signal-log.ts`): it decodes the signal with `schemas/signals.schemas.ts` and records it in the event log. No store reacts.
 The emitting half for those six was built and never connected, so no Rust work is needed to start, and the payload contract is read from the existing enum rather than designed.
 
 | PR | Title | Est | Repo area |
 |---|---|---|---|
 | 3.1 | `feat(ui): add SignalService on top of onZomeSignal` | 0.5wk | `ui/services/`; the subscription already lives in `onZomeSignal`, so the service may need no scope of its own. **This is where the application runtime is re-decided** (§ Deferred) |
-| 3.2 | `feat(ui): decode zome signals and record them in the event log` | 0.3wk | `ui/schemas/`, observation only, no behaviour change |
+| 3.2 | `feat(ui): decode zome signals and record them in the event log` | 0.3wk | `ui/schemas/`, `ui/stores/signal-log.ts`, observation only, no behaviour change. Built for #629 |
 | 3.3 | `feat(ui): route service type signals into the store event vocabulary` | 0.3wk | `ui/stores/` |
 | 3.4 | `test(e2e): two-agent signal propagation for service types` | 0.2wk | `ui/tests/e2e/` |
 | 3.5 | `feat(ui): extend signal routing to the remaining five domains` | 0.2wk | `ui/stores/` |

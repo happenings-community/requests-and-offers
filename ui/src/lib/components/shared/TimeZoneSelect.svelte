@@ -1,5 +1,10 @@
 <script lang="ts">
-  import { DateTime } from 'luxon';
+  import {
+    searchTimeZones,
+    timeZoneLabel,
+    timeZoneOption,
+    type TimeZoneOption
+  } from '$lib/utils/time-zones';
   import { popup, type PopupSettings } from '@skeletonlabs/skeleton';
 
   type Props = {
@@ -52,39 +57,34 @@
   let listEl: HTMLUListElement | undefined = $state();
 
   function getTimezoneDisplay(tz: string): string {
-    try {
-      const offset = DateTime.now().setZone(tz).toFormat('ZZ');
-      return `${tz} (UTC${offset})`;
-    } catch {
-      return tz;
-    }
+    const { offsetLabel } = timeZoneOption(tz);
+    return offsetLabel ? `${tz} (${offsetLabel})` : tz;
   }
 
-  // Prioritised substring filter:
-  //   1. Matches at start of string (or after a '/') rank above mid-string matches.
-  //   2. Within each group, alphabetical order.
-  function filterAndRank(query: string): string[] {
-    const q = query.trim().toLowerCase();
-    if (!q) return timezones;
-    const starts: string[] = [];
-    const mids: string[] = [];
-    for (const tz of timezones) {
-      const lower = tz.toLowerCase();
-      if (lower.startsWith(q) || lower.includes('/' + q)) {
-        starts.push(tz);
-      } else if (lower.includes(q)) {
-        mids.push(tz);
-      }
-    }
-    return [...starts, ...mids];
-  }
+  // Read when the list first opens, not when the form does: it asks the offset of every zone.
+  let options = $state.raw<readonly TimeZoneOption[]>([]);
+  const filtered = $derived(searchTimeZones(options, search));
 
-  const filtered = $derived(filterAndRank(search));
+  // Told to a screen reader as the search narrows the list; silent until something is typed.
+  const matchAnnouncement = $derived(
+    !isOpen || !search.trim()
+      ? ''
+      : filtered.length === 0
+        ? 'No time zone matches'
+        : filtered.length === 1
+          ? '1 time zone matches'
+          : `${filtered.length} time zones match`
+  );
 
   // The visible text in the input.
   //   - When the popup is closed: show the committed value's display string (or empty).
   //   - When the popup is open: show whatever the user is typing.
   const displayValue = $derived(isOpen ? search : value ? getTimezoneDisplay(value) : '');
+
+  function open() {
+    if (options.length === 0) options = timezones.map((tz) => timeZoneOption(tz));
+    isOpen = true;
+  }
 
   function commit(tz: string | undefined) {
     value = tz;
@@ -102,12 +102,12 @@
 
   function handleInput(event: Event) {
     search = (event.target as HTMLInputElement).value;
-    isOpen = true;
+    open();
     highlightedIndex = filtered.length > 0 ? 0 : -1;
   }
 
   function handleFocus() {
-    isOpen = true;
+    open();
     // Pre-fill the search with the committed display so the user can edit from it,
     // or leave empty for a fresh filter. We leave empty: cleaner UX.
     search = '';
@@ -125,7 +125,7 @@
     if (event.key === 'ArrowDown') {
       event.preventDefault();
       if (!isOpen) {
-        isOpen = true;
+        open();
         highlightedIndex = 0;
         return;
       }
@@ -141,7 +141,7 @@
       if (!isOpen) return;
       event.preventDefault();
       if (highlightedIndex >= 0 && highlightedIndex < filtered.length) {
-        commit(filtered[highlightedIndex]);
+        commit(filtered[highlightedIndex].id);
         inputEl?.blur();
       }
     } else if (event.key === 'Escape') {
@@ -184,7 +184,7 @@
     aria-controls={listboxId}
     aria-activedescendant={highlightedIndex >= 0 ? optionId(highlightedIndex) : undefined}
     aria-required={required}
-    placeholder="Select timezone..."
+    placeholder="Type a city or UTC offset"
     value={displayValue}
     {id}
     oninput={handleInput}
@@ -198,8 +198,13 @@
   <input type="hidden" {name} value={value ?? ''} {required} />
 </label>
 
+<!-- Outside the list, which is inert while closed, and there before it changes: a live region
+     added with its text is not read out. -->
+<span class="sr-only" role="status" data-testid="tz-matches">{matchAnnouncement}</span>
+
+<!-- No margin: a form that spaces its children pushed the list down over the field it opens above. -->
 <div
-  class="card z-20 max-h-72 w-full max-w-md overflow-auto p-2 shadow-xl"
+  class="card z-20 !m-0 max-h-[min(18rem,40vh)] w-full max-w-md overflow-auto p-2 shadow-xl"
   data-popup={popupTarget}
 >
   <ul bind:this={listEl} role="listbox" id={listboxId} class="space-y-0.5">
@@ -209,7 +214,7 @@
           type="button"
           role="option"
           aria-selected={detectedTimezone === value}
-          class="w-full rounded px-3 py-2 text-left text-sm variant-soft-primary hover:variant-filled-primary"
+          class="variant-soft-primary w-full rounded px-3 py-2 text-left text-sm hover:variant-filled-primary"
           onmousedown={(e) => e.preventDefault()}
           onclick={() => handleItemClick(detectedTimezone)}
         >
@@ -221,9 +226,9 @@
     {/if}
 
     {#if filtered.length === 0}
-      <li class="px-3 py-2 text-sm opacity-60">No timezones match "{search}"</li>
+      <li class="px-3 py-2 text-sm opacity-60">No time zone matches "{search}"</li>
     {:else}
-      {#each filtered as tz, i (tz)}
+      {#each filtered as option, i (option.id)}
         <li>
           <button
             type="button"
@@ -233,11 +238,12 @@
             data-tz-index={i}
             class="w-full rounded px-3 py-2 text-left text-sm hover:variant-soft-primary
                    {i === highlightedIndex ? 'variant-soft-primary' : ''}
-                   {tz === value ? 'font-semibold' : ''}"
+                   {option.id === value ? 'font-semibold' : ''}"
             onmousedown={(e) => e.preventDefault()}
-            onclick={() => handleItemClick(tz)}
+            onclick={() => handleItemClick(option.id)}
           >
-            {getTimezoneDisplay(tz)}
+            <span class="block">{timeZoneLabel(option, search)} ({option.offsetLabel})</span>
+            <span class="block text-xs opacity-75">{option.id}</span>
           </button>
         </li>
       {/each}

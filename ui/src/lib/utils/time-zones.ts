@@ -1,0 +1,130 @@
+import { DateTime } from 'luxon';
+
+/**
+ * Finding a time zone by the city someone lives in, or by its offset (#611).
+ *
+ * An IANA id names one city per zone, so most people do not find theirs in it: Montreal is
+ * `America/Toronto`. Browsers also disagree on some ids (`Asia/Kolkata` or `Asia/Calcutta`), so
+ * a zone lists its cities under every id it goes by.
+ */
+
+/** Well-known cities whose name is not in their zone's id. Add one when someone misses it. */
+const CITIES: readonly (readonly [ids: readonly string[], cities: readonly string[]])[] = [
+  [['America/Toronto'], ['Montreal', 'Ottawa', 'Quebec City']],
+  [['America/Edmonton'], ['Calgary']],
+  [['America/Vancouver'], ['Victoria']],
+  [['America/New_York'], ['Boston', 'Washington', 'Philadelphia', 'Miami', 'Atlanta']],
+  [['America/Chicago'], ['Houston', 'Dallas', 'Austin', 'Minneapolis', 'New Orleans']],
+  [['America/Denver'], ['Salt Lake City', 'Albuquerque']],
+  [['America/Los_Angeles'], ['San Francisco', 'Seattle', 'San Diego', 'Las Vegas', 'Portland']],
+  [['America/Mexico_City'], ['Guadalajara', 'Puebla']],
+  [['America/Sao_Paulo'], ['Rio de Janeiro', 'Brasilia']],
+  [['Europe/London'], ['Manchester', 'Birmingham', 'Bristol', 'Edinburgh', 'Glasgow']],
+  [['Europe/Paris'], ['Lyon', 'Marseille', 'Toulouse', 'Nantes', 'Lille']],
+  [['Europe/Brussels'], ['Antwerp', 'Ghent']],
+  [['Europe/Amsterdam'], ['Rotterdam', 'The Hague', 'Utrecht']],
+  [['Europe/Berlin'], ['Munich', 'Hamburg', 'Frankfurt', 'Cologne']],
+  [['Europe/Zurich'], ['Geneva', 'Basel', 'Bern', 'Lausanne']],
+  [['Europe/Madrid'], ['Barcelona', 'Valencia', 'Seville']],
+  [['Europe/Lisbon'], ['Porto']],
+  [['Europe/Rome'], ['Milan', 'Naples', 'Turin']],
+  [['Europe/Warsaw'], ['Krakow']],
+  [['Europe/Stockholm'], ['Gothenburg']],
+  [['Europe/Istanbul'], ['Ankara']],
+  [['Europe/Moscow'], ['Saint Petersburg']],
+  [
+    ['Europe/Kyiv', 'Europe/Kiev'],
+    ['Kyiv', 'Lviv', 'Odesa']
+  ],
+  [['Africa/Johannesburg'], ['Cape Town', 'Durban', 'Pretoria']],
+  [['Africa/Lagos'], ['Abuja']],
+  [['Africa/Casablanca'], ['Rabat', 'Marrakesh']],
+  [['Asia/Dubai'], ['Abu Dhabi']],
+  [['Asia/Karachi'], ['Lahore', 'Islamabad']],
+  [
+    ['Asia/Kolkata', 'Asia/Calcutta'],
+    ['Kolkata', 'Mumbai', 'Delhi', 'Bangalore', 'Chennai']
+  ],
+  [['Asia/Kathmandu', 'Asia/Katmandu'], ['Kathmandu']],
+  [
+    ['Asia/Ho_Chi_Minh', 'Asia/Saigon'],
+    ['Ho Chi Minh City', 'Hanoi']
+  ],
+  [['Asia/Shanghai'], ['Beijing', 'Shenzhen', 'Guangzhou']],
+  [['Asia/Tokyo'], ['Osaka', 'Kyoto', 'Yokohama']],
+  [['Australia/Sydney'], ['Canberra']],
+  [['Pacific/Auckland'], ['Wellington', 'Christchurch']]
+];
+
+export interface TimeZoneOption {
+  /** The IANA id, which is what is stored. */
+  readonly id: string;
+  /** The id's own city first, then the others: "Toronto", "Montreal", … */
+  readonly cities: readonly string[];
+  /** Minutes from UTC today. */
+  readonly offset: number;
+  /** "UTC-05:00" */
+  readonly offsetLabel: string;
+}
+
+/** Lower case, no accents, and an id's underscores read as spaces: "são_paulo" is "sao paulo". */
+const plain = (text: string): string =>
+  text
+    .normalize('NFD')
+    .replace(/\p{Diacritic}/gu, '')
+    .replace(/_/g, ' ')
+    .toLowerCase();
+
+export function timeZoneOption(id: string, now: DateTime = DateTime.now()): TimeZoneOption {
+  const own = (id.split('/').at(-1) ?? id).replace(/_/g, ' ');
+  const others = CITIES.find(([ids]) => ids.includes(id))?.[1] ?? [];
+  const local = now.setZone(id);
+  return {
+    id,
+    cities: [own, ...others.filter((city) => city !== own)],
+    offset: local.isValid ? local.offset : 0,
+    offsetLabel: local.isValid ? `UTC${local.toFormat('ZZ')}` : ''
+  };
+}
+
+/** Which of a zone's cities an option shows: its own, and the one searched for or the next. */
+export function timeZoneLabel(option: TimeZoneOption, query = ''): string {
+  const [own, ...others] = option.cities;
+  const q = plain(query.trim());
+  const other = (q && others.find((city) => plain(city).includes(q))) || others[0];
+  return other ? `${own}, ${other}` : own;
+}
+
+const OFFSET = /^(?:utc|gmt)?\s*([+\-−])\s*(?:(\d{1,2})(?::?(\d{2}))?)?$/i;
+
+/**
+ * The zones a search finds, best first: a name that starts with the search, then one that
+ * contains it. "UTC-5", "-05:00" and "+5:30" search by offset instead, and a sign alone keeps
+ * that side of UTC, so the list does not empty while the figure is being typed.
+ */
+export function searchTimeZones(
+  options: readonly TimeZoneOption[],
+  query: string
+): readonly TimeZoneOption[] {
+  const q = plain(query.trim());
+  if (!q) return options;
+
+  const asked = OFFSET.exec(q);
+  if (asked) {
+    const sign = asked[1] === '+' ? 1 : -1;
+    if (asked[2] === undefined) return options.filter((o) => o.offset * sign > 0);
+    const minutes = sign * (Number(asked[2]) * 60 + Number(asked[3] ?? 0));
+    return options.filter((o) => o.offset === minutes);
+  }
+
+  const starts: TimeZoneOption[] = [];
+  const contains: TimeZoneOption[] = [];
+  for (const option of options) {
+    const id = plain(option.id);
+    const names = option.cities.map(plain);
+    if (id.startsWith(q) || id.includes('/' + q) || names.some((name) => name.startsWith(q)))
+      starts.push(option);
+    else if (id.includes(q) || names.some((name) => name.includes(q))) contains.push(option);
+  }
+  return [...starts, ...contains];
+}

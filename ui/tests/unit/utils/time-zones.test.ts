@@ -46,6 +46,11 @@ describe('searching time zones', () => {
   it('reads half-hour offsets, and keeps a side of UTC while the figure is typed', () => {
     expect(found('+5:30')).toEqual(['Asia/Calcutta']);
     expect(found('UTC+')).toEqual(['Asia/Calcutta', 'Europe/Paris']);
+    expect(found('UTC')).toHaveLength(zones.length);
+  });
+
+  it.each(['UTC-', 'UTC-05', 'UTC-05:', 'UTC-05:0', 'UTC-05:00'])('does not empty at %s', (q) => {
+    expect(found(q)).toContain('America/Toronto');
   });
 
   it('returns every zone for an empty search, and none for a place it does not know', () => {

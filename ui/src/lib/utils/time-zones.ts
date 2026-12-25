@@ -5,7 +5,7 @@ import { DateTime } from 'luxon';
  *
  * An IANA id names one city per zone, so most people do not find theirs in it: Montreal is
  * `America/Toronto`. Browsers also disagree on some ids (`Asia/Kolkata` or `Asia/Calcutta`), so
- * a zone lists its cities under every id it goes by.
+ * the cities below are listed under both ids where the two are known to differ.
  */
 
 /** Well-known cities whose name is not in their zone's id. Add one when someone misses it. */
@@ -31,24 +31,26 @@ const CITIES: readonly (readonly [ids: readonly string[], cities: readonly strin
   [['Europe/Warsaw'], ['Krakow']],
   [['Europe/Stockholm'], ['Gothenburg']],
   [['Europe/Istanbul'], ['Ankara']],
-  [['Europe/Moscow'], ['Saint Petersburg']],
+  [['Europe/Moscow'], ['Saint Petersburg', 'St Petersburg']],
   [
     ['Europe/Kyiv', 'Europe/Kiev'],
-    ['Kyiv', 'Lviv', 'Odesa']
+    ['Kyiv', 'Kiev', 'Lviv', 'Odesa']
   ],
   [['Africa/Johannesburg'], ['Cape Town', 'Durban', 'Pretoria']],
   [['Africa/Lagos'], ['Abuja']],
-  [['Africa/Casablanca'], ['Rabat', 'Marrakesh']],
+  [['Africa/Casablanca'], ['Rabat', 'Marrakesh', 'Marrakech']],
   [['Asia/Dubai'], ['Abu Dhabi']],
   [['Asia/Karachi'], ['Lahore', 'Islamabad']],
   [
     ['Asia/Kolkata', 'Asia/Calcutta'],
-    ['Kolkata', 'Mumbai', 'Delhi', 'Bangalore', 'Chennai']
+    ['Kolkata', 'Mumbai', 'Delhi', 'New Delhi', 'Bangalore', 'Bengaluru', 'Chennai']
   ],
   [['Asia/Kathmandu', 'Asia/Katmandu'], ['Kathmandu']],
+  [['Asia/Yangon', 'Asia/Rangoon'], ['Yangon']],
+  [['America/Nuuk', 'America/Godthab'], ['Nuuk']],
   [
     ['Asia/Ho_Chi_Minh', 'Asia/Saigon'],
-    ['Ho Chi Minh City', 'Hanoi']
+    ['Saigon', 'Ho Chi Minh City', 'Hanoi']
   ],
   [['Asia/Shanghai'], ['Beijing', 'Shenzhen', 'Guangzhou']],
   [['Asia/Tokyo'], ['Osaka', 'Kyoto', 'Yokohama']],
@@ -95,19 +97,22 @@ export function timeZoneLabel(option: TimeZoneOption, query = ''): string {
   return other ? `${own}, ${other}` : own;
 }
 
-const OFFSET = /^(?:utc|gmt)?\s*([+\-−])\s*(?:(\d{1,2})(?::?(\d{2}))?)?$/i;
+/** A figure still being typed counts too: "UTC", "UTC-", "-05:" and "+5:3" each find something. */
+const OFFSET = /^(?:utc|gmt)?\s*([+\-−])\s*(?:(\d{1,2})(?::?(\d{2})|:\d?)?)?$/i;
+const BARE_UTC = /^(?:utc|gmt)$/i;
 
 /**
  * The zones a search finds, best first: a name that starts with the search, then one that
- * contains it. "UTC-5", "-05:00" and "+5:30" search by offset instead, and a sign alone keeps
- * that side of UTC, so the list does not empty while the figure is being typed.
+ * contains it. "UTC-5", "-05:00" and "+5:30" search by offset instead. The list does not empty
+ * while the figure is being typed: "UTC" alone keeps every zone, a sign alone that side of UTC,
+ * and half a minute figure the whole hour.
  */
 export function searchTimeZones(
   options: readonly TimeZoneOption[],
   query: string
 ): readonly TimeZoneOption[] {
   const q = plain(query.trim());
-  if (!q) return options;
+  if (!q || BARE_UTC.test(q)) return options;
 
   const asked = OFFSET.exec(q);
   if (asked) {

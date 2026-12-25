@@ -56,6 +56,20 @@ test.describe.serial('02 — service types: curation, suggestion, moderation', (
 
     await expect(page).toHaveURL(/\/admin\/service-types(\?|$)/, { timeout: 15_000 });
     await expect(page.locator(`text=${ADMIN_ST}`).first()).toBeVisible({ timeout: 15_000 });
+
+    // The zome's own signals, as the conductor sends them, are what the schema reads (#629).
+    // The page was not reloaded since the form, so the dev-only event log still holds them.
+    const signals = await page.evaluate(() => {
+      const log = (window as unknown as { __roEventLog: { export: () => string } }).__roEventLog;
+      const entries: { event: string; payload: { type: string; subject?: string } }[] = JSON.parse(
+        log.export()
+      );
+      return entries
+        .filter((entry) => entry.event.startsWith('signal:'))
+        .map((entry) => `${entry.event} ${entry.payload.type} ${entry.payload.subject ?? ''}`.trim());
+    });
+    expect(signals).toContain('signal:service_types EntryCreated ServiceType');
+    expect(signals.filter((signal) => signal.includes('Malformed'))).toEqual([]);
   });
 
   test('admin-created service type is approved and publicly listed', async ({ page }) => {

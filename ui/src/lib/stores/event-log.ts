@@ -1,8 +1,10 @@
 import { encodeHashToBase64 } from '@holochain/client';
+import type { ZomeName } from '$lib/services/HolochainClientService.svelte';
 import type { StoreEvents } from './storeEvents';
 
 /**
- * A dev-only record of every event that passes through the store event bus.
+ * A dev-only record of every event that passes through the store event bus, and of the domain
+ * zomes' signals (`signal-log.ts`).
  *
  * Ordering bugs across agents are the interesting ones, and `console.log` archaeology cannot
  * be exported. The log keeps the last {@link CAPACITY} events with a sequence number, a local
@@ -13,13 +15,16 @@ import type { StoreEvents } from './storeEvents';
  * so a production build drops both the recording and the `window` handle below.
  */
 
-/** Where a change came from: this agent's own action, or the network. Only `local` exists yet. */
+/** How it reached the log: a store said so, or a zome signalled it. */
 export type EventOrigin = 'local' | 'signal';
+
+/** A store event, or a signal under the name of the zome that sent it. */
+export type LogEvent = keyof StoreEvents | `signal:${ZomeName}`;
 
 export type LogEntry = {
   readonly seq: number;
   readonly at: number;
-  readonly event: keyof StoreEvents;
+  readonly event: LogEvent;
   readonly payload: unknown;
   readonly origin: EventOrigin;
   /** Who emitted it, when the emitter says so: the status events name the store call behind them. */
@@ -39,12 +44,7 @@ class EventLog {
   private buffer: LogEntry[] = [];
   private seq = 0;
 
-  record(
-    event: keyof StoreEvents,
-    payload: unknown,
-    origin: EventOrigin = 'local',
-    source?: string
-  ): void {
+  record(event: LogEvent, payload: unknown, origin: EventOrigin = 'local', source?: string): void {
     if (!import.meta.env.DEV) return;
     this.buffer.push({ seq: this.seq++, at: Date.now(), event, payload, origin, source });
     if (this.buffer.length > CAPACITY) this.buffer.shift();

@@ -34,18 +34,9 @@
       return false;
     }
 
-    console.log('Permission check:', {
-      requestCreator: request.creator?.toString(),
-      currentUserHash: currentUser.original_action_hash?.toString(),
-      requestAuthorPubKey: (request as any).authorPubKey?.toString(),
-      hasCreator: !!request.creator,
-      hasCurrentUserHash: !!currentUser.original_action_hash
-    });
-
     // User can edit if they created the request (ActionHash comparison)
     if (request.creator && currentUser.original_action_hash) {
       const result = request.creator.toString() === currentUser.original_action_hash.toString();
-      console.log('ActionHash comparison result:', result);
       return result;
     }
 
@@ -58,7 +49,6 @@
         const result = currentUser.agents.some(
           (agentKey) => encodeHashToBase64(agentKey) === authorPubKeyBase64
         );
-        console.log('AgentPubKey comparison result:', result);
         return result;
       }
 
@@ -68,14 +58,12 @@
         const authorPubKeyBase64 = encodeHashToBase64(request.authorPubKey);
         const myPubKeyBase64 = encodeHashToBase64(myPubKey);
         const result = authorPubKeyBase64 === myPubKeyBase64;
-        console.log('myPubKey comparison result:', result);
         return result;
       }
     }
 
     // If no creator and no authorPubKey, deny access
     if (!request.creator) {
-      console.log('No creator or authorPubKey found - denying access');
       return false;
     }
 
@@ -137,8 +125,6 @@
       isLoading = true;
       error = null;
 
-      console.log('loading request data');
-
       try {
         // Decode the request hash from the URL
         if (!currentRequestId) {
@@ -148,8 +134,6 @@
 
         // Load the request (this will use cache if available)
         const fetchedRequest = await runEffect(requestsStore.getLatestRequest(requestHash));
-
-        console.log('fetchedRequest', fetchedRequest);
 
         if (!fetchedRequest) {
           error = 'Request not found';

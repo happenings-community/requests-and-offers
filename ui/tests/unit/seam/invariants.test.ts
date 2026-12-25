@@ -41,9 +41,9 @@ const CEILINGS = {
   /** INV2, widened: `runEffect(` in `.svelte` files. `runEffect` is `E.runPromise` under another name. */
   runEffectInComponents: 222,
   /** INV3, imports: production component and route files that mention `storeEvents`. */
-  componentsImportingStoreEvents: 7,
+  componentsImportingStoreEvents: 6,
   /** INV3, subscriptions: `storeEventBus.on` sites in production components and routes. */
-  componentSubscriptions: 10,
+  componentSubscriptions: 9,
   /** INV6: store files that expose `loading` in any form, a getter or a field. */
   storesExposingLoading: 11,
   /**
@@ -53,7 +53,13 @@ const CEILINGS = {
    */
   rawClientZomeCalls: 4,
   /** INV9, the rule itself: raw-client calls whose payload is neither `null` nor `toZomePayload(...)`. Holds. */
-  rawClientCallsWithoutPlainPayload: 0
+  rawClientCallsWithoutPlainPayload: 0,
+  /**
+   * `console.log` in `ui/src` (#670). No build strips it, and members paste the console into
+   * bug reports. The rule: no console call prints a member, an organisation, a listing or a
+   * status. This count does not read what a call prints; it only stops new ones.
+   */
+  consoleLogs: 119
 } as const;
 
 /** Run from `ui/`, like the seam tests: paths are relative to it. */
@@ -157,6 +163,8 @@ function countLines(source: string, pattern: RegExp): number {
 const RUN_EFFECT = /\brunEffect\s*(?:<[^()]*>)?\s*\(/;
 /** `storeEventBus.on`, or the optional-chained `storeEventBus?.on`. */
 const BUS_ON = /\bstoreEventBus\s*\??\.\s*on\b/;
+/** `console.log`, called or passed as a function, or optional-chained. */
+const CONSOLE_LOG = /\bconsole\s*\??\.\s*log\b/;
 
 /**
  * Each raw-client zome call in `source`: the text from `.callZome({` to the end of its object.
@@ -301,6 +309,15 @@ describe('architecture ratchet: each count is pinned, and may only go down', () 
       'Stores exposing loading',
       storeFiles.filter((file) => exposesLoading(read(file))).length,
       CEILINGS.storesExposingLoading
+    );
+  });
+
+  it('the console: no new console.log (#670)', () => {
+    // git grep -nE 'console\??\.log\b' -- ui/src | wc -l
+    pinned(
+      'console.log calls',
+      total(filesUnder(SRC, /\.(svelte|ts)$/), (source) => countLines(source, CONSOLE_LOG)),
+      CEILINGS.consoleLogs
     );
   });
 });

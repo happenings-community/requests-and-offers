@@ -422,7 +422,8 @@ async fn a_removal_by_someone_else_needs_a_reason_past_the_coordinator() {
 /// Removal and restore: a coordinator removes the organisation's listing with a reason;
 /// it leaves the organisation's list and the active list; its creator cannot undo a
 /// coordinator's removal; the coordinator restores it. Past the coordinator, a member
-/// cannot remove someone else's listing, and a removed listing takes no edit.
+/// cannot remove someone else's listing; through the app, a removed listing takes no
+/// edit (past the coordinator: `a_removal_stands_until_a_restore_follows_it`).
 #[tokio::test(flavor = "multi_thread")]
 async fn a_coordinator_removes_and_restores_an_organisations_listing() {
     let w = world().await;
@@ -667,7 +668,8 @@ async fn forge_offer_updates_link(w: &World, base: &ActionHash, target: &ActionH
 
 /// A removal stands until a restore follows it. Validation sees only the revision an
 /// update replaces, not which revision is latest, so after Alice removes Mallory's
-/// listing Mallory could try to bring it back without a restore:
+/// listing Mallory could try to bring it back without a restore. Editing the removal
+/// itself is refused; the two ways around it are not:
 /// - by linking her listing again to her own earlier revision (valid: she wrote it);
 /// - by branching an edit from that earlier revision, and linking it (valid: it
 ///   replaces an active revision she created).
@@ -678,8 +680,10 @@ async fn forge_offer_updates_link(w: &World, base: &ActionHash, target: &ActionH
 /// Alice's restore, a real one, brings it back.
 ///
 /// **To make it go red:** have `latest_revision` in `utils/src/listing_authority.rs`
-/// skip the standing removal (the listing reads active after either forgery); or drop
-/// `check_update_link` from `OfferUpdates` (the last two links are written).
+/// skip the standing removal (the listing reads active after either forgery); drop
+/// the `ChangeWhileRemoved` check in the same file (the edit of the removal is
+/// written); or drop `check_update_link` from `OfferUpdates` (the last two links are
+/// written).
 #[tokio::test(flavor = "multi_thread")]
 async fn a_removal_stands_until_a_restore_follows_it() {
     let w = world().await;
@@ -691,6 +695,17 @@ async fn a_removal_stands_until_a_restore_follows_it() {
         .await;
     w.sync().await;
     assert_eq!(status_of(&w, &root).await.status, "Removed", "Alice removes Mallory's listing");
+
+    // An edit of the removal itself: refused, a removed listing takes no change but a
+    // restore (and her restore would be refused too: Alice removed it).
+    let removal: Option<Record> = w.conductors[3]
+        .call(&w.mallory.zome("offers"), "get_latest_offer_record", root.clone())
+        .await;
+    let removal = removal.expect("the removal reads");
+    let mut edited = offer_of(&removal);
+    edited.title = "Edited while removed".into();
+    let edited = forge_update(&w.conductors[3], &w.mallory, removal.action_address(), edited).await;
+    refused(&edited, "takes no change but a restore to active", "an edit of a removed listing past the coordinator");
 
     // Linked again to her own earlier revision: written, and the listing stays removed.
     forge_offer_updates_link(&w, &root, &revision)

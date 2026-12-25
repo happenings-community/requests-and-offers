@@ -97,7 +97,7 @@ describe('administrators and the members who are not', () => {
     await E.runPromise(store.getAllNetworkAdministrators());
     await E.runPromise(store.fetchAllUsers());
 
-    await E.runPromise(store.addNetworkAdministrator(bobHash, [new Uint8Array(39).fill(8)]));
+    await E.runPromise(store.addNetworkAdministrator(bobHash));
 
     expect(names(store.administrators)).toEqual(['Alice']);
     expect(names(store.nonAdministrators)).toEqual(['Bob']);

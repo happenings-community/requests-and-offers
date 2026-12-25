@@ -101,10 +101,8 @@ export type AdministrationStore = {
     entity_original_action_hash: ActionHash,
     agent_pubkeys: AgentPubKey[]
   ) => E.Effect<boolean, AdministrationError>;
-  addNetworkAdministrator: (
-    entity_original_action_hash: ActionHash,
-    agent_pubkeys: AgentPubKey[]
-  ) => E.Effect<boolean, AdministrationError>;
+  /** Invites an accepted user to be an administrator; they become one when they accept. */
+  addNetworkAdministrator: (entity_original_action_hash: ActionHash) => E.Effect<boolean, AdministrationError>;
   removeNetworkAdministrator: (
     entity_original_action_hash: ActionHash,
     agent_pubkeys: AgentPubKey[]
@@ -870,10 +868,7 @@ export const createAdministrationStore = (): E.Effect<
         )
       )(setters);
 
-    const addNetworkAdministrator = (
-      entity_original_action_hash: ActionHash,
-      agent_pubkeys: AgentPubKey[]
-    ): E.Effect<boolean, AdministrationError> =>
+    const addNetworkAdministrator = (entity_original_action_hash: ActionHash): E.Effect<boolean, AdministrationError> =>
       withLoadingState(() =>
         pipe(
           // First, verify the target user has "accepted" status

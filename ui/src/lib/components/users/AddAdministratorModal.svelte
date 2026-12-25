@@ -46,15 +46,8 @@
 
     isLoading = true;
     try {
-      // Get user agents
-      const userAgents = await runEffect(
-        usersStore.getUserAgents(selectedUser.original_action_hash)
-      );
-
-      // Add the administrator
-      await runEffect(
-        administrationStore.addNetworkAdministrator(selectedUser.original_action_hash, userAgents)
-      );
+      // Invite them: they become an administrator when they accept
+      await runEffect(administrationStore.addNetworkAdministrator(selectedUser.original_action_hash));
 
       // Refresh the users list
       await runEffect(administrationStore.fetchAllUsers());
@@ -123,7 +116,7 @@
           }
 
           await runEffect(
-            administrationStore.addNetworkAdministrator(user.original_action_hash, userAgents)
+            administrationStore.addNetworkAdministrator(user.original_action_hash)
           );
           await runEffect(administrationStore.fetchAllUsers());
 

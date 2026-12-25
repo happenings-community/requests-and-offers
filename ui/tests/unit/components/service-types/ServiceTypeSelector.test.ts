@@ -91,13 +91,14 @@ describe('ServiceTypeSelector', () => {
     expect(inputs.every((i) => !i.name)).toBe(true);
   });
 
-  it('names the radio group for a screen reader, and says it is required', async () => {
+  it('names the search box and the radio group for a screen reader, and says a pick is required', async () => {
     const { container, getByRole } = render(ServiceTypeSelector, {
       single: true,
       required: true,
       label: 'Service Type'
     });
     await options(container);
+    expect(getByRole('textbox', { name: 'Search service types...' })).toBeTruthy();
     const group = getByRole('radiogroup', { name: 'Service Type' });
     expect(group.getAttribute('aria-required')).toBe('true');
   });

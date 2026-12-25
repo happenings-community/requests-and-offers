@@ -276,6 +276,7 @@
     <input
       type="text"
       {placeholder}
+      aria-label={placeholder}
       class="input mb-2 w-full"
       {disabled}
       oninput={handleSearchInput}

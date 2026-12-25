@@ -207,7 +207,8 @@ Whether a search in the zome should follow instead of the button is still the te
 | No search | "60 requests loaded" |
 | Searching, still loading | "7 matches in the 60 requests loaded. Loading more…" |
 | Searching, stopped at 100 | "7 matches in the 100 requests loaded." with **Look further**, and "or filter by service type" |
-| With a service type | "7 matches in the 40 Web design requests loaded." |
+| Stopped at 20 matches | "20 matches in the 80 requests loaded." with **Look further** |
+| With a service type, still loading | "7 matches in the 40 Web design requests loaded. Loading more…" |
 | No match, stopped at 100 | "No match in the 100 requests loaded." with **Look further** |
 | List fully loaded | "7 matches in all 84 requests." |
 | My | "2 matches in all 9 of your requests." |

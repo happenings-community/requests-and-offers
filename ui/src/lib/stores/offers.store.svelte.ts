@@ -725,7 +725,7 @@ export const createOffersStore = (): E.Effect<
           E.all(records.map((record) => createEnhancedUIOffer(record, offersService)))
         ),
         E.catchAll((error) =>
-          E.fail(OfferError.fromError(error, OFFER_CONTEXTS.GET_USER_ARCHIVED_OFFERS))
+          E.fail(OfferError.fromError(error, OFFER_CONTEXTS.GET_USER_REMOVED_OFFERS))
         )
       );
 

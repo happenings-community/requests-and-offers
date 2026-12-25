@@ -743,7 +743,7 @@ export const createRequestsStore = (): E.Effect<
           E.all(records.map((record) => createEnhancedUIRequest(record, requestsService)))
         ),
         E.catchAll((error) =>
-          E.fail(RequestError.fromError(error, REQUEST_CONTEXTS.GET_USER_ARCHIVED_REQUESTS))
+          E.fail(RequestError.fromError(error, REQUEST_CONTEXTS.GET_USER_REMOVED_REQUESTS))
         )
       );
 

@@ -1214,28 +1214,28 @@ pub enum ListingValidationError {
   #[error("A new {0} cannot start removed")]
   PostedRemoved(String),
 
-  #[error("A {0} is removed, never deleted")]
+  #[error("{0}s are removed, never deleted")]
   ListingTombstone(String),
 
   #[error("Removing or restoring {what} someone else posted is a role act: {reason}")]
   RemovalIsRoleAct { what: String, reason: String },
 
-  #[error("Removing or restoring a {0} someone else posted needs a reason")]
+  #[error("Removing or restoring a listing someone else posted needs a reason")]
   StatusReasonRequired(String),
 
-  #[error("A {0}'s status reason cannot exceed 500 bytes")]
+  #[error("A listing's status reason cannot exceed 500 bytes")]
   StatusReasonTooLong(String),
 
-  #[error("Removing a {0} changes its status and nothing else")]
+  #[error("Removing a listing changes its status and nothing else")]
   RemovalChangesContent(String),
 
   #[error("A removed {0} takes no change but a restore to active")]
   ChangeWhileRemoved(String),
 
-  #[error("A {0} removed by someone else is restored only by someone who could remove it")]
+  #[error("A listing removed by someone else is restored only by someone who could remove it")]
   RestoreOfAnothersRemoval(String),
 
-  #[error("A {0} its creator removed is restored only by its creator")]
+  #[error("A listing its creator removed is restored only by its creator")]
   OwnRemovalRestoredByOther(String),
 
   #[error("A listing may be linked only to the organisation its entry names")]
@@ -2183,6 +2183,49 @@ mod validation_reason_tests {
     reads(
       ListingValidationError::AmountWithoutUnit,
       "an amount must name its unit",
+    );
+  }
+
+  /// Stewarding step 3: who posts for an organisation, changes, removes and restores.
+  #[test]
+  fn listing_authority_reasons_keep_their_text() {
+    use ListingValidationError as L;
+    let why = || "a member grant does not cover it".to_string();
+    let offer = || "offer".to_string();
+    reads(L::OrganisationGrantWithoutOrganisation(offer()), "offer's organisation grant needs an organisation");
+    reads(L::OrganisationNotAnOriginal(offer()), "offer's organisation must be the original record of an organisation");
+    reads(
+      L::PostForOrganisationIsRoleAct { what: "an offer".into(), reason: why() },
+      "Posting an offer for an organisation is a role act: a member grant does not cover it",
+    );
+    reads(L::OrganisationChanged(offer()), "offer's organisation is set when it is posted and never changes");
+    reads(
+      L::ChangeIsRoleAct { what: "an offer".into(), reason: why() },
+      "Changing an offer is a role act: a member grant does not cover it",
+    );
+    reads(L::PostedRemoved(offer()), "A new offer cannot start removed");
+    reads(L::ListingTombstone(offer()), "offers are removed, never deleted");
+    reads(
+      L::RemovalIsRoleAct { what: "an offer".into(), reason: why() },
+      "Removing or restoring an offer someone else posted is a role act: a member grant does not cover it",
+    );
+    reads(L::StatusReasonRequired(offer()), "Removing or restoring a listing someone else posted needs a reason");
+    reads(L::StatusReasonTooLong(offer()), "A listing's status reason cannot exceed 500 bytes");
+    reads(L::RemovalChangesContent(offer()), "Removing a listing changes its status and nothing else");
+    reads(L::ChangeWhileRemoved(offer()), "A removed offer takes no change but a restore to active");
+    reads(
+      L::RestoreOfAnothersRemoval(offer()),
+      "A listing removed by someone else is restored only by someone who could remove it",
+    );
+    reads(L::OwnRemovalRestoredByOther(offer()), "A listing its creator removed is restored only by its creator");
+    reads(L::LinkedToAnotherOrganisation, "A listing may be linked only to the organisation its entry names");
+  }
+
+  #[test]
+  fn listing_side_reason_keeps_its_text() {
+    reads(
+      ExchangeValidationError::ListingSideCannotStand,
+      "an agreement's listing side is its poster or holds ManageListings for the listing's organisation",
     );
   }
 }

@@ -542,7 +542,7 @@ async fn a_listing_is_removed_never_tombstoned() {
     await_consistency_s(30, [alice, &mallory]).await.unwrap();
 
     let tombstone = forge_tombstone(&conductors[1], &mallory, request.clone()).await;
-    refused(&tombstone, "A request is removed, never deleted", "Mallory tombstoning Alice's request");
+    refused(&tombstone, "requests are removed, never deleted", "Mallory tombstoning Alice's request");
 
     let _: Record = conductors[0]
         .call(

@@ -813,3 +813,108 @@ async fn a_listings_own_links_are_never_tombstoned() {
         .await;
     assert!(creator.is_some(), "the listing's creator still reads");
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct ForgedCompletion {
+    agreement: ActionHash,
+    listing_grant: Option<ActionHash>,
+}
+holochain_serialized_bytes::holochain_serial!(ForgedCompletion);
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct ForgedReview {
+    agreement: ActionHash,
+    rating: u8,
+    on_time: bool,
+    as_agreed: bool,
+    comment: String,
+    listing_grant: Option<ActionHash>,
+}
+holochain_serialized_bytes::holochain_serial!(ForgedReview);
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct ForgedCancellation {
+    agreement: ActionHash,
+    note: String,
+    listing_grant: Option<ActionHash>,
+}
+holochain_serialized_bytes::holochain_serial!(ForgedCancellation);
+
+/// Only a party, or someone holding ManageListings for an organisation's listing, writes
+/// a completion, a review or a cancellation for an exchange. Alice proposes on Bob's
+/// organisation listing; Mallory, outside both the agreement and the organisation,
+/// writes each of the three naming her member grant as if she stood for the listing.
+/// All three are refused. (A counter by someone not standing for the listing is refused
+/// earlier, by the agreement's listing-side rule:
+/// `exchanges_attacks::a_proposals_listing_side_is_its_poster_or_stands_for_it`.)
+///
+/// **To make it go red:** have `stands_for_listing` in `exchanges_integrity` accept any
+/// grant (the three are written).
+#[tokio::test(flavor = "multi_thread")]
+async fn only_a_party_or_a_stand_in_completes_reviews_or_cancels() {
+    const COMPLETION: u8 = 3;
+    const REVIEW: u8 = 4;
+    const CANCELLATION: u8 = 5;
+    let w = world().await;
+    let interest: Record = w.conductors[0]
+        .call(&w.alice.zome("exchanges"), "create_interest", json!({ "listing": w.offer, "listing_type": "Offer" }))
+        .await;
+    w.sync().await;
+    let agreement: Record = w.conductors[0]
+        .call(
+            &w.alice.zome("exchanges"),
+            "create_agreement",
+            json!({
+                "listing": w.offer,
+                "listing_type": "Offer",
+                "interest": interest.action_address(),
+                "primary": { "direction": "Provide", "resource_conforms_to": "Web design", "resource_kind": "Service", "quantity": { "value": "2", "unit": "h" } },
+                "reciprocal": { "direction": "Receive", "resource_conforms_to": "", "resource_kind": "Gift", "quantity": null },
+                "medium": "Free/Pay it Forward",
+                "medium_hash": w.fpf,
+                "terms": "Two hours, agreed by phone.",
+                "delivery_timeframe": { "Preset": "WithinTwoWeeks" }
+            }),
+        )
+        .await;
+    let agreement = agreement.action_address().clone();
+    w.sync().await;
+    let member = Some(grant_for(&w.conductors[3], &w.mallory, "member", None).await);
+
+    let completion = forge_entry(
+        &w.conductors[3],
+        &w.mallory,
+        "exchanges_integrity",
+        COMPLETION,
+        ForgedCompletion { agreement: agreement.clone(), listing_grant: member.clone() },
+    )
+    .await;
+    refused(&completion, "only a party to the agreement writes a completion", "a completion by someone not standing for the listing");
+
+    let review = forge_entry(
+        &w.conductors[3],
+        &w.mallory,
+        "exchanges_integrity",
+        REVIEW,
+        ForgedReview {
+            agreement: agreement.clone(),
+            rating: 5,
+            on_time: true,
+            as_agreed: true,
+            comment: "Great, for them".into(),
+            listing_grant: member.clone(),
+        },
+    )
+    .await;
+    refused(&review, "only a party to the agreement writes a review", "a review by someone not standing for the listing");
+
+    let cancellation = forge_entry(
+        &w.conductors[3],
+        &w.mallory,
+        "exchanges_integrity",
+        CANCELLATION,
+        ForgedCancellation { agreement, note: "Off, for them".into(), listing_grant: member },
+    )
+    .await;
+    refused(&cancellation, "only a party to the agreement writes a cancellation", "a cancellation by someone not standing for the listing");
+}

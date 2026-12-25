@@ -464,7 +464,7 @@
         <p><span class="text-surface-500">Service</span> {service || '\u2014'}</p>
         <p>
           <span class="text-surface-500"
-            >{myRole === 'provider' ? 'Hours offered' : 'Hours requested'}</span
+            >{loadedType === 'Request' ? S.form.hoursRequested : S.form.hoursOffered}</span
           >
           {hoursDecimal ??
             (estimate === null

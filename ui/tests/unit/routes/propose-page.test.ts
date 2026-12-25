@@ -304,8 +304,25 @@ describe('a listing’s figures on the proposal', () => {
   it('sends no hours, and says why, when the estimate is none', async () => {
     openRequest({ time_estimate_hours: '0' });
     await screen.findAllByText('CAD');
-    expect(screen.getByText(/estimated at none/)).toBeTruthy();
+    expect(screen.getByText(/estimated at no hours/)).toBeTruthy();
     expect((await sent()).primary.quantity).toBeNull();
+  });
+
+  /**
+   * The reader here answers a request, so they are its provider. **To make this go red:**
+   * pick the label from `myRole` instead of the listing's type (#582).
+   */
+  it('names the listing’s hours for the listing, not for who reads them', async () => {
+    openRequest({ time_estimate_hours: '3' });
+    await screen.findAllByText('CAD');
+    expect(screen.getByText('Hours requested')).toBeTruthy();
+    expect(screen.queryByText('Hours offered')).toBeNull();
+    cleanup();
+    openWith(INTEREST);
+    render(ProposePage);
+    await screen.findAllByText('CAD');
+    expect(screen.getByText('Hours offered')).toBeTruthy();
+    expect(screen.queryByText('Hours requested')).toBeNull();
   });
 
   it('carries the listing’s amount when it is in the medium chosen, and not otherwise', async () => {

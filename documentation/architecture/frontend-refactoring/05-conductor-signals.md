@@ -108,7 +108,7 @@ pub enum Signal {
 `#[serde(tag = "type")]` means the discriminant arrives on a `type` key, not `_tag`. The TypeScript side therefore decodes on `type` and may re-tag internally:
 
 ```ts
-// ui/src/lib/schemas/signal.schemas.ts
+// Built for #629 as ui/src/lib/schemas/signals.schemas.ts, with typed link and entry names.
 const Variant = <T extends string, F extends S.Struct.Fields>(tag: T, fields: F) =>
   S.Struct({ type: S.Literal(tag), ...fields });
 

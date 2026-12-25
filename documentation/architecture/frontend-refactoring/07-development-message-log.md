@@ -30,7 +30,7 @@ import type { StoreEvents } from './storeEvents';
 export type LogEntry = {
   readonly seq: number;
   readonly at: number;
-  readonly event: keyof StoreEvents;
+  readonly event: keyof StoreEvents | `signal:${ZomeName}`;
   readonly payload: unknown;
   readonly origin: 'local' | 'signal';
   readonly slice?: unknown;      // snapshot of the affected store slice, dev only
@@ -95,7 +95,7 @@ A log is worth much more when two of them can be lined up. Each entry carries `a
 
 ## Consequences
 
-**Gained.** A reproducible artifact to attach to a bug report. Direct support for [proposal 5](05-conductor-signals.md): the `origin` field answers "did this come from my own action or from the network", which is the first question in every signal bug, including echo suppression.
+**Gained.** A reproducible artifact to attach to a bug report. Direct support for [proposal 5](05-conductor-signals.md): the `origin` field answers "did a store say this, or did a zome signal it", which is the first question in every signal bug, including echo suppression. Until signals are routed onto the bus (PR 3.3), the domain zomes' signals go straight to the log, and they are always this agent's own commits (#629).
 
 **Paid.** Almost nothing. Guarded by `dev`, so it compiles out of production builds. The ring buffer is bounded. The one real cost is the slice snapshot, which is why `slice` is optional and off by default; deep-cloning a store's data on every event would be noticeable on list-heavy admin screens.
 

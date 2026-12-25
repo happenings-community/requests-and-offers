@@ -4,7 +4,7 @@ Why this programme is worth doing now rather than later, mapped to the open issu
 
 ## The finding that changed the plan
 
-**All six domain coordinator zomes already emit signals, and the frontend discards every one.** `requests`, `offers`, `users_organizations`, `administration`, `service_types` and `mediums_of_exchange` each implement `post_commit` and call `emit_signal` with the same five-variant `Signal` enum. Only `misc`, which owns no entries, does not, and the newer `exchanges` coordinator emits nothing. Since #308, `HolochainClientService.onZomeSignal` is a registry for per-zome handlers, but only `messaging` registers one; no handler exists for the six domain zomes.
+**All six domain coordinator zomes already emit signals, and no store reacts to any of them.** Since #629 a dev build decodes and records them. `requests`, `offers`, `users_organizations`, `administration`, `service_types` and `mediums_of_exchange` each implement `post_commit` and call `emit_signal` with the same five-variant `Signal` enum. Only `misc`, which owns no entries, does not, and the newer `exchanges` coordinator emits nothing. Since #308, `HolochainClientService.onZomeSignal` is a registry for per-zome handlers, and `messaging` is the only store that registers one; the six domain zomes' handlers record in the event log and do nothing else.
 
 PR #181 states it from the other side: before that PR, "every coordinator zome only did local `post_commit` to `emit_signal`, a cache-invalidation bus for the agent's own UI".
 

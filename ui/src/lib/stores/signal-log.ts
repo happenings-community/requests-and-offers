@@ -23,6 +23,7 @@ export const SIGNALLING_ZOMES = [
 /**
  * What the log keeps of a signal: what happened, to which kind of thing, and the action's hash.
  * Never the entry, which can be a member's profile, since an exported log goes into bug reports.
+ * That holds for signals only: the store events in the same log carry their whole payload.
  */
 const summary = (signal: ZomeSignal) => ({
   type: signal.type,

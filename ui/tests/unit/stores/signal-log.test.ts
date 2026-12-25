@@ -138,7 +138,9 @@ describe('the Rust enum is still the one the schema reads', () => {
       EntryUpdated: ['action', 'app_entry', 'original_app_entry'],
       EntryDeleted: ['action', 'original_app_entry']
     });
-    // The entry's own type is what `subject` reads.
-    expect(rust(`integrity/${zome}`)).toMatch(/#\[serde\(tag = "type"\)\]\s*#\[hdk_entry_types\]/);
+    // The entry's own type is what `subject` reads, and a link type is its bare name.
+    const integrity = rust(`integrity/${zome}`);
+    expect(integrity).toMatch(/#\[serde\(tag = "type"\)\]\s*#\[hdk_entry_types\]/);
+    expect(integrity).toMatch(/#\[derive\(Serialize, Deserialize\)\]\s*#\[hdk_link_types\]/);
   });
 });

@@ -121,13 +121,14 @@ Creates standardized state setters for reactive loading and error state.
 
 ### Cache Utilities
 
-#### `createGenericCacheSyncHelper<T>(arrays: CacheArrays<T>): { syncCacheToState: Function }`
+#### `createGenericCacheSyncHelper<T>(arrays: CacheArrays<T>, compare?: (a: T, b: T) => number): { syncCacheToState: Function }`
 
 Synchronizes cache with reactive state arrays for CRUD operations.
 
 **Parameters:**
 
 - `arrays`: Object containing reactive arrays (all, pending, approved, rejected)
+- `compare` (optional): The order the arrays are kept in. Without it, an added entity goes to the end, and one that is read again moves there
 
 **Returns:** Object with `syncCacheToState` function
 

@@ -19,6 +19,8 @@ import type {
  * Creates a generic cache synchronization helper that works with any entity type
  *
  * @param entityArrays Object containing arrays to synchronize
+ * @param compare The order the arrays are kept in. With none, an added entity goes to the end,
+ *   and one that is read again moves there.
  * @returns Cache sync helper interface
  *
  * @example
@@ -31,13 +33,16 @@ import type {
  * });
  * ```
  */
-export const createGenericCacheSyncHelper = <TEntity extends CacheableEntity>(entityArrays: {
-  readonly all: TEntity[];
-  readonly pending?: TEntity[];
-  readonly approved?: TEntity[];
-  readonly rejected?: TEntity[];
-  readonly [key: string]: TEntity[] | undefined;
-}): CacheSyncHelper<TEntity> => {
+export const createGenericCacheSyncHelper = <TEntity extends CacheableEntity>(
+  entityArrays: {
+    readonly all: TEntity[];
+    readonly pending?: TEntity[];
+    readonly approved?: TEntity[];
+    readonly rejected?: TEntity[];
+    readonly [key: string]: TEntity[] | undefined;
+  },
+  compare?: (a: TEntity, b: TEntity) => number
+): CacheSyncHelper<TEntity> => {
   const getEntityHash = (entity: TEntity): string | null => {
     return entity.original_action_hash?.toString() || null;
   };
@@ -57,9 +62,10 @@ export const createGenericCacheSyncHelper = <TEntity extends CacheableEntity>(en
     const existingIndex = array.findIndex((item) => getEntityHash(item) === hash);
     if (existingIndex !== -1) {
       array[existingIndex] = entity;
-    } else {
-      array.push(entity);
+      return;
     }
+    const next = compare ? array.findIndex((item) => compare(item, entity) > 0) : -1;
+    array.splice(next === -1 ? array.length : next, 0, entity);
   };
 
   const syncCacheToState = (entity: TEntity, operation: CacheOperation): void => {

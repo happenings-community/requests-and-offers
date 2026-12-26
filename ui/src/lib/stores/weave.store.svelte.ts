@@ -119,7 +119,7 @@ function createWeaveStore() {
           mossAvatarBlob = decodeAvatarBase64(mossProfile.avatar);
         }
 
-        console.debug('🧶 Loaded Moss profile:', mossProfile.nickname);
+        console.debug('🧶 Loaded the Moss profile');
       } else {
         mossProfile = null;
         mossAvatarBlob = null;

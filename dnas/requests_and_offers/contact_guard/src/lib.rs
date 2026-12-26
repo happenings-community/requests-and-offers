@@ -36,6 +36,10 @@ pub enum WarrantError {
   /// stay open, so an honest member is never stuck with an exchange.
   #[error("The network's protections stop new exchange steps with this member")]
   CounterpartyWarranted,
+  /// Holochain holds a warrant against a member being added to an organisation, as a
+  /// member or a coordinator. Removing a member or leaving stays open.
+  #[error("The network's protections stop adding this member to an organisation")]
+  OrganisationMemberWarranted,
 }
 
 impl From<WarrantError> for WasmError {
@@ -174,6 +178,10 @@ mod tests {
     assert_eq!(
       WarrantError::CounterpartyWarranted.to_string(),
       "The network's protections stop new exchange steps with this member"
+    );
+    assert_eq!(
+      WarrantError::OrganisationMemberWarranted.to_string(),
+      "The network's protections stop adding this member to an organisation"
     );
   }
 

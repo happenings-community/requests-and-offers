@@ -183,6 +183,19 @@ fn resolve_org_user_input(input: OrganizationUserInput) -> ExternResult<Organiza
   })
 }
 
+/// Refuse to add `user` to an organisation, as a member or a coordinator, if Holochain holds a
+/// warrant against any of their agents (#486). Joining starts a relationship, as proposing an
+/// exchange does; removing a member or leaving stays open. `NoneFound` and `Unchecked` let
+/// it through: refusing on a slow network would stop honest members.
+fn refuse_if_warranted(user: &ActionHash) -> ExternResult<()> {
+  if contact_guard::member_warrant_status(&get_user_agents(user.clone())?)
+    == contact_guard::WarrantStatus::Warranted
+  {
+    return Err(contact_guard::WarrantError::OrganisationMemberWarranted.into());
+  }
+  Ok(())
+}
+
 #[hdk_extern]
 pub fn add_member_to_organization(input: OrganizationUserInput) -> ExternResult<bool> {
   let input = resolve_org_user_input(input)?;
@@ -195,6 +208,7 @@ pub fn add_member_to_organization(input: OrganizationUserInput) -> ExternResult<
   if is_organization_member(input.clone())? {
     return Err(OrganizationsError::AlreadyMember.into());
   }
+  refuse_if_warranted(&input.user_original_action_hash.0)?;
 
   create_link(
     input.organization_original_action_hash.0.clone(),
@@ -325,6 +339,8 @@ pub fn add_coordinator_to_organization(input: OrganizationUserInput) -> ExternRe
   if !is_organization_accepted(&input.organization_original_action_hash.0)? {
     return Err(AdministrationError::EntityNotAccepted("organization".to_string()).into());
   }
+
+  refuse_if_warranted(&input.user_original_action_hash.0)?;
 
   // Add as member first if not already a member
   if !is_organization_member(input.clone())? {

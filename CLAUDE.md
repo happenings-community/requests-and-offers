@@ -207,10 +207,10 @@ cd ui && bun run test:unit                 # does not
 ```
 
 ### Port Management
-If port conflicts occur:
+A taken port may be somebody's running app. Look before stopping anything, and pick another port rather than kill a process you did not start:
 ```bash
-lsof -ti:8888 | xargs kill -9
-lsof -ti:4444 | xargs kill -9
+ss -ltnp | grep :8880      # who holds the UI port
+UI_PORT=8895 bun start:web # a second stack, beside the first
 ```
 
 ### hREA Integration
@@ -218,5 +218,5 @@ The hREA DNA is downloaded to `workdir/hrea.dna` on install, and re-downloaded w
 
 ---
 
-- Don't run the app yourself, it breaks the manual tests of the user.
+- Run the app when a change needs seeing or testing, always in a stack of your own and never in one somebody is using: `documentation/guides/web-dev-mode.md`, "Running it as an agent".
 - NEVER sign the commits with your name. NEVER mention Claude in the commit messages.

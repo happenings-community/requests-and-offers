@@ -63,6 +63,23 @@ describe('searching time zones', () => {
     expect(found('-050')).toEqual(['America/New_York', 'America/Toronto']);
   });
 
+  it('never empties while the offset of any zone is typed, however it is written', () => {
+    const all = Intl.supportedValuesOf('timeZone').map((id) => timeZoneOption(id, winter));
+    const written = new Set(
+      all.flatMap(({ offsetLabel }) => {
+        const [, sign, hh, mm] = /UTC([+-])(\d\d):(\d\d)/.exec(offsetLabel)!;
+        const h = String(Number(hh));
+        return [`${sign}${hh}:${mm}`, `${sign}${hh}${mm}`, `${sign}${h}:${mm}`, `${sign}${h}${mm}`];
+      })
+    );
+    const emptied = [...written].flatMap((text) =>
+      [...text]
+        .map((_, i) => text.slice(0, i + 1))
+        .filter((typed) => searchTimeZones(all, typed).length === 0)
+    );
+    expect([...new Set(emptied)]).toEqual([]);
+  });
+
   it('returns every zone for an empty search, and none for a place it does not know', () => {
     expect(found('  ')).toHaveLength(zones.length);
     expect(found('atlantis')).toEqual([]);

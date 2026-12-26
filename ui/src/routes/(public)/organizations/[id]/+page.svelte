@@ -207,7 +207,6 @@
       resolvedContactName = '';
     }
   });
-  $inspect(organization?.contact);
   // Load organization when the component mounts
   $effect(() => {
     // untrack: the refresh writes the current user, which must not re-run this effect

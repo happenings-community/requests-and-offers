@@ -35,6 +35,7 @@ The enforcement limits are listed under Known gaps in 0.6.0-alpha.2 below.
 - **Platform**: the hApp moves from Holochain 0.7.0 to 0.7.3: `hdk` 0.7.3, `hdi` 0.8.3, the Nix shell's conductor, `hc` 0.7.3 and `lair-keystore` 0.9.0, `@holochain/client` 0.21.3 and `@holochain/hc-spin` 0.700.3 ([#571](https://github.com/happenings-community/requests-and-offers/issues/571)).
   The messaging zome's `recv_remote_signal` grant is written in the 0.7.3 capability shape (`CapGrant::new_zome_call_grant` with `GrantConstraint::Unrestricted`).
   The integrity zomes are rebuilt against `hdi` 0.8.3, so the DNA hash changes and this starts a new network.
+- **Privacy**: the browser console no longer prints member data: names, profile fields, listing titles, or a status with its suspension reason, on the admin pages and in the stores behind every page; the member details window follows in [#656](https://github.com/happenings-community/requests-and-offers/pull/656) ([#670](https://github.com/happenings-community/requests-and-offers/issues/670)).
 
 ## [0.6.0-alpha.2] - 2026-11-23
 

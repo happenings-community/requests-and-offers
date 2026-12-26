@@ -397,7 +397,7 @@ const createEventHandlers = (
   const handleUserAccepted = (user: UIUser) => {
     pipe(createPersonFromUser(user), E.runPromise)
       .then((agent) => {
-        if (agent) console.log(`hREA Store: accepted user "${user.name}" has a person agent`);
+        if (agent) console.log('hREA Store: an accepted user has a person agent');
         retryPendingProposals();
       })
       .catch((err) => console.error('hREA Store: Failed to create person agent:', err));
@@ -406,10 +406,7 @@ const createEventHandlers = (
   const handleOrganizationAccepted = (organization: UIOrganization) => {
     pipe(createOrganizationFromOrg(organization), E.runPromise)
       .then((agent) => {
-        if (agent)
-          console.log(
-            `hREA Store: accepted organization "${organization.name}" has an organization agent`
-          );
+        if (agent) console.log('hREA Store: an accepted organization has an organization agent');
         retryPendingProposals();
       })
       .catch((err) => console.error('hREA Store: Failed to create organization agent:', err));
@@ -537,7 +534,6 @@ const createEventHandlers = (
   };
 
   const handleRequestCreated = (request: UIRequest) => {
-    console.log('hREA Store: Request created, auto-creating proposal:', request.title);
     pipe(createProposalFromRequest(request), E.runPromise).catch((err) =>
       console.error('hREA Store: Failed to create proposal from request:', err)
     );
@@ -562,7 +558,6 @@ const createEventHandlers = (
   };
 
   const handleOfferCreated = (offer: UIOffer) => {
-    console.log('hREA Store: Offer created, auto-creating proposal:', offer.title);
     pipe(createProposalFromOffer(offer), E.runPromise).catch((err) =>
       console.error('hREA Store: Failed to create proposal from offer:', err)
     );
@@ -583,14 +578,12 @@ const createEventHandlers = (
   };
 
   const handleRequestUpdated = (request: UIRequest) => {
-    console.log('hREA Store: Request updated, recreating proposal:', request.title);
     pipe(handleRequestUpdatedFn(request), E.runPromise).catch((err) =>
       console.error('hREA Store: Failed to handle request update:', err)
     );
   };
 
   const handleOfferUpdated = (offer: UIOffer) => {
-    console.log('hREA Store: Offer updated, recreating proposal:', offer.title);
     pipe(handleOfferUpdatedFn(offer), E.runPromise).catch((err) =>
       console.error('hREA Store: Failed to handle offer update:', err)
     );
@@ -963,7 +956,6 @@ export const createHreaStore = (): E.Effect<
       // Check if we already have an agent for this user
       const existingAgent = findAgentByActionHash(state.agents, userHash, 'user');
       if (existingAgent) {
-        console.log('hREA Store: Agent already exists for user:', user.name);
         addUserAgentMapping(userHash, existingAgent.id);
         return E.succeed(existingAgent);
       }
@@ -988,7 +980,7 @@ export const createHreaStore = (): E.Effect<
         ),
         E.tapError((error) =>
           E.sync(() => {
-            console.error(`hREA Store: Failed to create Person Agent for user "${name}":`, error);
+            console.error('hREA Store: Failed to create a Person Agent:', error);
           })
         ),
         E.ensuring(
@@ -1031,7 +1023,7 @@ export const createHreaStore = (): E.Effect<
         ),
         E.tapError((error) =>
           E.sync(() => {
-            console.error(`hREA Store: Failed to update Person Agent for user "${name}":`, error);
+            console.error('hREA Store: Failed to update a Person Agent:', error);
           })
         ),
         E.mapError((error) => HreaError.fromError(error, ERROR_CONTEXTS.UPDATE_PERSON))
@@ -1056,7 +1048,6 @@ export const createHreaStore = (): E.Effect<
       // Check if we already have an agent for this organization
       const existingAgent = findAgentByActionHash(state.agents, organizationHash, 'organization');
       if (existingAgent) {
-        console.log('hREA Store: Agent already exists for organization:', organization.name);
         addOrganizationAgentMapping(organizationHash, existingAgent.id);
         return E.succeed(existingAgent);
       }
@@ -1078,9 +1069,6 @@ export const createHreaStore = (): E.Effect<
         ),
         E.tap((agent) =>
           E.sync(() => {
-            console.log(
-              `hREA Store: Created Organization Agent "${agent.name}" with ID: ${agent.id}`
-            );
             addOrganizationAgentMapping(organizationHash, agent.id);
             // Add the new agent to the agents list immediately
             state.agents = [...state.agents, agent];
@@ -1088,7 +1076,7 @@ export const createHreaStore = (): E.Effect<
         ),
         E.tapError((error) =>
           E.sync(() => {
-            console.error(`hREA Store: Failed to create Organization Agent for "${name}":`, error);
+            console.error('hREA Store: Failed to create an Organization Agent:', error);
           })
         ),
         E.ensuring(
@@ -1131,10 +1119,7 @@ export const createHreaStore = (): E.Effect<
         ),
         E.tapError((error) =>
           E.sync(() => {
-            console.error(
-              `hREA Store: Failed to update Organization Agent for organization "${name}":`,
-              error
-            );
+            console.error('hREA Store: Failed to update an Organization Agent:', error);
           })
         ),
         E.mapError((error) => HreaError.fromError(error, ERROR_CONTEXTS.UPDATE_PERSON))
@@ -1568,7 +1553,6 @@ export const createHreaStore = (): E.Effect<
                   (user) => user.original_action_hash?.toString() === userHash
                 );
                 if (matchingUser) {
-                  console.log(`hREA Store: Found existing user agent for "${agent.name}"`);
                   addUserAgentMapping(userHash, agent.id);
                   return;
                 }
@@ -1581,7 +1565,6 @@ export const createHreaStore = (): E.Effect<
                   (org) => org.original_action_hash?.toString() === orgHash
                 );
                 if (matchingOrg) {
-                  console.log(`hREA Store: Found existing organization agent for "${agent.name}"`);
                   addOrganizationAgentMapping(orgHash, agent.id);
                 }
               }
@@ -1598,13 +1581,7 @@ export const createHreaStore = (): E.Effect<
               }
 
               // Create a new agent for this user
-              console.log(`hREA Store: Creating new agent for user "${user.name}"`);
-              const newAgent = yield* createPersonFromUser(user);
-              if (newAgent) {
-                console.log(
-                  `hREA Store: Successfully created agent "${newAgent.name}" for user "${user.name}"`
-                );
-              }
+              yield* createPersonFromUser(user);
             }
 
             // Third, create missing organization agents
@@ -1618,13 +1595,7 @@ export const createHreaStore = (): E.Effect<
               }
 
               // Create a new agent for this organization
-              console.log(`hREA Store: Creating new agent for organization "${organization.name}"`);
-              const newAgent = yield* createOrganizationFromOrg(organization);
-              if (newAgent) {
-                console.log(
-                  `hREA Store: Successfully created agent "${newAgent.name}" for organization "${organization.name}"`
-                );
-              }
+              yield* createOrganizationFromOrg(organization);
             }
 
             console.log(
@@ -1910,7 +1881,6 @@ export const createHreaStore = (): E.Effect<
       if (existingProposalId) {
         const existingProposal = state.proposals.find((p) => p.id === existingProposalId);
         if (existingProposal) {
-          console.log('hREA Store: Proposal already exists for request:', request.title);
           return E.succeed(existingProposal);
         }
       }
@@ -1928,9 +1898,6 @@ export const createHreaStore = (): E.Effect<
             const reqHash = request.original_action_hash?.toString();
             if (reqHash) {
               state.pendingRequestQueue.set(reqHash, request);
-              console.log(
-                `hREA Store: Queued request "${request.title}" - waiting for agent to be created`
-              );
             }
             return null;
           }
@@ -2030,9 +1997,6 @@ export const createHreaStore = (): E.Effect<
           // Remove from pending queue on success
           state.pendingRequestQueue.delete(requestHash);
 
-          console.log(
-            `hREA Store: Created proposal "${createdProposal.name}" publishing ${createdIntents.length} intents`
-          );
           return createdProposal;
         }),
         E.catchAll((error) => {
@@ -2044,9 +2008,6 @@ export const createHreaStore = (): E.Effect<
             errorStr.includes('agent not found');
           if (isPrereqMissing) {
             state.pendingRequestQueue.set(requestHash, request);
-            console.log(
-              `hREA Store: Queued request "${request.title}" for retry - prerequisites not yet available`
-            );
           } else {
             console.error('hREA Store: Failed to create proposal from request:', error);
             setters.setError(
@@ -2414,7 +2375,6 @@ export const createHreaStore = (): E.Effect<
       if (existingProposalId) {
         const existingProposal = state.proposals.find((p) => p.id === existingProposalId);
         if (existingProposal) {
-          console.log('hREA Store: Proposal already exists for offer:', offer.title);
           return E.succeed(existingProposal);
         }
       }
@@ -2432,9 +2392,6 @@ export const createHreaStore = (): E.Effect<
             const ofrHash = offer.original_action_hash?.toString();
             if (ofrHash) {
               state.pendingOfferQueue.set(ofrHash, offer);
-              console.log(
-                `hREA Store: Queued offer "${offer.title}" - waiting for agent to be created`
-              );
             }
             return null;
           }
@@ -2534,9 +2491,6 @@ export const createHreaStore = (): E.Effect<
           // Remove from pending queue on success
           state.pendingOfferQueue.delete(offerHash);
 
-          console.log(
-            `hREA Store: Created proposal "${createdProposal.name}" publishing ${createdIntents.length} intents`
-          );
           return createdProposal;
         }),
         E.catchAll((error) => {
@@ -2548,9 +2502,6 @@ export const createHreaStore = (): E.Effect<
             errorStr.includes('agent not found');
           if (isPrereqMissing) {
             state.pendingOfferQueue.set(offerHash, offer);
-            console.log(
-              `hREA Store: Queued offer "${offer.title}" for retry - prerequisites not yet available`
-            );
           } else {
             console.error('hREA Store: Failed to create proposal from offer:', error);
             setters.setError(
@@ -2865,14 +2816,10 @@ export const createHreaStore = (): E.Effect<
             const creatorHash = request.creator?.toString();
             if (!creatorHash || !state.userAgentMappings.has(creatorHash)) continue;
 
-            console.log(`hREA Store: Creating retroactive proposal for request "${request.title}"`);
             yield* pipe(
               createProposalFromRequest(request),
               E.catchAll((err) => {
-                console.error(
-                  `hREA Store: Failed retroactive proposal for request "${request.title}":`,
-                  err
-                );
+                console.error('hREA Store: Failed retroactive proposal for a request:', err);
                 return E.succeed(null);
               })
             );
@@ -2889,14 +2836,10 @@ export const createHreaStore = (): E.Effect<
             const creatorHash = offer.creator?.toString();
             if (!creatorHash || !state.userAgentMappings.has(creatorHash)) continue;
 
-            console.log(`hREA Store: Creating retroactive proposal for offer "${offer.title}"`);
             yield* pipe(
               createProposalFromOffer(offer),
               E.catchAll((err) => {
-                console.error(
-                  `hREA Store: Failed retroactive proposal for offer "${offer.title}":`,
-                  err
-                );
+                console.error('hREA Store: Failed retroactive proposal for an offer:', err);
                 return E.succeed(null);
               })
             );
@@ -2933,13 +2876,13 @@ export const createHreaStore = (): E.Effect<
 
       for (const request of pendingRequests) {
         pipe(createProposalFromRequest(request), E.runPromise).catch((err) =>
-          console.error(`hREA Store: Retry failed for request "${request.title}":`, err)
+          console.error('hREA Store: Retry failed for a request:', err)
         );
       }
 
       for (const offer of pendingOffers) {
         pipe(createProposalFromOffer(offer), E.runPromise).catch((err) =>
-          console.error(`hREA Store: Retry failed for offer "${offer.title}":`, err)
+          console.error('hREA Store: Retry failed for an offer:', err)
         );
       }
     };

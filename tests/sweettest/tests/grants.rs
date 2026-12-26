@@ -3525,3 +3525,172 @@ async fn a_member_holding_no_data_is_refused_once_she_asks() {
         .await;
     assert!(!to_bob.is_empty(), "a message to a member with no warrant should be sent");
 }
+
+/// Exchange steps with a warranted member: what starts or deepens dealings is refused,
+/// what closes them stays open (#486, decided 19 December).
+///
+/// Before the warrant, Mallory posts two offers, Bob shows interest in the first, and
+/// Mallory proposes to him on it. Once Bob holds a warrant against her (made as in
+/// `a_warranted_member_cannot_be_written_to`), Bob cannot accept or counter her proposal,
+/// propose to her himself, or show interest in her other offer; he can still decline her
+/// proposal and withdraw his interest, so he is never stuck with an open exchange.
+///
+/// **To make this go red:** take the `refuse_if_warranted` call out of
+/// `respond_to_agreement` in `exchanges/src/exchange.rs`: Bob's acceptance is recorded.
+#[tokio::test(flavor = "multi_thread")]
+async fn exchange_steps_with_a_warranted_member() {
+    let mallory_config =
+        SweetConductorConfig::standard().tune_conductor(|tc| tc.disable_self_validation = true);
+    let real = vec![SweetConductorConfig::standard(), SweetConductorConfig::standard()];
+    let (conductors, cells, mallory) = setup_agents_and_a_forger_with(real, true, mallory_config).await;
+    let (alice, bob) = (&cells[0], &cells[1]);
+    let all = [alice, bob, &mallory];
+    let users = everyone_accepted(&conductors, &all).await;
+
+    // Before the warrant: two offers by Mallory, Bob's interest, Mallory's proposal.
+    let service_type = a_service_type(&conductors[0], alice, "Web Design Review").await;
+    await_consistency_s(30, all).await.unwrap();
+    let mut offers = Vec::new();
+    for title in ["Web design review", "Logo sketch"] {
+        let offer: Record = conductors[2]
+            .call(&mallory.zome("offers"), "create_offer", sample_offer(title, service_type.clone()))
+            .await;
+        offers.push(offer.signed_action.hashed.hash.clone());
+    }
+    await_consistency_s(30, all).await.unwrap();
+    let interest: Record = conductors[1]
+        .call(
+            &bob.zome("exchanges"),
+            "create_interest",
+            serde_json::json!({ "listing": offers[0], "listing_type": "Offer" }),
+        )
+        .await;
+    let interest = interest.signed_action.hashed.hash.clone();
+    await_consistency_s(30, all).await.unwrap();
+    let proposal_input = serde_json::json!({
+        "listing": offers[0],
+        "listing_type": "Offer",
+        "interest": interest,
+        "primary": {
+            "direction": "Provide",
+            "resource_conforms_to": "Web design",
+            "resource_kind": "Service",
+            "quantity": { "value": "2", "unit": "h" }
+        },
+        "reciprocal": {
+            "direction": "Receive",
+            "resource_conforms_to": "",
+            "resource_kind": "Gift",
+            "quantity": null
+        },
+        "medium": "Pay it forward",
+        "terms": "Two hours of design review over a call.",
+        "delivery_timeframe": { "Preset": "WithinTwoWeeks" }
+    });
+    let proposal: Record = conductors[2]
+        .call(&mallory.zome("exchanges"), "create_agreement", proposal_input.clone())
+        .await;
+    let proposal = proposal.signed_action.hashed.hash.clone();
+
+    // The warrant: a copy of Bob's message with no grant, published by Mallory.
+    let sent: Vec<SentMessage> = conductors[1]
+        .call(
+            &bob.zome("messaging"),
+            "send_message",
+            SendMessageInput { to_user: users[2].clone(), content: "hello".to_string() },
+        )
+        .await;
+    await_consistency_s(30, all).await.unwrap();
+    let record: Option<Record> = conductors[2]
+        .call(&mallory.zome("forge"), "forge_get", sent[0].hash.clone())
+        .await;
+    let message: EncryptedMessage = record
+        .expect("Mallory should see the message Bob sent her")
+        .entry()
+        .to_app_option()
+        .unwrap()
+        .expect("an EncryptedMessage entry");
+    let messaging = zome_index(&conductors[2], &mallory, "messaging_integrity").await;
+    forge_entry(
+        &conductors[2],
+        &mallory,
+        messaging,
+        ENCRYPTED_MESSAGE,
+        EncryptedMessage { encrypted: message.encrypted.clone(), grant: None },
+    )
+    .await
+    .unwrap_or_else(|e| panic!("with her own validation off, Mallory's write should be committed; got {e}"));
+    let dna = mallory.cell_id().dna_hash().clone();
+    let started = std::time::Instant::now();
+    loop {
+        let warrants = conductors[1]
+            .get_spaces()
+            .dht_store(&dna)
+            .unwrap()
+            .as_read()
+            .warrants_by_author(bob.agent_pubkey().clone())
+            .await
+            .unwrap();
+        if warrants.iter().any(|w| &w.warrantee == mallory.agent_pubkey()) {
+            break;
+        }
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(120),
+            "Bob should warrant Mallory within 120 s"
+        );
+        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+    }
+    println!("Bob warranted Mallory after {:?}", started.elapsed());
+
+    // After: each step that starts or deepens dealings is refused by the warrant check.
+    let refused = "The network's protections stop new exchange steps with this member";
+    let steps: [(&str, &str, serde_json::Value); 4] = [
+        (
+            "accepting her proposal",
+            "respond_to_agreement",
+            serde_json::json!({ "agreement": proposal, "accepted": true, "note": "" }),
+        ),
+        (
+            "countering her proposal",
+            "counter_agreement",
+            serde_json::json!({
+                "agreement": proposal,
+                "primary_quantity": { "value": "3", "unit": "h" },
+                "reciprocal_quantity": null,
+                "delivery_timeframe": { "Preset": "WithinAMonth" }
+            }),
+        ),
+        ("proposing to her", "create_agreement", proposal_input),
+        (
+            "showing interest in her other offer",
+            "create_interest",
+            serde_json::json!({ "listing": offers[1], "listing_type": "Offer" }),
+        ),
+    ];
+    for (step, function, input) in steps {
+        let attempt = reason(
+            conductors[1]
+                .call_fallible::<_, Record>(&bob.zome("exchanges"), function, input)
+                .await,
+        );
+        match attempt {
+            Ok(_) => panic!("{step} with a warranted member should be refused, but was recorded"),
+            Err(text) => assert!(
+                text.contains(refused),
+                "{step} with a warranted member should be refused by the warrant check; got {text}"
+            ),
+        }
+    }
+
+    // ...and the steps that close dealings stay open.
+    let _: Record = conductors[1]
+        .call(
+            &bob.zome("exchanges"),
+            "respond_to_agreement",
+            serde_json::json!({ "agreement": proposal, "accepted": false, "note": "Not now." }),
+        )
+        .await;
+    let _: ActionHash = conductors[1]
+        .call(&bob.zome("exchanges"), "withdraw_interest", interest)
+        .await;
+}

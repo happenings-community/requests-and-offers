@@ -149,13 +149,15 @@ A cancellation written before any response reads as *withdrawn* rather than *can
 | `get_my_exchanges` | `()` | `Vec<Exchange>` | both roles, through `UserAgreements` |
 | `get_exchanges_for_listing` | `ActionHash` | `Vec<Exchange>` | |
 
+**No new exchange steps with a warranted member** (#486, decided 19 December 2026). A step that starts or deepens dealings is refused when Holochain holds a warrant against the other party, read from all of their agents with `contact_guard::member_warrant_status` (`refuse_if_warranted`): `create_interest` (the listing's author), `create_agreement` (the other party), `counter_agreement` (the proposal's writer, checked before the decline is written, since the decline and the counter must be adjacent on the chain) and `respond_to_agreement` when accepting. The refusal reads "The network's protections stop new exchange steps with this member". A step that closes dealings stays open: declining, cancelling, completing, reviewing and withdrawing an interest, so an honest member who dealt with someone before a warrant is never stuck with an open exchange. As for messages, an unchecked answer lets the step through.
+
 **The caller never names the parties.** `create_agreement` takes the listing, the interest and the terms; it reads the listing's author and the interest's author, decides provider, receiver and counterparty from the listing type, and writes them into the entry. Validation derives them again from the same records and refuses a mismatch, so a client that lies about who provides is refused rather than trusted.
 
 ### 3.3. Cross-zome interactions
 
-`exchanges_coordinator` declares only `utils`, `hdk`, `serde` and `exchanges_integrity`, and calls exactly two other coordinators:
+`exchanges_coordinator` declares only `utils`, `contact_guard`, `hdk`, `serde` and `exchanges_integrity`, and calls exactly two other coordinators:
 
-- `users_organizations`: `get_agent_user`, to resolve the acting agent to an accepted user.
+- `users_organizations`: `get_agent_user`, to resolve the acting agent to an accepted user, and `get_user_agents`, to read the other party's agents for the warrant check.
 - `administration`: `check_if_entity_is_accepted`, so a suspended member cannot write.
 
 It has no dependency on messaging, and it should keep none: conversations arrive in alpha.2 beside the exchange process as a module, not under it.
@@ -182,6 +184,7 @@ Two decisions worth knowing before changing this code:
 ## 5. Testing status
 
 - **Sweettest** (`tests/sweettest/tests/exchanges.rs`): the two-agent walk through the whole lifecycle, asserting the derived status from the other conductor at each step. Run with `--test-threads=1`: four tests in parallel is eight conductors on one machine and the consistency waits time out.
+- **Sweettest** (`tests/sweettest/tests/grants.rs`, `exchange_steps_with_a_warranted_member`): with a real warrant, the four refused steps are refused by the warrant check, and declining and withdrawing still succeed.
 - **Unit**: the schema rules, the store's refusal to call the zome with an input the DHT would refuse, and the pure predicates behind the list and the detail page.
 - **E2E** (`09-exchanges.spec.ts`): the interest and proposal path. The accept and complete transitions are the named gap.
 

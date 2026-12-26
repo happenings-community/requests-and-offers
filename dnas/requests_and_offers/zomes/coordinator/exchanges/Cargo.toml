@@ -9,6 +9,7 @@ name = "exchanges"
 
 [dependencies]
 utils = { workspace = true }
+contact_guard = { workspace = true }
 hdk = { workspace = true }
 serde = { workspace = true }
 exchanges_integrity = { workspace = true }

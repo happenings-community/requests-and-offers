@@ -6,7 +6,8 @@ use utils::{
   grants::{require_grant, Ability},
 };
 
-use crate::external_calls::{check_if_entity_is_accepted, get_agent_user};
+use crate::external_calls::{check_if_entity_is_accepted, get_agent_user, get_user_agents};
+use contact_guard::{member_warrant_status, WarrantError, WarrantStatus};
 
 // ---------------------------------------------------------------------------
 // Inputs
@@ -128,6 +129,17 @@ fn user_for_agent(agent: AgentPubKey) -> ExternResult<ActionHash> {
     .first()
     .and_then(|l| l.target.clone().into_action_hash())
     .ok_or(CommonError::ActionHashNotFound("user".to_string()).into())
+}
+
+/// Refuses an exchange step that starts or deepens dealings with a member Holochain holds
+/// a warrant against (#486), read from all of the member's agents. An unchecked answer
+/// lets the step through, as for messages. Steps that close dealings do not call this.
+fn refuse_if_warranted(user: &ActionHash) -> ExternResult<()> {
+  let agents = get_user_agents(user.clone())?;
+  if member_warrant_status(&agents) == WarrantStatus::Warranted {
+    return Err(WarrantError::CounterpartyWarranted.into());
+  }
+  Ok(())
 }
 
 /// Resolves a client-supplied hash to its Create. Propagating: every caller
@@ -325,6 +337,7 @@ pub fn create_interest(input: CreateInterestInput) -> ExternResult<Record> {
   if listing_record.action().author() == &my_pubkey()? {
     return Err(CommonError::InvalidData("a member cannot register interest in their own listing".to_string()).into());
   }
+  refuse_if_warranted(&user_for_agent(listing_record.action().author().clone())?)?;
   // Validation refuses a second live interest too (#354); asking our own chain
   // first gives the member a plain answer instead of a validation failure.
   if have_live_interest(&listing)? {
@@ -417,6 +430,7 @@ pub fn create_agreement(input: CreateAgreementInput) -> ExternResult<Record> {
     return Err(AdministrationError::Unauthorized.into());
   };
   let other_user = user_for_agent(other_agent)?;
+  refuse_if_warranted(&other_user)?;
 
   let (listing_author_user, interested_user) = if me == listing_author {
     (my_user.clone(), other_user.clone())
@@ -472,7 +486,9 @@ pub fn counter_agreement(input: CounterAgreementInput) -> ExternResult<Record> {
   }
 
   // Read before the decline: the counter must follow the decline on the chain
-  // with nothing between them, and a grant lookup is a read, not a write.
+  // with nothing between them, and a grant lookup is a read, not a write. So is
+  // the warrant check on the member the counter goes to.
+  refuse_if_warranted(&countered_writer(&countered, &me))?;
   let grant = require_grant(Ability::Participate, None)?;
 
   let decline = create_entry(&EntryTypes::Response(Response {
@@ -540,6 +556,10 @@ pub fn respond_to_agreement(input: RespondInput) -> ExternResult<Record> {
   }
   if !links_from(agreement_hash.clone(), LinkTypes::AgreementCancellations)?.is_empty() {
     return Err(CommonError::InvalidData("this proposal was withdrawn".to_string()).into());
+  }
+  // Accepting deepens dealings; declining steps out of them and stays open.
+  if input.accepted {
+    refuse_if_warranted(&countered_writer(&agreement, &me))?;
   }
   let hash = create_entry(&EntryTypes::Response(Response {
     agreement: agreement_hash.clone(),

@@ -1921,6 +1921,7 @@ dependencies = [
 name = "exchanges"
 version = "0.1.0"
 dependencies = [
+ "contact_guard",
  "exchanges_integrity",
  "hdk",
  "serde",

@@ -30,6 +30,12 @@ pub enum WarrantError {
   /// Every holder of a role is warranted, so a role message would reach nobody in it.
   #[error("The network's protections stop messages to every holder of this role")]
   RoleHoldersWarranted,
+  /// Holochain holds a warrant against the other party of an exchange step that starts
+  /// or deepens dealings (showing interest, proposing, countering, accepting). Steps
+  /// that close dealings (declining, cancelling, completing, reviewing, withdrawing)
+  /// stay open, so an honest member is never stuck with an exchange.
+  #[error("The network's protections stop new exchange steps with this member")]
+  CounterpartyWarranted,
 }
 
 impl From<WarrantError> for WasmError {
@@ -164,6 +170,10 @@ mod tests {
     assert_eq!(
       WarrantError::RoleHoldersWarranted.to_string(),
       "The network's protections stop messages to every holder of this role"
+    );
+    assert_eq!(
+      WarrantError::CounterpartyWarranted.to_string(),
+      "The network's protections stop new exchange steps with this member"
     );
   }
 

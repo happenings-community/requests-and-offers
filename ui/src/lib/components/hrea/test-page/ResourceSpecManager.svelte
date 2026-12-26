@@ -73,15 +73,10 @@
     });
 
     const unsubscribeUserCreated = storeEventBus.on('user:created', ({ user }) => {
-      console.log('User created, hREA auto-creating person agent:', user.name);
       syncInfo.lastSyncEvent = `Auto-user created: ${formatUserName(user.name)}`;
     });
 
     const unsubscribeOrgCreated = storeEventBus.on('organization:created', ({ organization }) => {
-      console.log(
-        'Organization created, hREA auto-creating organization agent:',
-        organization.name
-      );
       syncInfo.lastSyncEvent = `Auto-org created: ${organization.name}`;
     });
 
@@ -152,17 +147,15 @@
             // Update existing agent
             await runEffect(hreaStore.syncUserToAgent(user));
             results.updated++;
-            console.log(`Updated agent for user: ${user.name}`);
           } else {
             // Create new agent
             await runEffect(hreaStore.syncUserToAgent(user));
             results.created++;
-            console.log(`Created agent for user: ${user.name}`);
           }
 
           results.synced++;
         } catch (err) {
-          console.error(`Error syncing user ${user.name}:`, err);
+          console.error('Error syncing a user:', err);
           results.errors++;
         }
       }
@@ -199,17 +192,15 @@
             // Update existing agent
             await runEffect(hreaStore.syncOrganizationToAgent(org));
             results.updated++;
-            console.log(`Updated agent for organization: ${org.name}`);
           } else {
             // Create new agent
             await runEffect(hreaStore.syncOrganizationToAgent(org));
             results.created++;
-            console.log(`Created agent for organization: ${org.name}`);
           }
 
           results.synced++;
         } catch (err) {
-          console.error(`Error syncing organization ${org.name}:`, err);
+          console.error('Error syncing an organization:', err);
           results.errors++;
         }
       }
@@ -345,14 +336,6 @@
 
   onMount(async () => {
     console.log('ResourceSpecManager mounted');
-    console.log('hreaStore state:', {
-      resourceSpecifications: hreaStore.resourceSpecifications,
-      agents: hreaStore.agents,
-      loading: hreaStore.loading,
-      error: hreaStore.error,
-      apolloClient: hreaStore.apolloClient
-    });
-
     // Setup event listeners for automatic syncing
     setupEventListeners();
 

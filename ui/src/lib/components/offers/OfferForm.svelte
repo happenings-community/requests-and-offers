@@ -99,7 +99,6 @@
   $effect(() => {
     if (offer && mode === 'edit') {
       // Update service types and mediums of exchange from the offer
-      console.log('Updating service types and mediums of exchange from the offer', offer);
       if (offer.service_type_hash) {
         serviceTypeHashes = [offer.service_type_hash];
       }

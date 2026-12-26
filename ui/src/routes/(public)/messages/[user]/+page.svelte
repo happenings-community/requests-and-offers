@@ -26,6 +26,7 @@
     showsAsAgreement,
     type TimelineItem
   } from '$lib/utils/messaging-threads';
+  import { isSendKey } from '$lib/utils/composer-keys';
   import { paths } from '$lib/paths';
   import { COMMON_STRINGS as C } from '$lib/strings/common.strings';
 
@@ -138,6 +139,15 @@
         ? fill(S.conversation.tooLongSplit, { count: pieces })
         : S.conversation.limitNear
   );
+
+  /**
+   * Send, from the button or from a key. A key press is refused exactly where the button is
+   * disabled; an empty box is `conversation.send`'s own to ignore.
+   */
+  function sendDraft() {
+    if (conversation.sending || tooLong) return;
+    void conversation.send();
+  }
 
   const whenOf = (at: number) => formatMessageTime(at);
 </script>
@@ -474,7 +484,7 @@
         class="flex flex-col gap-2"
         onsubmit={(e) => {
           e.preventDefault();
-          conversation.send();
+          sendDraft();
         }}
       >
         <label class="sr-only" for="composer"
@@ -486,7 +496,17 @@
           rows="3"
           bind:value={conversation.draft}
           placeholder={fill(S.conversation.composer.placeholder, { name: conversation.name })}
+          aria-describedby="composer-keys"
+          onkeydown={(e) => {
+            if (!isSendKey(e)) return;
+            // Also when nothing can be sent: Enter never makes a new line here.
+            e.preventDefault();
+            // One press, one send: a held key would send a refused message over and over.
+            if (!e.repeat) sendDraft();
+          }}
+          enterkeyhint="send"
         ></textarea>
+        <p class="text-xs text-surface-500" id="composer-keys">{S.conversation.composer.keys}</p>
         <div class="flex flex-wrap items-center gap-3">
           <button
             type="submit"

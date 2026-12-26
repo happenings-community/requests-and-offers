@@ -466,6 +466,87 @@ describe('the conversation page', () => {
   };
   const refusal = { name: 'ribosome_error', message: 'Only an accepted member can send' };
 
+  /**
+   * The keys of the composer (#604). `fireEvent` answers false when the page prevented the
+   * key's own effect, which for Enter in a textarea is the new line.
+   */
+  describe('the keys of the composer', () => {
+    it.each([
+      ['Enter', {}],
+      ['Ctrl+Enter', { ctrlKey: true }],
+      ['Cmd+Enter', { metaKey: true }]
+    ])('%s sends, and leaves no new line', async (_name, modifier) => {
+      render(ConversationPage);
+      const box = await composerFor('Anita Rossi');
+      await fireEvent.input(box, { target: { value: 'hello' } });
+
+      const untouched = await fireEvent.keyDown(box, { key: 'Enter', ...modifier });
+
+      expect(untouched, 'the new line is prevented').toBe(false);
+      await waitFor(() => expect(sendMessage).toHaveBeenCalledTimes(1));
+    });
+
+    it('Shift+Enter is left to the box, and sends nothing', async () => {
+      render(ConversationPage);
+      const box = await composerFor('Anita Rossi');
+      await fireEvent.input(box, { target: { value: 'hello' } });
+
+      expect(await fireEvent.keyDown(box, { key: 'Enter', shiftKey: true })).toBe(true);
+      expect(sendMessage).not.toHaveBeenCalled();
+    });
+
+    it('an Enter that confirms a word in an input method sends nothing', async () => {
+      render(ConversationPage);
+      const box = await composerFor('Anita Rossi');
+      await fireEvent.input(box, { target: { value: 'こんにちは' } });
+
+      expect(await fireEvent.keyDown(box, { key: 'Enter', isComposing: true })).toBe(true);
+      expect(sendMessage).not.toHaveBeenCalled();
+    });
+
+    it('sends nothing past the limit, where the button is off', async () => {
+      render(ConversationPage);
+      const box = await composerFor('Anita Rossi');
+      await fireEvent.input(box, { target: { value: 'a'.repeat(4000) } });
+      expect((screen.getByRole('button', { name: 'Send' }) as HTMLButtonElement).disabled).toBe(
+        true
+      );
+
+      await fireEvent.keyDown(box, { key: 'Enter' });
+
+      expect(sendMessage).not.toHaveBeenCalled();
+    });
+
+    it('a held Enter does not send a refused message again', async () => {
+      sendMessage.mockReturnValue(E.fail(refusal));
+      render(ConversationPage);
+      const box = await composerFor('Anita Rossi');
+      await fireEvent.input(box, { target: { value: 'will be refused' } });
+
+      await fireEvent.keyDown(box, { key: 'Enter' });
+      await screen.findByText(/wasn't sent/);
+      const untouched = await fireEvent.keyDown(box, { key: 'Enter', repeat: true });
+      await new Promise((resolve) => setTimeout(resolve, 20));
+
+      expect(untouched, 'no new line either').toBe(false);
+      expect(sendMessage).toHaveBeenCalledTimes(1);
+    });
+
+    it('sends once while a message is on its way', async () => {
+      sendMessage.mockReturnValue(E.promise(() => new Promise(() => {})));
+      render(ConversationPage);
+      const box = await composerFor('Anita Rossi');
+      await fireEvent.input(box, { target: { value: 'hello' } });
+
+      await fireEvent.keyDown(box, { key: 'Enter' });
+      await waitFor(() => expect(sendMessage).toHaveBeenCalledTimes(1));
+      await fireEvent.keyDown(box, { key: 'Enter' });
+      await new Promise((resolve) => setTimeout(resolve, 20));
+
+      expect(sendMessage).toHaveBeenCalledTimes(1);
+    });
+  });
+
   it('does not carry a draft from one person to the next', async () => {
     render(ConversationPage);
     const box = await composerFor('Anita Rossi');

@@ -72,6 +72,8 @@
   $effect(() => {
     listingHash;
     interest.load();
+    // Only the owner waits for somebody else to act here.
+    if (isCreator) return interest.watch();
   });
 </script>
 

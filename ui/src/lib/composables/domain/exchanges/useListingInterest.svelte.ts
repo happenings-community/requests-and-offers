@@ -18,6 +18,9 @@ import { paths } from '$lib/paths';
  * `documentation/technical-specs/zomes/exchanges.md`).
  */
 
+/** How often an owner's open listing re-reads who is interested (#588). */
+export const INTEREST_POLL_MS = 15_000;
+
 /** Where a proposal against this interest is written. */
 export function proposeHref(
   interest: UIInterest,
@@ -76,18 +79,56 @@ export function useListingInterest(options: UseListingInterestOptions) {
    */
   async function load(): Promise<void> {
     loadError = null;
+    const reading = read();
+    const started = reads;
     try {
-      interests = await runEffect(exchangesStore.getInterestsForListing(listingHash()));
-      loaded = true;
-      for (const interest of interests) {
-        const key = encodeHashToBase64(interest.user);
-        if (!(key in people)) {
-          people[key] = await runEffect(usersStore.getUserByActionHash(interest.user));
-        }
-      }
+      await reading;
     } catch (e) {
-      loadError = reasonOf(e);
+      if (started === reads) loadError = reasonOf(e);
     }
+  }
+
+  // The reads started, so an answer overtaken by a newer read is dropped, and those still
+  // without an answer. Not reactive: nothing renders them.
+  let reads = 0;
+  let pending = 0;
+
+  async function read(): Promise<void> {
+    const started = ++reads;
+    pending += 1;
+    const answer = await runEffect(exchangesStore.getInterestsForListing(listingHash())).finally(
+      () => (pending -= 1)
+    );
+    if (started !== reads) return;
+    interests = answer;
+    loaded = true;
+    loadError = null;
+    for (const interest of answer) {
+      const key = encodeHashToBase64(interest.user);
+      // Asked again while there is no profile: an interest can arrive before its author's.
+      if (!people[key]) {
+        people[key] = await runEffect(usersStore.getUserByActionHash(interest.user));
+      }
+    }
+  }
+
+  /**
+   * Re-reads the interests while the page stays open, so a new one shows without a reload
+   * (#588), as an open exchange does. A failed re-read is quiet: the page keeps what it
+   * shows and the next one tries again. A poll until signals replace it (#649). Returns the
+   * function that stops it.
+   */
+  function watch(): () => void {
+    const tick = () => {
+      // One at a time: on a slow network, each re-read would overtake the one before it.
+      if (!busy && pending === 0) void read().catch(() => {});
+    };
+    const interval = setInterval(tick, INTEREST_POLL_MS);
+    window.addEventListener('focus', tick);
+    return () => {
+      clearInterval(interval);
+      window.removeEventListener('focus', tick);
+    };
   }
 
   async function register(): Promise<void> {
@@ -146,6 +187,7 @@ export function useListingInterest(options: UseListingInterestOptions) {
     personOf,
     hrefFor,
     load,
+    watch,
     register,
     withdraw
   };

@@ -31,6 +31,7 @@ The enforcement limits are listed under Known gaps in 0.6.0-alpha.2 below.
 
 ### Changed
 
+- **Forms**: the time zone field finds a zone by city (Montreal, Lyon, Mumbai) or by UTC offset, says so, names each zone by its cities, and tells a screen reader how many match ([#611](https://github.com/happenings-community/requests-and-offers/issues/611)).
 - **Navigation**: My Listings now comes before My Exchanges, on the bar, in the menu drawer and among the home page's cards.
 - **Privacy**: the browser console no longer prints member data: names, profile fields, listing titles, or a status with its suspension reason, on the admin pages and in the stores behind every page; the member details window follows in [#656](https://github.com/happenings-community/requests-and-offers/pull/656) ([#670](https://github.com/happenings-community/requests-and-offers/issues/670)).
 

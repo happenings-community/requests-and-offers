@@ -3138,6 +3138,21 @@ async fn an_accepted_member_with_no_grant_is_told_so_and_sends_nothing() {
     );
 }
 
+/// Mirror of `contact_guard::WarrantStatus`.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+enum WarrantStatusOut {
+    Warranted,
+    NoneFound,
+    Unchecked,
+}
+
+/// Mirror of `MemberWarrantStatus` from `users_organizations`.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+struct MemberWarrantStatusOut {
+    user: ActionHash,
+    status: WarrantStatusOut,
+}
+
 /// A member Holochain holds a warrant against cannot be written to (#486).
 ///
 /// Mallory's conductor skips its own validation, as Holochain's
@@ -3250,6 +3265,36 @@ async fn a_warranted_member_cannot_be_written_to() {
         tokio::time::sleep(std::time::Duration::from_secs(2)).await;
     }
     println!("Bob warranted Mallory after {:?}", started.elapsed());
+
+    // The interface's read gives the same answer: Mallory warranted, Alice not, and a
+    // hash that is no member unchecked.
+    let nobody = ActionHash::from_raw_36(vec![0xdb; 36]);
+    let statuses: Vec<MemberWarrantStatusOut> = conductors[1]
+        .call(
+            &bob.zome("users_organizations"),
+            "get_warrant_status",
+            vec![users[0].clone(), users[2].clone(), nobody.clone()],
+        )
+        .await;
+    assert_eq!(
+        statuses,
+        vec![
+            MemberWarrantStatusOut { user: users[0].clone(), status: WarrantStatusOut::NoneFound },
+            MemberWarrantStatusOut { user: users[2].clone(), status: WarrantStatusOut::Warranted },
+            MemberWarrantStatusOut { user: nobody, status: WarrantStatusOut::Unchecked },
+        ],
+        "get_warrant_status should give Alice none found, Mallory warranted, and a non-member unchecked"
+    );
+    let too_many = vec![users[0].clone(); 51];
+    let refused_read = reason(
+        conductors[1]
+            .call_fallible::<_, Vec<MemberWarrantStatusOut>>(&bob.zome("users_organizations"), "get_warrant_status", too_many)
+            .await,
+    );
+    assert!(
+        matches!(&refused_read, Err(text) if text.contains("at most 50 members")),
+        "a read of 51 members should be refused; got {refused_read:?}"
+    );
 
     // After: a message to Mallory is refused...
     let refused_send = reason(

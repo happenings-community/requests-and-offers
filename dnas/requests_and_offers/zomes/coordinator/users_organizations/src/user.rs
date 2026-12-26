@@ -189,6 +189,42 @@ pub fn get_user_agents(user_original_action_hash: ActionHash) -> ExternResult<Ve
   Ok(agent_pubkeys)
 }
 
+/// The most members one `get_warrant_status` call reads. Each member can mean one network
+/// lookup per agent, so a screen with more members asks in parts.
+pub const MAX_WARRANT_STATUS_USERS: usize = 50;
+
+/// One member's warrant status, as `get_warrant_status` returns it.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+pub struct MemberWarrantStatus {
+  pub user: ActionHash,
+  pub status: contact_guard::WarrantStatus,
+}
+
+/// Whether each member is warranted, for the interface (#486): read on launch and on screen
+/// load, so a warranted member's messages carry a warning and their listings are hidden,
+/// and an unconfirmed status shows "Unconfirmed Status" with Check Again. Each member is
+/// read from all of their agents, this device's store first, then the network. Writes do
+/// not rely on this: `deliver` and the other contact points check again themselves.
+#[hdk_extern]
+pub fn get_warrant_status(users: Vec<ActionHash>) -> ExternResult<Vec<MemberWarrantStatus>> {
+  if users.len() > MAX_WARRANT_STATUS_USERS {
+    return Err(wasm_error!(WasmErrorInner::Guest(format!(
+      "Ask about at most {MAX_WARRANT_STATUS_USERS} members at a time"
+    ))));
+  }
+  users
+    .into_iter()
+    .map(|user| {
+      // A member whose agents cannot be read is unchecked, not an error for the screen.
+      let status = match get_user_agents(user.clone()) {
+        Ok(agents) => contact_guard::member_warrant_status(&agents),
+        Err(_) => contact_guard::WarrantStatus::Unchecked,
+      };
+      Ok(MemberWarrantStatus { user, status })
+    })
+    .collect()
+}
+
 #[derive(Serialize, Deserialize, Debug)]
 pub struct UpdateUserInput {
   pub original_action_hash: OriginalActionHash,

@@ -8591,6 +8591,7 @@ dependencies = [
 name = "users_organizations"
 version = "0.0.1"
 dependencies = [
+ "contact_guard",
  "hdk",
  "serde",
  "users_organizations_integrity",

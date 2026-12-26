@@ -21,7 +21,7 @@ import { paths } from '$lib/paths';
 /** How often an owner's open listing re-reads who is interested (#588). */
 export const INTEREST_POLL_MS = 15_000;
 
-/** Oldest first. The network answers in no fixed order, and a row must not move when re-read. */
+/** Oldest first: the network answers in no fixed order, which a re-read must not show. */
 const byRegistration = (a: UIInterest, b: UIInterest): number =>
   a.created_at - b.created_at ||
   encodeHashToBase64(a.interest_hash).localeCompare(encodeHashToBase64(b.interest_hash));

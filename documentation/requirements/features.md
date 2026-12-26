@@ -563,7 +563,7 @@ Service Types follow a three-state validation workflow managed through path anch
 #### Core UI Components
 
 - **`ServiceTypeCard.svelte`**: Display component with status indicators, tags, and navigation actions
-- **`ServiceTypeSelector.svelte`**: Multi-select component for forms with search and filtering capabilities
+- **`ServiceTypeSelector.svelte`**: Picks service types in forms, with search and filtering: radio buttons where one is named (offers and requests), checkboxes where several may be
 - **`ServiceTypeSuggestionForm.svelte`**: Complete form for user suggestions with validation (500 char limits)
 - **`ServiceTypeList.svelte`**: Filterable lists with status-based organization
 

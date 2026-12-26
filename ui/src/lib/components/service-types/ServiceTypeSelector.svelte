@@ -229,7 +229,9 @@
 </script>
 
 <div class="space-y-2">
-  <label class="label">
+  <!-- Not a <label>: it would hand a click on any text in here to the first button inside,
+       the chip's ×, and drop the pick. -->
+  <div class="label" role="group" aria-label={label}>
     {label} <span class="text-error-500">{required ? '*' : ''}</span>
 
     <!-- Selected service types display -->
@@ -274,6 +276,7 @@
     <input
       type="text"
       {placeholder}
+      aria-label={placeholder}
       class="input mb-2 w-full"
       {disabled}
       oninput={handleSearchInput}
@@ -398,15 +401,22 @@
             </span>
           {/if}
         </h4>
-        <div class="max-h-80 space-y-2 overflow-y-auto">
+        <div
+          class="max-h-80 space-y-2 overflow-y-auto"
+          role={single ? 'radiogroup' : undefined}
+          aria-label={single ? label : undefined}
+          aria-required={single ? required : undefined}
+        >
           {#each filteredServiceTypes as serviceType (serviceType.original_action_hash)}
             {@const isSelected = selectedHashes.some(
               (hash) => hash.toString() === serviceType.original_action_hash?.toString()
             )}
             <label class="label flex cursor-pointer items-start gap-3">
               <input
-                type="checkbox"
-                class="checkbox"
+                type={single ? 'radio' : 'checkbox'}
+                class={single ? 'radio' : 'checkbox'}
+                name={single ? `${id ?? name ?? 'service-type'}-choice` : undefined}
+                value={serviceType.original_action_hash?.toString()}
                 {disabled}
                 checked={isSelected}
                 onchange={(e) => handleCheckboxChange(e, serviceType)}
@@ -436,7 +446,11 @@
     {#if !disabled && !loading && !error && serviceTypes.length > 0}
       <div class="mt-3 text-sm text-surface-500">
         <div class="mb-1">
-          🔧 <strong>Service Types:</strong> Check boxes to select the services you offer or need
+          {#if single}
+            🔧 <strong>Service Type:</strong> Pick the one service this listing is about
+          {:else}
+            🔧 <strong>Service Types:</strong> Check boxes to select the services you offer or need
+          {/if}
         </div>
         <div class="text-xs text-surface-400">
           Use search, technical filter, and sorting options to find specific service types more
@@ -444,5 +458,5 @@
         </div>
       </div>
     {/if}
-  </label>
+  </div>
 </div>

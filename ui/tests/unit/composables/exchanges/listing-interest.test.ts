@@ -6,13 +6,15 @@ const { state, hash, showToast } = vi.hoisted(() => ({
     interests: [] as unknown[],
     gate: null as Promise<void> | null,
     slowBy: 0,
+    lookups: [] as number[],
+    lookup: null as ((user: number) => Promise<unknown>) | null,
     profile: { name: 'Agent 2' } as { name: string } | null
   },
   hash: (n: number) => new Uint8Array([n, n, n, n]),
   showToast: vi.fn()
 }));
 
-type Token = { kind: string };
+type Token = { kind: string; user?: number };
 
 vi.mock('$lib/stores/exchanges.store.svelte', () => ({
   default: { getInterestsForListing: (): Token => ({ kind: 'interests' }) }
@@ -20,7 +22,7 @@ vi.mock('$lib/stores/exchanges.store.svelte', () => ({
 vi.mock('$lib/stores/users.store.svelte', () => ({
   default: {
     currentUser: { original_action_hash: hash(3) },
-    getUserByActionHash: (): Token => ({ kind: 'user' })
+    getUserByActionHash: (user: Uint8Array): Token => ({ kind: 'user', user: user[0] })
   }
 }));
 vi.mock('$lib/utils/toast', () => ({ showToast }));
@@ -34,7 +36,8 @@ vi.mock('$lib/utils/effect', () => ({
       if (state.slowBy) await new Promise((resolve) => setTimeout(resolve, state.slowBy));
       return answer;
     }
-    return state.profile;
+    state.lookups.push(token.user!);
+    return state.lookup ? state.lookup(token.user!) : state.profile;
   }
 }));
 
@@ -109,6 +112,8 @@ describe('useListingInterest while the page stays open', () => {
     state.interests = [];
     state.gate = null;
     state.slowBy = 0;
+    state.lookups = [];
+    state.lookup = null;
     state.profile = { name: 'Agent 2' };
   });
   afterEach(() => vi.useRealTimers());
@@ -165,6 +170,42 @@ describe('useListingInterest while the page stays open', () => {
     state.slowBy = INTEREST_POLL_MS + 5_000;
     await vi.advanceTimersByTimeAsync(INTEREST_POLL_MS * 6);
     expect(interest.others).toHaveLength(1);
+    stop();
+  });
+
+  it('keeps the members in the order they registered, whatever order the answer has', async () => {
+    const first = { ...interestBy(5), created_at: 1 };
+    const second = { ...interestBy(4), created_at: 2 };
+    state.interests = [first, second];
+    const interest = make();
+    await interest.load();
+    const stop = interest.watch();
+    state.interests = [second, first];
+    await vi.advanceTimersByTimeAsync(INTEREST_POLL_MS);
+    expect(interest.others.map((i) => i.user)).toEqual([hash(5), hash(4)]);
+    stop();
+  });
+
+  it('names the others when one profile cannot be read', async () => {
+    state.interests = [interestBy(4), interestBy(5)];
+    state.lookup = async (user) => {
+      if (user === 4) throw new Error('no answer');
+      return { name: 'Agent 5' };
+    };
+    const interest = make();
+    await interest.load();
+    expect(interest.loadError).toBeNull();
+    expect(interest.others.map((i) => interest.personOf(i)?.name)).toEqual([undefined, 'Agent 5']);
+  });
+
+  it('does not ask again for a profile it is still waiting for', async () => {
+    state.interests = [interestBy(4)];
+    state.lookup = () => new Promise(() => {});
+    const interest = make();
+    void interest.load();
+    const stop = interest.watch();
+    await vi.advanceTimersByTimeAsync(INTEREST_POLL_MS * 4);
+    expect(state.lookups).toEqual([4]);
     stop();
   });
 

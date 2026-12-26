@@ -21,6 +21,11 @@ import { paths } from '$lib/paths';
 /** How often an owner's open listing re-reads who is interested (#588). */
 export const INTEREST_POLL_MS = 15_000;
 
+/** Oldest first. The network answers in no fixed order, and a row must not move when re-read. */
+const byRegistration = (a: UIInterest, b: UIInterest): number =>
+  a.created_at - b.created_at ||
+  encodeHashToBase64(a.interest_hash).localeCompare(encodeHashToBase64(b.interest_hash));
+
 /** Where a proposal against this interest is written. */
 export function proposeHref(
   interest: UIInterest,
@@ -92,6 +97,8 @@ export function useListingInterest(options: UseListingInterestOptions) {
   // without an answer. Not reactive: nothing renders them.
   let reads = 0;
   let pending = 0;
+  /** The members whose profile was asked for and has not arrived. */
+  const asking = new Set<string>();
 
   async function read(): Promise<void> {
     const started = ++reads;
@@ -100,15 +107,27 @@ export function useListingInterest(options: UseListingInterestOptions) {
       () => (pending -= 1)
     );
     if (started !== reads) return;
-    interests = answer;
+    interests = [...answer].sort(byRegistration);
     loaded = true;
     loadError = null;
-    for (const interest of answer) {
-      const key = encodeHashToBase64(interest.user);
-      // Asked again while there is no profile: an interest can arrive before its author's.
-      if (!people[key]) {
-        people[key] = await runEffect(usersStore.getUserByActionHash(interest.user));
-      }
+    await Promise.all(answer.map((interest) => meet(interest.user)));
+  }
+
+  /**
+   * Reads who an interest is from. Until a profile arrives the page says "A member", and the
+   * next read asks again: an interest can arrive before its author's profile, and one that
+   * cannot be read hides nobody else's name.
+   */
+  async function meet(user: ActionHash): Promise<void> {
+    const key = encodeHashToBase64(user);
+    if (people[key] || asking.has(key)) return;
+    asking.add(key);
+    try {
+      people[key] = await runEffect(usersStore.getUserByActionHash(user));
+    } catch {
+      // Named on a later read.
+    } finally {
+      asking.delete(key);
     }
   }
 

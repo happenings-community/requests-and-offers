@@ -29,6 +29,7 @@ version = "0.0.1"
 dependencies = [
  "administration_integrity",
  "chrono",
+ "contact_guard",
  "hdk",
  "serde",
  "utils",

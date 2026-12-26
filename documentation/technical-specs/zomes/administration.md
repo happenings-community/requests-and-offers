@@ -183,6 +183,7 @@ pub fn update_entity_status(input: UpdateEntityActionHash) -> ExternResult<Recor
 - Updates entity's status
 - Creates status update links
 - Handles accepted status links
+- Refuses a move to accepted when Holochain holds a warrant against the member, or against the creator of the organisation (#486); see below
 - Returns updated record
 
 #### Status Query Functions
@@ -399,6 +400,8 @@ Forged-client coverage lives in `tests/sweettest/tests/grants.rs`, where one con
   Once only. A later move to accepted, such as the return from a suspension, writes nothing if the creator was ever granted the role for that organisation, by a grant still live or one since revoked. A creator who stood down or was removed stays out until a coordinator adds them again. Suspending an organisation does not revoke its coordinators' grants.
 
   "Ever granted" is the whole test, so an administrator who gives the creator the role with `grant_role` before approving leaves approval nothing to do, links included; the creator then adds themselves with `add_coordinator_to_organization`.
+
+- **Not for a warranted member (#486).** A move to accepted is refused, before anything is written, with "The network's protections stop accepting this member or an organisation they proposed" when Holochain holds a warrant against any agent of the member being accepted, or of the member who created the organisation being approved. The check is `contact_guard::member_warrant_status`, this device's store and then the network; `NoneFound` and `Unchecked` let it through, as for messages. Rejecting and suspending stay open, so an administrator can always act against a warranted member; reinstating one is accepting again, and is refused. Tested by `grants::a_warranted_member_cannot_be_accepted_or_have_her_organisation_approved`, with a real warrant: her organisation cannot be approved, she can be rejected, she cannot be accepted again, and an honest member's organisation is still approved.
 
 ### Status Entry Validation
 

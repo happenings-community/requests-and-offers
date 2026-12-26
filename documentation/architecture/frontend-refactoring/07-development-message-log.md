@@ -30,7 +30,7 @@ import type { StoreEvents } from './storeEvents';
 export type LogEntry = {
   readonly seq: number;
   readonly at: number;
-  readonly event: keyof StoreEvents;
+  readonly event: keyof StoreEvents | `signal:${ZomeName}`;
   readonly payload: unknown;
   readonly origin: 'local' | 'signal';
   readonly slice?: unknown;      // snapshot of the affected store slice, dev only
@@ -89,13 +89,17 @@ graph LR
 
 `ActionHash` is a `Uint8Array` and serializes to a useless object. The `replacer` must call `encodeHashToBase64` on anything hash-shaped, or the export is unreadable, which is the same reason the existing `console.log` calls are hard to use.
 
+### What an entry keeps
+
+A store event's payload can be a member's whole profile, and the export is made to be attached to a public bug report. `record` therefore keeps the payload's shape and its hashes, and drops every text, number, date and picture (#699). The handlers still receive the whole payload. A signal is recorded as its variant, its type and its action hash (#629). The samples above predate both rules: `record` cuts the payload before storing it, and a store slice, if one is ever added, follows the same rule.
+
 ### Two-agent correlation
 
 A log is worth much more when two of them can be lined up. Each entry carries `at` from the local clock, which is enough to correlate manually across two browser windows on one machine, which is how the app is developed. Do not build clock synchronization. If ordering across agents needs to be provable rather than inspectable, that is a different tool.
 
 ## Consequences
 
-**Gained.** A reproducible artifact to attach to a bug report. Direct support for [proposal 5](05-conductor-signals.md): the `origin` field answers "did this come from my own action or from the network", which is the first question in every signal bug, including echo suppression.
+**Gained.** A reproducible artifact to attach to a bug report. Direct support for [proposal 5](05-conductor-signals.md): the `origin` field answers "did a store say this, or did a zome signal it", which is the first question in every signal bug, including echo suppression. Until signals are routed onto the bus (PR 3.3), the domain zomes' signals go straight to the log, and they are always this agent's own commits (#629).
 
 **Paid.** Almost nothing. Guarded by `dev`, so it compiles out of production builds. The ring buffer is bounded. The one real cost is the slice snapshot, which is why `slice` is optional and off by default; deep-cloning a store's data on every event would be noticeable on list-heavy admin screens.
 

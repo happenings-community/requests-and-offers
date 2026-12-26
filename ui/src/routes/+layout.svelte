@@ -37,6 +37,7 @@
   import { page } from '$app/state';
   import MenuDrawer from '$lib/components/shared/drawers/MenuDrawer.svelte';
   import hreaStore from '$lib/stores/hrea.store.svelte';
+  import { recordZomeSignals } from '$lib/stores/signal-log';
   import { initializeCoordination } from '$lib/stores/store-coordination';
   import { useBackgroundAdminCheck } from '$lib/composables/connection/useBackgroundAdminCheck.svelte';
   import NavBar from '$lib/components/shared/NavBar.svelte';
@@ -69,6 +70,8 @@
   // routed. (A `$effect` here would run after every child's effects and miss those emits.)
   // The disposer runs when the root layout is torn down.
   onDestroy(initializeCoordination());
+  // The domain zomes' signals go to the dev-only event log; nothing reacts to them (#629).
+  onDestroy(recordZomeSignals(hc));
 
   // Background admin status checking
   const backgroundAdminCheck = useBackgroundAdminCheck();

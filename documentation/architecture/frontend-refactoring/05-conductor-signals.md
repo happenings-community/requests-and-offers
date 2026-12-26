@@ -2,11 +2,11 @@
 
 ## Problem
 
-**The backend already emits signals and the frontend discards the domain zomes' signals.**
+**The backend already emits signals and no store reacts to the domain zomes' signals.** A dev build decodes and records them (#629).
 
 All six domain coordinator zomes (`requests`, `offers`, `users_organizations`, `administration`, `service_types`, `mediums_of_exchange`) implement `post_commit` and call `emit_signal` with a five-variant `Signal` enum. Only `misc`, which owns no entries, does not, and the newer `exchanges` coordinator emits nothing. The `messaging` zome emits a different union, `Signal::Nudge` and `Signal::Receipt`, from `recv_remote_signal` (#213 and #364).
 
-Since #308 (merged 17 November) `ui/src` has one signal listener: `HolochainClientService.onZomeSignal` keeps per-zome handlers and re-attaches them on every reconnect, and `messaging.store.svelte.ts:835` is its only consumer. No handler is registered for the six domain zomes, and messaging's handler reacts inside its store, outside the `StoreEvents` bus and so outside invariant 8.
+Since #308 (merged 17 November) `ui/src` has one signal listener: `HolochainClientService.onZomeSignal` keeps per-zome handlers and re-attaches them on every reconnect, and `messaging.store.svelte.ts:835` is the only store that uses it. Since #629 a dev build registers one handler for each of the six domain zomes, which records and does nothing else (`stores/signal-log.ts`). Messaging's handler reacts inside its store, outside the `StoreEvents` bus and so outside invariant 8.
 
 **These signals reach only the agent whose call committed.** `post_commit` emits to the local client, so agent B's UI never hears of agent A's approval (`useApprovalWatch.svelte.ts` says so in its header comment). The cross-agent half is decided: a change on one agent reaches another agent's UI local first, then through nudges for the two flows that poll today, approval and exchange turn. A coordinator change in `administration` and in `exchanges` sends a `Nudge` carrying one `ActionHash` to the agent concerned, as `messaging` already does, and the signal routing turns the hash into a fetch and a `StoreEvents` event. No integrity zome changes, so no DNA hash change.
 
@@ -108,7 +108,7 @@ pub enum Signal {
 `#[serde(tag = "type")]` means the discriminant arrives on a `type` key, not `_tag`. The TypeScript side therefore decodes on `type` and may re-tag internally:
 
 ```ts
-// ui/src/lib/schemas/signal.schemas.ts
+// Built for #629 as ui/src/lib/schemas/signals.schemas.ts, with typed link and entry names.
 const Variant = <T extends string, F extends S.Struct.Fields>(tag: T, fields: F) =>
   S.Struct({ type: S.Literal(tag), ...fields });
 

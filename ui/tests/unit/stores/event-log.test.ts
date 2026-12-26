@@ -95,13 +95,85 @@ describe('the export', () => {
   });
 
   it('renders a bigint as its decimal string', () => {
-    eventLog.record('user:deleted', { count: 12345678901234567890n });
+    eventLog.record('signal:requests', { count: 12345678901234567890n }, 'signal');
     const exported = JSON.parse(eventLog.export()) as Array<{ payload: { count: unknown } }>;
     expect(exported[0].payload.count).toBe('12345678901234567890');
   });
 
   it('exports an empty log as an empty array', () => {
     expect(JSON.parse(eventLog.export())).toEqual([]);
+  });
+});
+
+describe('the log keeps hashes, never what a member wrote (#699)', () => {
+  const profile = {
+    name: 'Ada Lovelace',
+    nickname: 'ada',
+    bio: 'Analyst',
+    email: 'ada@example.org',
+    phone: '555-0100',
+    location: 'London',
+    picture: new Uint8Array(2048).fill(7),
+    created_at: 1700000000000,
+    original_action_hash: hash(1),
+    organizations: [hash(2), hash(3)],
+    status: {
+      status_type: 'suspended temporarily',
+      reason: 'Late replies',
+      original_action_hash: hash(4)
+    }
+  } as never;
+
+  it.each(['user:accepted', 'user:status:updated', 'user:loaded'] as const)(
+    '%s exports neither the name nor the email, nor any other field of the profile',
+    (event) => {
+      storeEventBus.emit(event, { user: profile });
+      const [entry] = JSON.parse(eventLog.export()) as Array<{ event: string; payload: unknown }>;
+      expect(entry.event).toBe(event);
+      expect(entry.payload).toEqual({
+        user: {
+          original_action_hash: encodeHashToBase64(hash(1)),
+          organizations: [encodeHashToBase64(hash(2)), encodeHashToBase64(hash(3))],
+          status: { original_action_hash: encodeHashToBase64(hash(4)) }
+        }
+      });
+    }
+  );
+
+  it('cuts the entry when it is recorded, so the buffer never holds the profile', () => {
+    storeEventBus.emit('user:accepted', { user: profile });
+    expect(JSON.stringify(eventLog.entries())).not.toMatch(/Ada|example\.org|Late replies/);
+  });
+
+  it('hands the handlers the whole payload, untouched', () => {
+    const received: unknown[] = [];
+    storeEventBus.on('user:accepted', (payload) => received.push(payload.user));
+    storeEventBus.emit('user:accepted', { user: profile });
+    expect(received[0]).toBe(profile);
+  });
+
+  it('records a payload that contains itself, without failing the emit', () => {
+    const user: Record<string, unknown> = { original_action_hash: hash(1) };
+    user.status_history = [{ entity: user }];
+    storeEventBus.emit('user:updated', { user: user as never });
+    expect(eventLog.entries()[0].payload).toEqual({
+      user: { original_action_hash: hash(1), status_history: [{}] }
+    });
+  });
+});
+
+describe('recording does not disturb the emit', () => {
+  it('delivers a payload it cannot read, and says so in the log', () => {
+    const user = {
+      get name(): string {
+        throw new Error('unreadable');
+      }
+    } as never;
+    const received: unknown[] = [];
+    storeEventBus.on('user:updated', (payload) => received.push(payload.user));
+    storeEventBus.emit('user:updated', { user });
+    expect(received).toEqual([user]);
+    expect(eventLog.entries()[0].payload).toBe('unreadable');
   });
 });
 

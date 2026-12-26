@@ -9,6 +9,7 @@ use crate::external_calls::{
 use crate::roles::{require_enabled, require_holder, role_holders, RoleDirection, RoleRef};
 use crate::{send_nudge, SendNudgeInput};
 use utils::grants::{can_i, Ability};
+use contact_guard::{member_warrant_status, reachable_holders, WarrantError, WarrantStatus};
 
 /// Returned when a member's agent keys cannot be found from this device right now.
 ///
@@ -206,6 +207,7 @@ pub fn send_message(input: SendMessageInput) -> ExternResult<Vec<SentMessage>> {
 
   let me = agent_info()?.agent_initial_pubkey;
   require_accepted_member(me.clone())?;
+  refuse_if_warranted(&input.to_user)?;
 
   let body = MessageBody {
     content: input.content,
@@ -272,10 +274,17 @@ pub fn send_role_message(input: SendRoleMessageInput) -> ExternResult<Vec<SentMe
     require_holder(&me, &input.role, "send a case event")?;
   }
 
+  // A holder's reply on a warranted member's case is a message to that member, and is
+  // refused as one would be (#486).
+  if opener != my_user {
+    refuse_if_warranted(&opener)?;
+  }
+
   let holders = role_holders(&input.role, &[])?;
   if holders.is_empty() {
     return Err(MessagingError::RoleHasNoHolders.into());
   }
+  let holders = without_warranted_holders(holders, &my_user)?;
 
   // Holders, the sender, and on a reply the member who opened the case. The sender is
   // included deliberately: with a copy of their own message in their own inbox, every
@@ -306,6 +315,39 @@ pub fn send_role_message(input: SendRoleMessageInput) -> ExternResult<Vec<SentMe
   };
 
   deliver(&me, &body, &recipients)
+}
+
+/// Refuse a message to `user` if Holochain holds a warrant against any of their agents
+/// (#486). `NoneFound` and `Unchecked` let the send through: refusing on a slow network
+/// would stop honest members, and the interface says the status is unconfirmed.
+fn refuse_if_warranted(user: &ActionHash) -> ExternResult<()> {
+  if member_warrant_status(&get_user_agents(user.clone())?) == WarrantStatus::Warranted {
+    return Err(WarrantError::RecipientWarranted.into());
+  }
+  Ok(())
+}
+
+/// A role's holders with the warranted ones left out (#486).
+///
+/// **Left out, not refused.** Refusing the whole send would let one warranted holder stop
+/// every member from reaching the role, including members reporting a problem, which is
+/// the opposite of what the protection is for. The send is refused only when every holder
+/// is warranted, so it would reach nobody in the role. The sender is not checked: a holder
+/// writing as the role is the role, and nobody refuses a copy to themselves.
+fn without_warranted_holders(
+  holders: Vec<ActionHash>,
+  me: &ActionHash,
+) -> ExternResult<Vec<ActionHash>> {
+  let mut checked = Vec::with_capacity(holders.len());
+  for holder in holders {
+    let status = if &holder == me {
+      None
+    } else {
+      Some(member_warrant_status(&get_user_agents(holder.clone())?))
+    };
+    checked.push((holder, status));
+  }
+  reachable_holders(checked).ok_or_else(|| WarrantError::RoleHoldersWarranted.into())
 }
 
 /// Refuse a send with no send id, or with one over the bound, before anything is encrypted.
@@ -424,6 +466,8 @@ fn deliver(
       .into_vec(),
   );
 
+  // Warranted members were refused or left out by the caller (#486), so every recipient
+  // here is one the sender may write to.
   let mut agents: Vec<AgentPubKey> = Vec::new();
   for user in recipients {
     for agent in get_user_agents(user.clone())? {

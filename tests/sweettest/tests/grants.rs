@@ -3137,3 +3137,346 @@ async fn an_accepted_member_with_no_grant_is_told_so_and_sends_nothing() {
         "nothing was written by the refused send; got {bobs_sent:?}"
     );
 }
+
+/// A member Holochain holds a warrant against cannot be written to (#486).
+///
+/// Mallory's conductor skips its own validation, as Holochain's
+/// `skip_self_validation_to_cause_warrant` does, so a message she forges with no grant is
+/// published; the others refuse it and warrant her. Bob could write to her before. Once
+/// he holds the warrant, a message to her is refused, and a message to Alice still goes.
+///
+/// Mallory is also the network's second administrator, with a case of her own opened
+/// before the warrant. Afterwards Bob's message to the administrator role reaches Alice
+/// and leaves Mallory out, rather than being refused for everyone, and Alice's reply on
+/// Mallory's case is refused, as a message to her would be.
+///
+/// **To make this go red**, in `messaging/src/message.rs`, one at a time: take
+/// `refuse_if_warranted` out of `send_message` (the message to Mallory is sent); take the
+/// `without_warranted_holders` line out of `send_role_message` (a copy of the role message
+/// goes to Mallory); or take the opener check out of it (Alice's reply is sent).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_warranted_member_cannot_be_written_to() {
+    let mallory_config =
+        SweetConductorConfig::standard().tune_conductor(|tc| tc.disable_self_validation = true);
+    let real = vec![SweetConductorConfig::standard(), SweetConductorConfig::standard()];
+    let (conductors, cells, mallory) = setup_agents_and_a_forger_with(real, true, mallory_config).await;
+    let (alice, bob) = (&cells[0], &cells[1]);
+    let users = everyone_accepted(&conductors, &[alice, bob, &mallory]).await;
+    let to = |user: &ActionHash, content: &str| SendMessageInput {
+        to_user: user.clone(),
+        content: content.to_string(),
+    };
+    let to_admins = |case_id: &str, opener: Option<&ActionHash>, content: &str| {
+        serde_json::json!({
+            "role": { "type": "admin" },
+            "content": content,
+            "sendId": fresh_send_id(),
+            "caseId": case_id,
+            "kind": "technicalReport",
+            "opener": opener,
+        })
+    };
+
+    // Before: Alice makes Mallory a second administrator, and Mallory opens a case.
+    conductors[0]
+        .call::<_, bool>(
+            &alice.zome("administration"),
+            "add_administrator",
+            EntityActionHashAgents {
+                entity: ENTITY_NETWORK.to_string(),
+                entity_original_action_hash: users[2].clone(),
+                agent_pubkeys: vec![mallory.agent_pubkey().clone()],
+            },
+        )
+        .await;
+    await_consistency_s(30, [alice, bob, &mallory]).await.unwrap();
+    conductors[2]
+        .call::<_, Vec<SentMessage>>(
+            &mallory.zome("messaging"),
+            "send_role_message",
+            to_admins("m-1", None, "a case of mine"),
+        )
+        .await;
+
+    // Bob writes to Mallory.
+    let sent: Vec<SentMessage> = conductors[1]
+        .call(&bob.zome("messaging"), "send_message", to(&users[2], "hello"))
+        .await;
+    await_consistency_s(30, [alice, bob, &mallory]).await.unwrap();
+
+    // Mallory publishes a copy of it with no grant, which validation refuses.
+    let record: Option<Record> = conductors[2]
+        .call(&mallory.zome("forge"), "forge_get", sent[0].hash.clone())
+        .await;
+    let message: EncryptedMessage = record
+        .expect("Mallory should see the message Bob sent her")
+        .entry()
+        .to_app_option()
+        .unwrap()
+        .expect("an EncryptedMessage entry");
+    let messaging = zome_index(&conductors[2], &mallory, "messaging_integrity").await;
+    forge_entry(
+        &conductors[2],
+        &mallory,
+        messaging,
+        ENCRYPTED_MESSAGE,
+        EncryptedMessage {
+            encrypted: message.encrypted.clone(),
+            grant: None,
+        },
+    )
+    .await
+    .unwrap_or_else(|e| panic!("with her own validation off, Mallory's write should be committed; got {e}"));
+
+    // Bob warrants her.
+    let dna = mallory.cell_id().dna_hash().clone();
+    let started = std::time::Instant::now();
+    loop {
+        let warrants = conductors[1]
+            .get_spaces()
+            .dht_store(&dna)
+            .unwrap()
+            .as_read()
+            .warrants_by_author(bob.agent_pubkey().clone())
+            .await
+            .unwrap();
+        if warrants.iter().any(|w| &w.warrantee == mallory.agent_pubkey()) {
+            break;
+        }
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(120),
+            "Bob should warrant Mallory within 120 s"
+        );
+        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+    }
+    println!("Bob warranted Mallory after {:?}", started.elapsed());
+
+    // After: a message to Mallory is refused...
+    let refused_send = reason(
+        conductors[1]
+            .call_fallible::<_, Vec<SentMessage>>(
+                &bob.zome("messaging"),
+                "send_message",
+                to(&users[2], "are you there?"),
+            )
+            .await,
+    );
+    match refused_send {
+        Ok(sent) => panic!("a message to a warranted member should be refused, but was sent as {sent:?}"),
+        Err(text) => assert!(
+            text.contains("The network's protections stop messages to this member"),
+            "a message to a warranted member should be refused by the warrant check; got {text}"
+        ),
+    }
+
+    // ...and a message to Alice still goes.
+    let to_alice: Vec<SentMessage> = conductors[1]
+        .call(&bob.zome("messaging"), "send_message", to(&users[0], "still here"))
+        .await;
+    assert!(!to_alice.is_empty(), "a message to a member with no warrant should be sent");
+
+    // A message to the administrators reaches Alice and leaves Mallory out.
+    let to_role = reason(
+        conductors[1]
+            .call_fallible::<_, Vec<SentMessage>>(
+                &bob.zome("messaging"),
+                "send_role_message",
+                to_admins("b-1", None, "the kettle will not boil"),
+            )
+            .await,
+    );
+    let to_role = match to_role {
+        Ok(sent) => sent,
+        Err(text) => panic!("one warranted administrator should not stop a message to the role; got {text}"),
+    };
+    let reached: Vec<&AgentPubKey> = to_role.iter().map(|s| &s.agent).collect();
+    assert!(
+        !reached.contains(&mallory.agent_pubkey()),
+        "a role message should leave out the warranted holder, but a copy went to Mallory"
+    );
+    assert!(
+        reached.contains(&alice.agent_pubkey()),
+        "a role message should still reach the administrator with no warrant; reached {reached:?}"
+    );
+
+    // A holder's reply on the warranted member's own case is refused.
+    let reply = reason(
+        conductors[0]
+            .call_fallible::<_, Vec<SentMessage>>(
+                &alice.zome("messaging"),
+                "send_role_message",
+                to_admins("m-1", Some(&users[2]), "looking into it"),
+            )
+            .await,
+    );
+    match reply {
+        Ok(sent) => panic!("a reply on a warranted member's case should be refused, but was sent as {sent:?}"),
+        Err(text) => assert!(
+            text.contains("The network's protections stop messages to this member"),
+            "a reply on a warranted member's case should be refused by the warrant check; got {text}"
+        ),
+    }
+}
+
+/// A member who holds none of the data learns of a warrant by asking, and is refused (#486).
+///
+/// Carol's conductor has a zero storage arc, as a light member has, and as about half the
+/// members of a sharded network are for any one warrant: she never validates Mallory's
+/// writes and never holds the evidence. Holochain blocks Mallory on the nodes that warrant
+/// her, but not on Carol's. Only the check in `deliver`, which asks the network when its
+/// own store knows nothing, stops Carol writing to Mallory. Set up as Holochain's own
+/// `zero_arc_node_is_served_warrant`. The send is retried for up to 90 s, because Carol may
+/// first ask a peer that holds no warrant (Mallory herself among them); the number of sends
+/// that went through first is printed.
+///
+/// **To make this go red:** take the `member_warrant_status` check out of `deliver` in
+/// `messaging/src/message.rs`: every send from Carol to Mallory goes through.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_member_holding_no_data_is_refused_once_she_asks() {
+    let zero_arc =
+        SweetConductorConfig::standard().tune_network_config(|nc| nc.target_arc_factor = 0);
+    let mallory_config =
+        SweetConductorConfig::standard().tune_conductor(|tc| tc.disable_self_validation = true);
+    let real = vec![SweetConductorConfig::standard(), SweetConductorConfig::standard(), zero_arc];
+    let (conductors, cells, mallory) = setup_agents_and_a_forger_with(real, true, mallory_config).await;
+    let (alice, bob, carol) = (&cells[0], &cells[1], &cells[2]);
+    let holders = [alice, bob, &mallory];
+    let wait = std::time::Duration::from_secs(90);
+    let to = |user: &ActionHash, content: &str| SendMessageInput {
+        to_user: user.clone(),
+        content: content.to_string(),
+    };
+
+    // Profiles. Carol holds nothing, so consistency is awaited on the others, and her
+    // profile is read from Alice's node once it has reached it.
+    for (i, cell, name) in [(0usize, alice, "Alice"), (1, bob, "Bob"), (2, carol, "Carol"), (3, &mallory, "Mallory")] {
+        conductors[i]
+            .call::<_, Record>(&cell.zome("users_organizations"), "create_user", sample_user(name))
+            .await;
+        if i == 0 {
+            claim_first_administrator_if_open(&conductors[0], cell).await;
+        }
+    }
+    await_consistency_s(30, holders).await.unwrap();
+    let started = std::time::Instant::now();
+    let carols_user = loop {
+        let links: Vec<Link> = conductors[0]
+            .call(
+                &alice.zome("users_organizations"),
+                "get_agent_user",
+                carol.agent_pubkey().clone(),
+            )
+            .await;
+        if let Some(link) = links.first() {
+            break link.target.clone().into_action_hash().unwrap();
+        }
+        assert!(started.elapsed() < wait, "Carol's profile should reach Alice within 90 s");
+        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+    };
+    let users = [
+        user_of(&conductors[0], alice).await,
+        user_of(&conductors[1], bob).await,
+        carols_user,
+        user_of(&conductors[3], &mallory).await,
+    ];
+    for user in &users {
+        accept_entity(&conductors[0], alice, ENTITY_USERS, user.clone()).await;
+    }
+    await_consistency_s(30, holders).await.unwrap();
+
+    // Before: Carol can write, once her grant reaches her. Her message goes to Bob.
+    let started = std::time::Instant::now();
+    loop {
+        let sent = conductors[2]
+            .call_fallible::<_, Vec<SentMessage>>(&carol.zome("messaging"), "send_message", to(&users[1], "hello"))
+            .await;
+        if sent.is_ok() {
+            break;
+        }
+        assert!(started.elapsed() < wait, "Carol should be able to write within 90 s; last: {sent:?}");
+        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+    }
+
+    // Mallory publishes a copy of Bob's message with no grant; the others warrant her.
+    let sent: Vec<SentMessage> = conductors[1]
+        .call(&bob.zome("messaging"), "send_message", to(&users[3], "hello"))
+        .await;
+    await_consistency_s(30, holders).await.unwrap();
+    let record: Option<Record> = conductors[3]
+        .call(&mallory.zome("forge"), "forge_get", sent[0].hash.clone())
+        .await;
+    let message: EncryptedMessage = record
+        .expect("Mallory should see the message Bob sent her")
+        .entry()
+        .to_app_option()
+        .unwrap()
+        .expect("an EncryptedMessage entry");
+    let messaging = zome_index(&conductors[3], &mallory, "messaging_integrity").await;
+    forge_entry(
+        &conductors[3],
+        &mallory,
+        messaging,
+        ENCRYPTED_MESSAGE,
+        EncryptedMessage {
+            encrypted: message.encrypted.clone(),
+            grant: None,
+        },
+    )
+    .await
+    .unwrap_or_else(|e| panic!("with her own validation off, Mallory's write should be committed; got {e}"));
+
+    let dna = mallory.cell_id().dna_hash().clone();
+    let started = std::time::Instant::now();
+    loop {
+        let warrants = conductors[1]
+            .get_spaces()
+            .dht_store(&dna)
+            .unwrap()
+            .as_read()
+            .warrants_by_author(bob.agent_pubkey().clone())
+            .await
+            .unwrap();
+        if warrants.iter().any(|w| &w.warrantee == mallory.agent_pubkey()) {
+            break;
+        }
+        assert!(started.elapsed() < wait, "Bob should warrant Mallory within 90 s");
+        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+    }
+    println!("Bob warranted Mallory after {:?}", started.elapsed());
+
+    // After: Carol, who holds no evidence, is refused once her check reaches a peer that
+    // does. Sends that went through first are counted.
+    let started = std::time::Instant::now();
+    let mut went_through = 0;
+    loop {
+        let attempt = reason(
+            conductors[2]
+                .call_fallible::<_, Vec<SentMessage>>(
+                    &carol.zome("messaging"),
+                    "send_message",
+                    to(&users[3], "are you there?"),
+                )
+                .await,
+        );
+        match attempt {
+            Err(text) if text.contains("The network's protections stop messages to this member") => break,
+            Err(text) => panic!("Carol's message to Mallory failed for another reason: {text}"),
+            Ok(_) => went_through += 1,
+        }
+        assert!(
+            started.elapsed() < wait,
+            "a member holding no data should be refused within 90 s; {went_through} messages to the warranted member were sent"
+        );
+        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+    }
+    println!(
+        "Carol was refused after {:?}; {went_through} message(s) to Mallory went through first",
+        started.elapsed()
+    );
+
+    // A message to Bob still goes.
+    let to_bob: Vec<SentMessage> = conductors[2]
+        .call(&carol.zome("messaging"), "send_message", to(&users[1], "still here"))
+        .await;
+    assert!(!to_bob.is_empty(), "a message to a member with no warrant should be sent");
+}

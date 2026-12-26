@@ -21,6 +21,39 @@ Set `WEB_OPEN=0` to print the URLs without opening anything, for a headless run 
 
 Member A is on `localhost` and member B on `127.0.0.1`: two origins to the browser, so their storage stays apart even in one profile. A third member or more shares `localhost`; open it in its own browser profile or private window. Ctrl-C stops everything and deletes the sandbox.
 
+## Running it as an agent
+
+An agent may run the app whenever a change needs seeing or testing. It runs its own stack, leaves everybody else's alone, and stops what it started.
+
+**Start a stack of your own.** Pick a UI port nothing listens on, and keep browser tabs from opening on the person's screen:
+
+```bash
+ss -ltn | grep :8895       # prints nothing when the port is free
+nix develop --command bun run build:happ
+WEB_OPEN=0 UI_PORT=8895 nix develop --command node scripts/start-web.mts
+```
+
+Run the last command in the background and wait for its `[web] ready` line; the member URLs follow it. The conductor, its keys and its data live in a new `/tmp/rao-web-<admin port>`, on a network seed made for that run, so nothing you create reaches another instance.
+
+**Drive it out of sight.** Open the member URLs in a headless browser, or in a normal one on a virtual display such as Xvfb when the walk is recorded. The URLs carry the connection token: keep the address bar out of recordings. Use made-up members and listings, never a real person's details.
+
+**Leave a running instance alone.**
+
+- `UI_PORT` 8880 is the default, so it is the one a person is likely to be using: leave it to them. Whatever port you pick, check that it is free first. Vite moves to the next port when its own is taken, and the launcher would then find the other app answering.
+- Do not use `bun start` beside somebody's session: it begins with `hc sandbox clean` in the project root.
+- Do not run the e2e suite beside one either: it reuses whatever UI already answers on 8880, and it kills the process holding admin port 55000.
+- Never kill by port or by name. Stop only the process you started.
+
+**Stop it when you are done.** Send the launcher the interrupt Ctrl-C would send, then check that nothing is left:
+
+```bash
+pgrep -af '^node scripts/start-web.mts'   # find yours; readlink /proc/<pid>/cwd tells which checkout it runs from
+kill -INT <pid>
+ss -ltn | grep :8895                      # prints nothing
+```
+
+It stops the conductor, the bootstrap server and Vite, and deletes its own `/tmp/rao-web-<admin port>`.
+
 ## What it starts
 
 - A local `kitsune2-bootstrap-srv`, the only bootstrap the conductor knows, so the members find each other there and nowhere else.

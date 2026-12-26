@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, cleanup, fireEvent } from '@testing-library/svelte';
 import ListingInterest from '$lib/components/exchanges/ListingInterest.svelte';
 import type { UIUser } from '$lib/types/ui';
@@ -49,7 +49,7 @@ const MY_INTEREST = {
   user: new Uint8Array(Array(39).fill(1))
 };
 
-const mount = () =>
+const mount = (isCreator = false) =>
   render(ListingInterest, {
     props: {
       listingHash: LISTING,
@@ -57,7 +57,7 @@ const mount = () =>
       listingTitle: 'Garden clearance',
       creator: { original_action_hash: AUTHOR, name: 'Anita Rossi' } as UIUser,
       organization: null,
-      isCreator: false
+      isCreator
     }
   });
 
@@ -114,5 +114,39 @@ describe('reaching the author', () => {
     const reach = await screen.findByTestId('contact-unavailable');
     expect(reach).toBeTruthy();
     expect(screen.queryByTestId('show-interest')).toBeNull();
+  });
+});
+
+describe('the listing left open', () => {
+  const THEIRS = { ...MY_INTEREST, user: new Uint8Array(Array(39).fill(2)) };
+
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => {
+    cleanup();
+    vi.useRealTimers();
+  });
+
+  it("shows its owner an interest that arrives (#588), and reads no more once it's closed", async () => {
+    getInterestsForListing.mockResolvedValue([]);
+    const { unmount } = mount(true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(screen.getByText('No one has registered interest yet.')).toBeTruthy();
+
+    getInterestsForListing.mockResolvedValue([THEIRS]);
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(screen.queryByText('No one has registered interest yet.')).toBeNull();
+    expect(screen.getByRole('link', { name: 'A member' })).toBeTruthy();
+
+    unmount();
+    const reads = getInterestsForListing.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(getInterestsForListing.mock.calls.length).toBe(reads);
+  });
+
+  it('is not read again for anyone else', async () => {
+    getInterestsForListing.mockResolvedValue([]);
+    mount();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(getInterestsForListing).toHaveBeenCalledTimes(1);
   });
 });

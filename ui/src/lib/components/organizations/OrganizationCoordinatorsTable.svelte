@@ -19,6 +19,10 @@
     searchQuery?: string;
     sortBy?: 'name' | 'status';
     sortOrder?: 'asc' | 'desc';
+    /** Fetches the organisation again after a removal, so `organization` is current.
+     *  Resolves true when it handed down a fresh copy. Must not throw: it reports its own
+     *  failure, after a removal that did succeed. */
+    onChanged?: () => Promise<boolean>;
   };
 
   const {
@@ -26,7 +30,8 @@
     organization,
     searchQuery = '',
     sortBy = 'name',
-    sortOrder = 'asc'
+    sortOrder = 'asc',
+    onChanged
   }: Props = $props();
 
   let agentIsCoordinator = $state(false);
@@ -99,6 +104,8 @@
   const displayCoordinators = $derived(getSortedAndFilteredCoordinators());
 
   async function handleRemoveCoordinator(coordinator: UIUser) {
+    // True once the page has handed down the organisation as it now is.
+    let refreshed = false;
     if (!coordinator.original_action_hash || !organization.original_action_hash) return;
 
     try {
@@ -132,7 +139,11 @@
         background: 'variant-filled-success'
       });
 
-      await loadCoordinators();
+      // The page fetches the organisation again and hands it down; the effect above then
+      // reloads the list from it, once, and ends the spinner. Without a fresh copy (no page,
+      // or its fetch failed), reload here from the copy this table has.
+      refreshed = (await onChanged?.()) ?? false;
+      if (!refreshed) await loadCoordinators();
     } catch (e) {
       console.error('Error removing coordinator:', e);
       toastStore.trigger({
@@ -140,7 +151,8 @@
         background: 'variant-filled-error'
       });
     } finally {
-      loading = false;
+      // After a refresh the effect's reload ends the spinner, once the new list is drawn.
+      if (!refreshed) loading = false;
     }
   }
 

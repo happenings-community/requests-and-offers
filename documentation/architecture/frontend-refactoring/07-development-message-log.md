@@ -89,6 +89,10 @@ graph LR
 
 `ActionHash` is a `Uint8Array` and serializes to a useless object. The `replacer` must call `encodeHashToBase64` on anything hash-shaped, or the export is unreadable, which is the same reason the existing `console.log` calls are hard to use.
 
+### What an entry keeps
+
+A store event's payload can be a member's whole profile, and the export is made to be attached to a public bug report. `record` therefore keeps the payload's shape and its hashes, and drops every text, number, date and picture (#699). The handlers still receive the whole payload. A signal is recorded as its variant, its type and its action hash (#629).
+
 ### Two-agent correlation
 
 A log is worth much more when two of them can be lined up. Each entry carries `at` from the local clock, which is enough to correlate manually across two browser windows on one machine, which is how the app is developed. Do not build clock synchronization. If ordering across agents needs to be provable rather than inspectable, that is a different tool.

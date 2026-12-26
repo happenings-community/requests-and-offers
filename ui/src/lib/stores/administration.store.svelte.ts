@@ -31,6 +31,7 @@ import type { StatusInDHT, StatusType } from '$lib/types/holochain';
 import { AdministrationEntity } from '$lib/types/holochain';
 import usersStore from '$lib/stores/users.store.svelte';
 import organizationsStore from '$lib/stores/organizations.store.svelte';
+import { byName } from '$lib/utils/by-name';
 import { createWriteGuard } from '$lib/utils/store-helpers/write-guard';
 import { decodedSuspensionEnd, remainingMs } from '$lib/utils/suspension';
 import { readLatestStatusForEntity } from '$lib/utils/latest-status';
@@ -718,7 +719,10 @@ export const createAdministrationStore = (): E.Effect<
             )
           )
         ),
-        E.map((users) => preferRecentWrites(users.filter((u): u is UIUser => u !== null))),
+        // By name: the network answers the links in no fixed order (#610).
+        E.map((users) =>
+          preferRecentWrites(users.filter((u): u is UIUser => u !== null)).sort(byName)
+        ),
         E.catchAll((error) =>
           E.fail(AdministrationError.fromError(error, ERROR_CONTEXTS.FETCH_USERS))
         )

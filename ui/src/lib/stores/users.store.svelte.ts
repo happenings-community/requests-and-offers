@@ -19,6 +19,7 @@ import { Effect as E, pipe } from 'effect';
 import type { UIUser, UIStatus } from '$lib/types/ui';
 import type { UserInDHT } from '$lib/schemas/users.schemas';
 import { AdministrationEntity } from '$lib/types/holochain';
+import { byName } from '$lib/utils/by-name';
 import { readLatestStatusForEntity } from '$lib/utils/latest-status';
 import { CACHE_EXPIRY } from '$lib/utils/constants';
 
@@ -192,9 +193,8 @@ export const createUsersStore = (): E.Effect<
     };
 
     // 2. CACHE SYNCHRONIZATION - Using createGenericCacheSyncHelper
-    const { syncCacheToState } = createGenericCacheSyncHelper({
-      all: acceptedUsers
-    });
+    // Kept by name, so a member read again stays in place (#610).
+    const { syncCacheToState } = createGenericCacheSyncHelper({ all: acceptedUsers }, byName);
 
     // 3. EVENT EMITTERS - Using createStandardEventEmitters
     const eventEmitters = userEventEmitters;
@@ -514,7 +514,8 @@ export const createUsersStore = (): E.Effect<
               )
             ),
             E.map((users) => {
-              const validUsers = users.filter((user): user is UIUser => user !== null);
+              // The network answers the links in no fixed order.
+              const validUsers = users.filter((user): user is UIUser => user !== null).sort(byName);
               validUsers.forEach((user) => {
                 const userHash = user.original_action_hash;
                 if (userHash) {

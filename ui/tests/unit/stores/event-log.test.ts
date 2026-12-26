@@ -162,6 +162,21 @@ describe('the log keeps hashes, never what a member wrote (#699)', () => {
   });
 });
 
+describe('recording does not disturb the emit', () => {
+  it('delivers a payload it cannot read, and says so in the log', () => {
+    const user = {
+      get name(): string {
+        throw new Error('unreadable');
+      }
+    } as never;
+    const received: unknown[] = [];
+    storeEventBus.on('user:updated', (payload) => received.push(payload.user));
+    storeEventBus.emit('user:updated', { user });
+    expect(received).toEqual([user]);
+    expect(eventLog.entries()[0].payload).toBe('unreadable');
+  });
+});
+
 describe('a production build records nothing and exposes nothing', () => {
   it('records no entry when DEV is off', () => {
     vi.stubEnv('DEV', false);

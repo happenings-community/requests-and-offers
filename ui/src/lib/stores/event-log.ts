@@ -65,14 +65,25 @@ function replacer(_key: string, value: unknown): unknown {
   return value;
 }
 
+/**
+ * {@link hashesOnly}, safe to call from an emit: untracked, so an effect that emits does not come
+ * to depend on the payload, and never throwing, so the log cannot keep an event from its handlers.
+ */
+function hashesOf(payload: unknown): unknown {
+  try {
+    return untrack(() => hashesOnly(payload));
+  } catch {
+    return 'unreadable';
+  }
+}
+
 class EventLog {
   private buffer: LogEntry[] = [];
   private seq = 0;
 
   record(event: LogEvent, payload: unknown, origin: EventOrigin = 'local', source?: string): void {
     if (!import.meta.env.DEV) return;
-    // Untracked: an effect that emits must not come to depend on the payload it emitted.
-    const kept = origin === 'local' ? untrack(() => hashesOnly(payload)) : payload;
+    const kept = origin === 'local' ? hashesOf(payload) : payload;
     this.buffer.push({ seq: this.seq++, at: Date.now(), event, payload: kept, origin, source });
     if (this.buffer.length > CAPACITY) this.buffer.shift();
   }

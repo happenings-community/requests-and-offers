@@ -157,7 +157,7 @@ Each names where the docs now say it.
 | D16 | polling stays, signals replace nothing | three polls that name a signal as their replacement, and one store that waits for it: `useApprovalWatch` (15 s, #329), the NavBar exchanges poll, the messaging badge poll in the root layout, and the uncached `exchanges` store | [08](08-implementation-plan.md) Phase 3 |
 | D17 | 268 passing tests | 132 unit test files and 1,720 tests on 20 November (a full `bun run test:unit` at `f5c799ad`); the project `CLAUDE.md` recorded 646 on 2026-09-14 | [08](08-implementation-plan.md) Phase 4 |
 | D18 | README: 07 depends on 02 | [00](00-unified-refactoring-design.md) and [08](08-implementation-plan.md) put 07 first, before 02 | this file |
-| D19 | `ui/src` has no signal handling | since #308, `HolochainClientService.onZomeSignal` keeps one listener and per-zome handlers across reconnects; only `messaging.store.svelte.ts` registers one, outside the bus | [08](08-implementation-plan.md) Phase 3 |
+| D19 | `ui/src` has no signal handling | since #308, `HolochainClientService.onZomeSignal` keeps one listener and per-zome handlers across reconnects; `messaging.store.svelte.ts` registers one, outside the bus, and since #629 a dev build records the six domain zomes' signals in the event log | [08](08-implementation-plan.md) Phase 3 |
 | D20 | Foldkit pins `effect: 4.0.0-rc.109`, so adoption is impossible | `effect@latest` is 4.1.4 and `foldkit` 0.171.0 peers `effect: ~4.1.0` | this file § Framing, [00](00-unified-refactoring-design.md) |
 | D21 | `effect: ^3.14.18` | declared `^3.14.18`, resolved 3.17.11; Kit 2.37.0, Vite 5.4.19, TypeScript 5.9.2 | this file; the upgrade starts from these |
 

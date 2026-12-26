@@ -91,7 +91,7 @@ graph LR
 
 ### What an entry keeps
 
-A store event's payload can be a member's whole profile, and the export is made to be attached to a public bug report. `record` therefore keeps the payload's shape and its hashes, and drops every text, number, date and picture (#699). The handlers still receive the whole payload. A signal is recorded as its variant, its type and its action hash (#629).
+A store event's payload can be a member's whole profile, and the export is made to be attached to a public bug report. `record` therefore keeps the payload's shape and its hashes, and drops every text, number, date and picture (#699). The handlers still receive the whole payload. A signal is recorded as its variant, its type and its action hash (#629). The samples above predate both rules: `record` cuts the payload before storing it, and a store slice, if one is ever added, follows the same rule.
 
 ### Two-agent correlation
 

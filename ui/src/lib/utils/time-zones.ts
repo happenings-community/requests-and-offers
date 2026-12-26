@@ -105,7 +105,8 @@ const BARE_UTC = /^(?:utc|gmt)$/i;
  * The zones a search finds, best first: a name that starts with the search, then one that
  * contains it. "UTC-5", "-05:00" and "+5:30" search by offset instead. The list does not empty
  * while the figure is being typed: "UTC" alone keeps every zone, a sign alone that side of UTC,
- * and half a minute figure the whole hour.
+ * and half a minute figure the whole hour. So does "-050" on its way to "-0500", since no zone
+ * is 50 minutes from UTC, while "+530" is already 5:30.
  */
 export function searchTimeZones(
   options: readonly TimeZoneOption[],
@@ -118,8 +119,11 @@ export function searchTimeZones(
   if (asked) {
     const sign = asked[1] === '+' ? 1 : -1;
     if (asked[2] === undefined) return options.filter((o) => o.offset * sign > 0);
-    const minutes = sign * (Number(asked[2]) * 60 + Number(asked[3] ?? 0));
-    return options.filter((o) => o.offset === minutes);
+    const at = (hours: string, minutes = '0') =>
+      options.filter((o) => o.offset === sign * (Number(hours) * 60 + Number(minutes)));
+    const exact = at(asked[2], asked[3]);
+    const typing = /^\D*(\d{2})\d$/.exec(q);
+    return exact.length === 0 && typing ? at(typing[1]) : exact;
   }
 
   const starts: TimeZoneOption[] = [];

@@ -118,8 +118,8 @@ export async function selectTimezone(page: Page, filter = 'Europe/London'): Prom
   // commit()s it on Enter, writing the zone into the form's bound value.
   // NOTE: filter must be a zone Playwright's bundled Chromium actually returns
   // from Intl.supportedValuesOf('timeZone') — that build omits 'UTC' and the
-  // 'Etc/*' aliases, so filtering for 'UTC' yields "No time zone matches" and no
-  // options. 'Europe/London' is present.
+  // 'Etc/*' aliases. Typing 'UTC' keeps every zone, and none of them is 'UTC'.
+  // 'Europe/London' is present.
   const combobox = page.getByPlaceholder('Type a city or UTC offset');
   // Open the popup and filter. Type with the keyboard (not fill(), which blurs
   // the input and makes Skeleton hide the popup); this keeps focus and renders

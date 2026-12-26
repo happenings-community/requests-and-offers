@@ -53,6 +53,16 @@ describe('searching time zones', () => {
     expect(found(q)).toContain('America/Toronto');
   });
 
+  it.each(['-0', '-05', '-050', '-0500', 'UTC-050'])('does not empty at %s, with no colon', (q) => {
+    expect(found(q)).not.toEqual([]);
+  });
+
+  it('reads three figures as an hour and minutes when a zone has them', () => {
+    expect(found('+530')).toEqual(['Asia/Calcutta']);
+    expect(found('+053')).toEqual([]);
+    expect(found('-050')).toEqual(['America/New_York', 'America/Toronto']);
+  });
+
   it('returns every zone for an empty search, and none for a place it does not know', () => {
     expect(found('  ')).toHaveLength(zones.length);
     expect(found('atlantis')).toEqual([]);

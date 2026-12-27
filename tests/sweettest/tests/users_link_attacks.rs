@@ -207,23 +207,32 @@ impl World {
     }
 }
 
+/// Bob cannot write a revision of Alice's User at all (a User is updated only by its
+/// author). Alice's own revision exists, and is no anchor for Bob either: neither a
+/// UserAgents link from it nor a MyUser link to it is his to write.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_revision_of_another_members_user_is_no_anchor() {
     let w = world().await;
     let bob_key = w.bob.agent_pubkey().clone();
-    // Bob writes an update of Alice's User: integrity lets anyone update a User, so the record exists
-    let revision: ActionHash = w.conductors[1]
-        .call(&w.bob.zome("users_probe"), "probe_update_user", w.alice_user.clone())
+    let by_bob = w.conductors[1]
+        .call_fallible::<_, ActionHash>(&w.bob.zome("users_probe"), "probe_update_user", w.alice_user.clone())
+        .await
+        .map_err(|e| format!("{e:?}"));
+    refused(by_bob, "a User is updated only by its author", "Bob writing a revision of Alice's User");
+
+    let revision: ActionHash = w.conductors[0]
+        .call(&w.alice.zome("users_probe"), "probe_update_user", w.alice_user.clone())
         .await;
+    await_consistency_s(15, [&w.alice, &w.bob]).await.unwrap();
     refused(
         w.user_agents_link(1, &revision, &bob_key).await,
         "only a User's author may link agents to it",
-        "Bob anchoring UserAgents on his revision of Alice's User",
+        "Bob anchoring UserAgents on Alice's revision of her User",
     );
     refused(
         w.my_user_link(1, &bob_key, &revision).await,
         "a MyUser link must point to a User its author wrote",
-        "Bob pointing MyUser at his revision of Alice's User",
+        "Bob pointing MyUser at Alice's revision of her User",
     );
 }
 

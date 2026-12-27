@@ -138,7 +138,7 @@ pub fn check_listing_authority(
 ) -> ExternResult<ValidateCallbackResult> {
   let kind = noun.kind.to_string();
   if new.status_reason.as_ref().is_some_and(|r| r.len() > MAX_STATUS_REASON) {
-    return refuse(ListingValidationError::StatusReasonTooLong(kind));
+    return refuse(ListingValidationError::StatusReasonTooLong);
   }
 
   let Some(replaced) = replaced else {
@@ -185,25 +185,25 @@ pub fn check_listing_authority(
       return if &removed_by == author {
         Ok(ValidateCallbackResult::Valid)
       } else {
-        refuse(ListingValidationError::RestoreOfAnothersRemoval(kind))
+        refuse(ListingValidationError::RestoreOfAnothersRemoval)
       };
     }
     // A creator's own withdrawal is theirs to undo.
     if matches!(creator_of(replaced.action)?, Ok(creator) if creator == removed_by) {
-      return refuse(ListingValidationError::OwnRemovalRestoredByOther(kind));
+      return refuse(ListingValidationError::OwnRemovalRestoredByOther);
     }
     // A removal made with the network's moderation power is undone only with it: an
     // organisation's coordinators may not put back what a moderator took down.
     if check_act(&before.grant, &removed_by, &Ability::ModerateListings, &None)?.is_ok() {
       return match check_act(&new.grant, author, &Ability::ModerateListings, &None)? {
         Ok(_) if has_reason(new) => Ok(ValidateCallbackResult::Valid),
-        Ok(_) => refuse(ListingValidationError::StatusReasonRequired(kind)),
+        Ok(_) => refuse(ListingValidationError::StatusReasonRequired),
         Err(reason) => refuse(ListingValidationError::ModeratorRemovalRestoredByOther(reason.to_string())),
       };
     }
     return match may_moderate(new, author)? {
       Ok(()) if has_reason(new) => Ok(ValidateCallbackResult::Valid),
-      Ok(()) => refuse(ListingValidationError::StatusReasonRequired(kind)),
+      Ok(()) => refuse(ListingValidationError::StatusReasonRequired),
       Err(reason) => refuse(ListingValidationError::RemovalIsRoleAct { what: noun.with_article.to_string(), reason }),
     };
   }
@@ -211,14 +211,14 @@ pub fn check_listing_authority(
   // Removing: the status and its reason, nothing else.
   if new.status == ListingStatus::Removed {
     if !replaced.same_content {
-      return refuse(ListingValidationError::RemovalChangesContent(kind));
+      return refuse(ListingValidationError::RemovalChangesContent);
     }
     if is_creator {
       return Ok(ValidateCallbackResult::Valid);
     }
     return match may_moderate(new, author)? {
       Ok(()) if has_reason(new) => Ok(ValidateCallbackResult::Valid),
-      Ok(()) => refuse(ListingValidationError::StatusReasonRequired(kind)),
+      Ok(()) => refuse(ListingValidationError::StatusReasonRequired),
       Err(reason) => refuse(ListingValidationError::RemovalIsRoleAct { what: noun.with_article.to_string(), reason }),
     };
   }

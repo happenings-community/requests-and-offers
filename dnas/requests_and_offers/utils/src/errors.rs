@@ -1221,22 +1221,22 @@ pub enum ListingValidationError {
   RemovalIsRoleAct { what: String, reason: String },
 
   #[error("Removing or restoring a listing someone else posted needs a reason")]
-  StatusReasonRequired(String),
+  StatusReasonRequired,
 
   #[error("A listing's status reason cannot exceed 500 bytes")]
-  StatusReasonTooLong(String),
+  StatusReasonTooLong,
 
   #[error("Removing a listing changes its status and nothing else")]
-  RemovalChangesContent(String),
+  RemovalChangesContent,
 
   #[error("A removed {0} takes no change but a restore to active")]
   ChangeWhileRemoved(String),
 
   #[error("A listing removed by someone else is restored only by someone who could remove it")]
-  RestoreOfAnothersRemoval(String),
+  RestoreOfAnothersRemoval,
 
   #[error("A listing its creator removed is restored only by its creator")]
-  OwnRemovalRestoredByOther(String),
+  OwnRemovalRestoredByOther,
 
   #[error("A listing a moderator removed is restored only by a moderator: {0}")]
   ModeratorRemovalRestoredByOther(String),
@@ -2212,15 +2212,15 @@ mod validation_reason_tests {
       L::RemovalIsRoleAct { what: "an offer".into(), reason: why() },
       "Removing or restoring an offer someone else posted is a role act: a member grant does not cover it",
     );
-    reads(L::StatusReasonRequired(offer()), "Removing or restoring a listing someone else posted needs a reason");
-    reads(L::StatusReasonTooLong(offer()), "A listing's status reason cannot exceed 500 bytes");
-    reads(L::RemovalChangesContent(offer()), "Removing a listing changes its status and nothing else");
+    reads(L::StatusReasonRequired, "Removing or restoring a listing someone else posted needs a reason");
+    reads(L::StatusReasonTooLong, "A listing's status reason cannot exceed 500 bytes");
+    reads(L::RemovalChangesContent, "Removing a listing changes its status and nothing else");
     reads(L::ChangeWhileRemoved(offer()), "A removed offer takes no change but a restore to active");
     reads(
-      L::RestoreOfAnothersRemoval(offer()),
+      L::RestoreOfAnothersRemoval,
       "A listing removed by someone else is restored only by someone who could remove it",
     );
-    reads(L::OwnRemovalRestoredByOther(offer()), "A listing its creator removed is restored only by its creator");
+    reads(L::OwnRemovalRestoredByOther, "A listing its creator removed is restored only by its creator");
     reads(
       L::ModeratorRemovalRestoredByOther(why()),
       "A listing a moderator removed is restored only by a moderator: a member grant does not cover it",

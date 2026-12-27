@@ -243,16 +243,8 @@ pub fn get_latest_request_record(original_action_hash: ActionHash) -> ExternResu
   // A client may hold a revision: the update links hang off the chain root, and from a
   // revision none are found, so the revision came back as if it were the latest (#229).
   let original_action_hash = resolve_chain_root(original_action_hash);
-  // A request its creator has tombstoned is gone, whatever revision a link
-  // points at. Its update chain's links stay (#234), so read the tombstone on
-  // the original record rather than relying on those links having gone.
-  if let Some(Details::Record(details)) =
-    get_details(original_action_hash.clone(), GetOptions::default())?
-  {
-    if !details.deletes.is_empty() {
-      return Ok(None);
-    }
-  }
+  // Listings are removed by status, never deleted (validation refuses a delete), so
+  // there is no tombstone to look for: a removed listing reads as its removal.
   let latest_action_hash = latest_request_action_hash(original_action_hash)?;
   get(latest_action_hash, GetOptions::default())
 }
@@ -432,6 +424,8 @@ pub fn get_request_creator(request_hash: ActionHash) -> ExternResult<Option<Acti
 
 #[hdk_extern]
 pub fn get_request_organization(request_hash: ActionHash) -> ExternResult<Option<ActionHash>> {
+  // The link hangs off the chain root; a client may hold a revision (#229).
+  let request_hash = resolve_chain_root(request_hash);
   let link_type_filter = LinkTypes::RequestOrganization
     .try_into_filter()
     .map_err(|e| wasm_error!(WasmErrorInner::Guest(e.to_string())))?;

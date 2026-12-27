@@ -481,6 +481,27 @@ mod record_op_tests {
 
   /// Goes red if the `FlatOp::Delete` arm is removed from `validate`.
   #[test]
+  fn a_withdrawal_by_its_inviter_passes_and_by_anyone_else_is_refused_on_both_ops() {
+    let invitation: SerializedBytes = utils::grants::Invitation {
+      invitee: ActionHash::from_raw_36(vec![5; 36]),
+      offer: utils::grants::Offer::Role { role: "admin".to_string(), scope: None },
+      grant: ActionHash::from_raw_36(vec![6; 36]),
+    }
+    .try_into()
+    .unwrap();
+    let original = created_record(UnitEntryTypes::Invitation as u8, invitation);
+    let (record, at_the_original) = delete_verdicts(original.clone());
+    assert_eq!(record, ValidateCallbackResult::Valid, "its inviter withdraws it");
+    assert_eq!(at_the_original, ValidateCallbackResult::Valid, "on both ops");
+
+    let (record_op, original_op) = utils::validation_harness::delete_ops_by(&original, AgentPubKey::from_raw_36(vec![2; 36]));
+    set_zome_types_holding(EntryTypes::ENUM_LEN, LinkTypes::ENUM_LEN, vec![original]);
+    let refusal = ValidateCallbackResult::Invalid("an invitation is withdrawn only by its inviter".into());
+    assert_eq!(validate(record_op).unwrap(), refusal, "anyone else's withdrawal is refused on the record op");
+    assert_eq!(validate(original_op).unwrap(), refusal, "and on the op the original's authorities receive");
+  }
+
+  #[test]
   fn a_delete_of_a_status_is_refused_on_both_ops() {
     let status: SerializedBytes = Status {
       status_type: "accepted".to_string(),

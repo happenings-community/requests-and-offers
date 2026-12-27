@@ -387,15 +387,23 @@ pub fn get_organization_members_links(
     } else {
       // Self-written with a grant: only the coordinator grant for this organisation
       // they gave themselves on accepting, not a network role used to join on their
-      // own word.
-      grant_from_tag(&link.tag)
-        .ok()
+      // own word; and only if that grant counts (one accepted from a withdrawn
+      // invitation is valid and confers nothing).
+      let grant_hash = grant_from_tag(&link.tag).ok();
+      let for_this_organisation = grant_hash
+        .clone()
         .and_then(|grant| get(grant, GetOptions::default()).ok().flatten())
         .and_then(|record| record.entry().to_app_option::<utils::grants::RoleGrant>().ok().flatten())
         .is_some_and(|grant| {
           grant.parsed_role() == Ok(Role::OrgCoordinator)
             && grant.scope.as_ref() == Some(&organization_original_action_hash)
-        })
+        });
+      match grant_hash {
+        Some(grant_hash) if for_this_organisation => {
+          utils::external_local_call::<_, bool>("grant_counts", "administration", grant_hash)?
+        }
+        _ => false,
+      }
     };
     if consented {
       counted.push(link);

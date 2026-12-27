@@ -152,6 +152,11 @@ pub fn withdraw_invitation(invitation: ActionHash) -> ExternResult<ActionHash> {
 /// inviter's grant not revoked, before then. `None` when the invitation can't
 /// be read, which counts as not open.
 fn open_at(invitation_hash: &ActionHash, at: Timestamp) -> ExternResult<Option<Invitation>> {
+  Ok(open_at_with_time(invitation_hash, at)?.map(|(invitation, _)| invitation))
+}
+
+/// As [`open_at`], with the moment the invitation was written.
+fn open_at_with_time(invitation_hash: &ActionHash, at: Timestamp) -> ExternResult<Option<(Invitation, Timestamp)>> {
   let Some(details) = get_details(invitation_hash.clone(), GetOptions::default())? else {
     return Ok(None);
   };
@@ -176,7 +181,70 @@ fn open_at(invitation_hash: &ActionHash, at: Timestamp) -> ExternResult<Option<I
   if revocations.iter().any(|link| link.timestamp <= at) {
     return Ok(None);
   }
-  Ok(Some(invitation))
+  Ok(Some((invitation, details.record.action().timestamp())))
+}
+
+/// How many invitations deep consent is followed before a grant stops counting.
+/// Each step is an invitation written on a grant that itself came from one; real
+/// chains are a step or two (the progenitor's root, an administrator, an invitation).
+const MAX_CONSENT_DEPTH: usize = 8;
+
+/// Whether the grant an invitation rests on counted when the invitation was
+/// written: not revoked by then, and itself consented to, all the way up.
+///
+/// Without this, a grant the readers refuse (one accepted from a withdrawn
+/// invitation, or a forced coordinator seat) is still valid, so its holder could
+/// write a fresh invitation on it, to themselves, and accept that: the fresh
+/// invitation is open and its grant unrevoked, and the laundered grant counts.
+fn inviter_grant_counted(grant_hash: &ActionHash, at: Timestamp, depth: usize) -> ExternResult<bool> {
+  if depth > MAX_CONSENT_DEPTH {
+    return Ok(false);
+  }
+  let Some(record) = get(grant_hash.clone(), GetOptions::default())? else {
+    return Ok(false);
+  };
+  let Ok(Some(grant)) = record.entry().to_app_option::<RoleGrant>() else {
+    return Ok(false);
+  };
+  let revocations = get_links(
+    LinkQuery::new(
+      grant_hash.clone(),
+      LinkTypes::GrantRevocations
+        .try_into_filter()
+        .map_err(|e| CommonError::LinkError(e.to_string()))?,
+    ),
+    GetStrategy::Network,
+  )?;
+  if revocations.iter().any(|link| link.timestamp <= at) {
+    return Ok(false);
+  }
+  consented(&grant, record.action().timestamp(), depth)
+}
+
+/// The consent rule for one grant written at `written`, `depth` invitations below
+/// the grant a reader asked about.
+fn consented(grant: &RoleGrant, written: Timestamp, depth: usize) -> ExternResult<bool> {
+  match &grant.authority {
+    Authority::Progenitor { .. } => Ok(true),
+    Authority::Grant(parent) => {
+      if grant.parsed_role() == Ok(Role::OrgCoordinator) && !held_by_the_creator(grant)? {
+        return Ok(false);
+      }
+      // The holder's own grants have their parents walked by `grants_of`; an
+      // inviter's grant, further up, is walked here.
+      if depth == 0 {
+        Ok(true)
+      } else {
+        inviter_grant_counted(parent, written, depth + 1)
+      }
+    }
+    Authority::Invitation { invitation, .. } => {
+      let Some((invitation, invited_at)) = open_at_with_time(invitation, written)? else {
+        return Ok(false);
+      };
+      inviter_grant_counted(&invitation.grant, invited_at, depth + 1)
+    }
+  }
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -189,13 +257,34 @@ pub struct InvitationOpenInput {
 /// which counts a member link accepted from an invitation only if it was.
 #[hdk_extern]
 pub fn invitation_was_open(input: InvitationOpenInput) -> ExternResult<bool> {
-  Ok(open_at(&input.invitation, input.at)?.is_some())
+  let Some((invitation, invited_at)) = open_at_with_time(&input.invitation, input.at)? else {
+    return Ok(false);
+  };
+  inviter_grant_counted(&invitation.grant, invited_at, 1)
+}
+
+/// Whether a grant counts for the readers: not revoked, and consented to. For
+/// `users_organizations`, which counts a member link carrying a coordinator grant
+/// only if the grant does.
+#[hdk_extern]
+pub fn grant_counts(grant_hash: ActionHash) -> ExternResult<bool> {
+  let Some(record) = get(grant_hash.clone(), GetOptions::default())? else {
+    return Ok(false);
+  };
+  let Ok(Some(grant)) = record.entry().to_app_option::<RoleGrant>() else {
+    return Ok(false);
+  };
+  if crate::grants::revoked(&grant_hash)? {
+    return Ok(false);
+  }
+  accepted_in_time(&grant_hash, &grant)
 }
 
 /// For the grant readers: whether a grant counts as consented to (ruling 46).
 ///
 /// - A grant accepted from an invitation counts only if the invitation was open
-///   when the grant was written.
+///   when the grant was written, and the inviter's grant counted when the
+///   invitation was written, up the chain ([`inviter_grant_counted`]).
 /// - A coordinator grant written by someone else counts only when it is the one
 ///   an approval writes: for the organisation's own creator, whose proposal was the
 ///   consent. One a coordinator, steward or administrator wrote for anyone else
@@ -203,19 +292,13 @@ pub fn invitation_was_open(input: InvitationOpenInput) -> ExternResult<bool> {
 /// - Every other grant passes: the progenitor's root, and member grants issued on
 ///   acceptance.
 pub fn accepted_in_time(grant_hash: &ActionHash, grant: &RoleGrant) -> ExternResult<bool> {
-  if let Authority::Grant(_) = &grant.authority {
-    if grant.parsed_role() == Ok(Role::OrgCoordinator) {
-      return held_by_the_creator(grant);
-    }
-    return Ok(true);
+  if let Authority::Grant(_) | Authority::Progenitor { .. } = &grant.authority {
+    return consented(grant, Timestamp::from_micros(0), 0);
   }
-  let Authority::Invitation { invitation, .. } = &grant.authority else {
-    return Ok(true);
-  };
   let Some(record) = get(grant_hash.clone(), GetOptions::default())? else {
     return Ok(false);
   };
-  Ok(open_at(invitation, record.action().timestamp())?.is_some())
+  consented(grant, record.action().timestamp(), 0)
 }
 
 /// Whether a coordinator grant's holder is a device of the person who created the

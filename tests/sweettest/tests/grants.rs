@@ -4463,14 +4463,21 @@ struct OpenInvitation {
 /// show in Mallory's list. Alice withdraws both. Then:
 /// - Mallory's list no longer shows them;
 /// - the app refuses her acceptance ("That invitation is no longer open");
-/// - with a modified client she writes the acceptances anyway: an admin grant and a
-///   member link, each naming its withdrawn invitation and her device. Validation
-///   cannot see a withdrawal (a delete is seen only by readers), so both are written,
-///   and the read side counts neither: she is no administrator and no member.
+/// - with a modified client she writes the acceptances anyway: an admin grant, a
+///   member link, and a coordinator grant with a member link carrying it, each from
+///   its withdrawn invitation. Validation cannot see a withdrawal (a delete is seen
+///   only by readers), so all are written, and the read side counts none;
+/// - she launders the admin grant: a fresh invitation on it, to herself, accepted
+///   through the app. The fresh invitation is open, but the grant it rests on never
+///   counted, so the new grant does not either;
+/// - she is no administrator (`can`, and the roster messaging addresses) and no member.
 ///
 /// **To make it go red:** in the administration coordinator, have `open_at` ignore
 /// `details.deletes` (her list still shows the invitations, the app accepts, and her
-/// forged grant and link count).
+/// forged grants and links count); have `inviter_grant_counted` return `true` (the
+/// laundered grant counts); drop `accepted_in_time` from `live_administrators` (the
+/// roster counts her); or have `get_organization_members_links` skip `grant_counts`
+/// (the coordinator-grant link counts her).
 #[tokio::test(flavor = "multi_thread")]
 async fn a_withdrawn_invitation_confers_nothing() {
     let (conductors, cells, mallory) = setup_agents_and_a_forger(1, true).await;
@@ -4507,16 +4514,23 @@ async fn a_withdrawn_invitation_confers_nothing() {
             serde_json::json!({ "organization_original_action_hash": org, "user_original_action_hash": users[1] }),
         )
         .await;
+    let to_coordinate: ActionHash = conductors[0]
+        .call(
+            &alice.zome("users_organizations"),
+            "invite_coordinator_to_organization",
+            serde_json::json!({ "organization_original_action_hash": org, "user_original_action_hash": users[1] }),
+        )
+        .await;
     await_consistency_s(15, both).await.unwrap();
     let listed: Vec<OpenInvitation> =
         conductors[1].call(&mallory.zome("administration"), "get_my_invitations", ()).await;
     let listed: Vec<ActionHash> = listed.into_iter().map(|i| i.hash).collect();
     assert!(
-        listed.contains(&to_administer) && listed.contains(&into_org),
-        "both invitations are in Mallory's list before they are withdrawn: {listed:?}"
+        listed.contains(&to_administer) && listed.contains(&into_org) && listed.contains(&to_coordinate),
+        "all three invitations are in Mallory's list before they are withdrawn: {listed:?}"
     );
 
-    for invitation in [&to_administer, &into_org] {
+    for invitation in [&to_administer, &into_org, &to_coordinate] {
         let _: ActionHash = conductors[0]
             .call(&alice.zome("administration"), "withdraw_invitation", invitation.clone())
             .await;
@@ -4527,7 +4541,7 @@ async fn a_withdrawn_invitation_confers_nothing() {
         conductors[1].call(&mallory.zome("administration"), "get_my_invitations", ()).await;
     assert!(listed.is_empty(), "a withdrawn invitation leaves Mallory's list: {listed:?}");
 
-    for invitation in [&to_administer, &into_org] {
+    for invitation in [&to_administer, &into_org, &to_coordinate] {
         let through_the_app = reason(
             conductors[1]
                 .call_fallible::<_, bool>(&mallory.zome("administration"), "accept_invitation", invitation.clone())
@@ -4539,8 +4553,8 @@ async fn a_withdrawn_invitation_confers_nothing() {
         );
     }
 
-    // Past the app: both acceptances are written, and neither counts.
-    forge_entry(
+    // Past the app: the acceptances are written, and none counts.
+    let seed = forge_entry(
         &conductors[1],
         &mallory,
         administration,
@@ -4567,6 +4581,65 @@ async fn a_withdrawn_invitation_confers_nothing() {
     )
     .await
     .expect("validation cannot see the withdrawal, so the member link is written");
+    let coordinator_grant = forge_entry(
+        &conductors[1],
+        &mallory,
+        administration,
+        ROLE_GRANT,
+        RoleGrant {
+            role: "org_coordinator".to_string(),
+            holder: me.clone(),
+            scope: Some(org.clone()),
+            authority: Authority::Invitation { invitation: to_coordinate.clone(), device: hers.device.clone() },
+        },
+    )
+    .await
+    .expect("validation cannot see the withdrawal, so the coordinator grant is written");
+    forge_link(
+        &conductors[1],
+        &mallory,
+        org.clone().into(),
+        users[1].clone().into(),
+        users_organizations,
+        ORGANIZATION_MEMBERS_LINK,
+        coordinator_grant.get_raw_39().to_vec(),
+    )
+    .await
+    .expect("a member link carrying her own coordinator grant for this organisation is written");
+
+    // Laundering: the admin grant counts for nothing but is valid, so Mallory writes a
+    // fresh invitation on it, to herself, and accepts that through the app. The fresh
+    // invitation is open and its grant unrevoked; the grant it rests on never counted.
+    const INVITATIONS_FOR_LINK: u8 = 9; // LinkTypes::InvitationsFor in administration_integrity
+    let fresh = forge_entry(
+        &conductors[1],
+        &mallory,
+        administration,
+        INVITATION,
+        Invitation {
+            invitee: users[1].clone(),
+            offer: InvitationOffer::Role { role: "admin".to_string(), scope: None },
+            grant: seed.clone(),
+        },
+    )
+    .await
+    .expect("she holds the grant and it may give the role, so the invitation is valid");
+    forge_link(
+        &conductors[1],
+        &mallory,
+        users[1].clone().into(),
+        fresh.clone().into(),
+        administration,
+        INVITATIONS_FOR_LINK,
+        Vec::new(),
+    )
+    .await
+    .expect("and so is its index link");
+    await_consistency_s(15, both).await.unwrap();
+    let accepted: bool = conductors[1]
+        .call(&mallory.zome("administration"), "accept_invitation", fresh.clone())
+        .await;
+    assert!(accepted, "the app writes the acceptance: the fresh invitation is open");
     await_consistency_s(15, both).await.unwrap();
 
     let administers: bool = conductors[0]
@@ -4576,13 +4649,23 @@ async fn a_withdrawn_invitation_confers_nothing() {
             serde_json::json!({ "entity": "network", "agent_pubkey": me }),
         )
         .await;
-    assert!(!administers, "a grant accepted from a withdrawn invitation confers nothing");
+    assert!(
+        !administers,
+        "neither a grant accepted from a withdrawn invitation nor one laundered through a fresh invitation on it confers anything"
+    );
+    let administrators: Vec<AgentPubKey> = conductors[0]
+        .call(&alice.zome("administration"), "get_live_administrator_agents", ())
+        .await;
+    assert!(
+        !administrators.contains(&me),
+        "the administrator roster, which messaging addresses, counts neither: {administrators:?}"
+    );
     let members: Vec<Link> = conductors[0]
         .call(&alice.zome("users_organizations"), "get_organization_members_links", org.clone())
         .await;
     assert!(
         members.iter().all(|link| link.target != AnyLinkableHash::from(users[1].clone())),
-        "a member link accepted from a withdrawn invitation counts no one: {members:?}"
+        "a member link accepted from a withdrawn invitation, or carrying a coordinator grant from one, counts no one: {members:?}"
     );
 }
 

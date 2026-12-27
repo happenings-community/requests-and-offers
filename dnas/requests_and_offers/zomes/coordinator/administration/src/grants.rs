@@ -58,6 +58,11 @@ fn is_revoked(grant: &ActionHash) -> ExternResult<bool> {
   Ok(!links_from(grant.clone(), LinkTypes::GrantRevocations)?.is_empty())
 }
 
+/// [`is_revoked`], for the invitations module.
+pub(crate) fn revoked(grant: &ActionHash) -> ExternResult<bool> {
+  is_revoked(grant)
+}
+
 /// What a reader of an agent's grants does with one it is pointed at and
 /// cannot fetch.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -172,9 +177,9 @@ pub fn was_ever_granted(
 /// grants themselves through the `AllGrants` index.
 ///
 /// The roster links cannot answer this. `revoke_role` ends a role without
-/// touching them and `grant_role` gives one without writing them, so a count
-/// of roster links can say two where one administrator is left, or none where
-/// there is one (found on the home server run of 12 November).
+/// touching them, so a count of roster links can say two where one
+/// administrator is left (found on the home server run of 12 November). A grant
+/// counts only if it is unrevoked and consented to, as `can` asks.
 pub fn live_administrators() -> ExternResult<HashSet<AgentPubKey>> {
   let mut holders = HashSet::new();
   for link in links_from(
@@ -188,7 +193,11 @@ pub fn live_administrators() -> ExternResult<HashSet<AgentPubKey>> {
     if grant.parsed_role() != Ok(Role::Admin) || grant.scope.is_some() || holders.contains(&grant.holder) {
       continue;
     }
-    if !is_revoked(&hash)? {
+    // Consent too, as `can` asks: a grant accepted from a withdrawn invitation is
+    // valid but confers nothing, so it must not count here either, where
+    // messaging addresses administrators' mail and the last-administrator guard
+    // counts them.
+    if !is_revoked(&hash)? && crate::invitations::accepted_in_time(&hash, &grant)? {
       holders.insert(grant.holder);
     }
   }

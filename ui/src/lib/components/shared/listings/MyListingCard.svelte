@@ -20,7 +20,6 @@
   import type { ConfirmModalMeta } from '$lib/types/ui';
   import type { MyListing } from '$lib/utils/my-listings';
   import { paths } from '$lib/paths';
-  import usersStore from '$lib/stores/users.store.svelte';
   import { getMyAgentPubKey } from '$lib/utils/holochain-client.utils';
   import { changedBySomeoneElse } from '$lib/utils/listing-authorship';
   import { EXCHANGE_STRINGS as S } from '$lib/strings/exchanges.strings';
@@ -43,17 +42,16 @@
   const listing = $derived(item.listing);
 
   /**
-   * Removed by a coordinator, steward or administrator, not by you on any of your
-   * devices (ruling 71): only someone who could have removed it can restore it, so the
-   * card says who removed it and offers no Restore. Read from the removal's own author,
-   * which the record already carries (#692), so no extra read.
+   * Removed by anyone but this device's key (ruling 71) offers no Restore: validation
+   * reads a listing's creator as the key that posted it, so a removal is restored
+   * only by the key that wrote it or by someone who could remove it, and a removal
+   * made on your other device is not this one's to undo. Read from the removal's own
+   * author, which the record already carries (#692), so no extra read.
    */
   const removedBySomeoneElse = $derived.by(() => {
     if (!item.removed) return false;
-    const mine = [...(usersStore.currentUser?.agents ?? [])];
     const me = getMyAgentPubKey();
-    if (me) mine.push(me);
-    return changedBySomeoneElse(listing.lastChangedBy, mine);
+    return changedBySomeoneElse(listing.lastChangedBy, me ? [me] : []);
   });
   const hash = $derived(listing.original_action_hash);
   const isOffer = $derived(item.kind === 'Offer');

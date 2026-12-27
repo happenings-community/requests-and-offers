@@ -81,8 +81,15 @@
     return false;
   });
 
-  /** Who may edit it: the same people as may remove it (ruling 51's may_edit). */
-  const canEdit = $derived(canDelete);
+  /**
+   * Who may edit it: the same people as may remove it (ruling 51's may_edit), and
+   * only while it is active. A removed listing takes nothing but a restore, so it
+   * offers neither Edit nor Remove; an archived one may be removed but not edited.
+   */
+  const canEdit = $derived.by(() => canDelete && request?.status === ListingStatus.Active);
+  const canRemove = $derived.by(
+    () => (canDelete || agentIsAdministrator) && request?.status !== ListingStatus.Removed
+  );
 
   // Image URLs
   const creatorPictureUrl = $derived.by(() => (creator ? getUserPictureUrl(creator) : null));
@@ -270,13 +277,13 @@
   <div class="flex items-center justify-between">
     <BackButton fallback={paths.requests()} />
 
-    {#if request && (canEdit || canDelete)}
+    {#if request && (canEdit || canRemove)}
       <div class="flex gap-2">
         {#if canEdit}
           <button class="variant-filled-secondary btn" onclick={handleEdit}> Edit </button>
         {/if}
 
-        {#if canDelete || agentIsAdministrator}
+        {#if canRemove}
           <button class="variant-filled-error btn" onclick={handleDelete}> Remove </button>
         {/if}
       </div>

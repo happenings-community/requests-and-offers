@@ -1054,44 +1054,33 @@ pub fn update_organization(input: UpdateOrganizationInput) -> ExternResult<Recor
   Ok(record)
 }
 
-/// Who may delete an organisation, and nobody else:
-///
-/// - a coordinator of it, on their own grant. One is enough: an organisation may
-///   run with a single coordinator, and the last one cannot leave, so this is their
-///   way out;
-/// - its creator, while it has never had a coordinator, removed ones included: a
-///   proposal never approved. Withdrawing it is its author's act and needs no grant.
-///   An organisation left with no coordinator by a steward or an administrator is
-///   stewarded by them or suspended (ruling 47), never withdrawn by its creator.
-///
-/// A network role does not cover it (`Ability::Dissolve`).
-fn require_dissolve(organization: &ActionHash) -> ExternResult<()> {
-  if can_i(Ability::Dissolve, Some(organization.clone()))?.is_some() {
-    return Ok(());
-  }
+/// Only its creator withdraws an organisation, and only while it is a proposal: one
+/// that never had a coordinator. Once approved it is never deleted (ruling 32);
+/// closing it is a status, in stewarding step 4. Validation refuses a delete by
+/// anyone but the creator; it cannot see an approval, so this check is the app's.
+fn require_withdrawable(organization: &ActionHash) -> ExternResult<()> {
   let creator = get(organization.clone(), GetOptions::default())?
     .ok_or(CommonError::EntryNotFound("organization".to_string()))?
     .action()
     .author()
     .clone();
-  if creator == agent_info()?.agent_initial_pubkey
-    && !ever_had_a_coordinator(organization)?
-  {
+  if creator == agent_info()?.agent_initial_pubkey && !ever_had_a_coordinator(organization)? {
     return Ok(());
   }
-  Err(OrganizationsError::NotCoordinator.into())
+  Err(OrganizationsError::NotWithdrawable.into())
 }
 
 #[hdk_extern]
 pub fn delete_organization(
   organization_original_action_hash: ActionHash,
 ) -> ExternResult<ActionHash> {
-  require_dissolve(&organization_original_action_hash)?;
+  require_withdrawable(&organization_original_action_hash)?;
 
-  // The member, coordinator and contact links are never tombstoned (ruling 47), and
-  // nothing reads them once the organisation's record is deleted: only each member's
-  // own pointer to it goes. Closing an accepted organisation by status replaces this
-  // in stewarding step 4 (ruling 32).
+  // Only a proposal that never had a coordinator reaches here, so the member and
+  // coordinator clean-up below normally finds nothing; it stays until stewarding
+  // step 4 replaces it with closing by status (ruling 32). The member, coordinator
+  // and contact links are never tombstoned (ruling 47): only each member's own
+  // pointer to the organisation goes.
   let mut removed_pointers: Vec<ActionHash> = Vec::new();
   let members_links = get_organization_members_links(organization_original_action_hash.clone())?;
   for link in members_links.clone() {

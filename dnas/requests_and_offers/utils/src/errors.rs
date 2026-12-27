@@ -96,6 +96,9 @@ pub enum OrganizationsError {
   #[error("Not a coordinator")]
   NotCoordinator,
 
+  #[error("Only its creator withdraws an organisation, and only before it is approved")]
+  NotWithdrawable,
+
   #[error("Cannot remove last member")]
   LastMember,
 
@@ -549,6 +552,9 @@ pub enum UserValidationError {
   #[error("a MyUser link must point to a User its author wrote")]
   MyUserLinkToForeignUser,
 
+  #[error("a User is updated only by its author")]
+  UpdateNotByAuthor,
+
   #[error("UserAgents and MyUser links are never deleted")]
   IdentityLinkDeleteRefused,
 }
@@ -596,6 +602,9 @@ pub enum OrganizationValidationError {
 
   #[error("a removal is a record: never updated or deleted")]
   RemovalIsARecord,
+
+  #[error("an organisation is deleted only by its creator")]
+  DeleteNotByCreator,
 
   #[error("an organisation's member, coordinator and contact links are never tombstoned; write a removal")]
   MembershipTombstoneRefused,
@@ -1221,6 +1230,7 @@ mod validation_reason_tests {
       UserValidationError::MyUserLinkToForeignUser,
       "a MyUser link must point to a User its author wrote",
     );
+    reads(UserValidationError::UpdateNotByAuthor, "a User is updated only by its author");
     reads(
       UserValidationError::IdentityLinkDeleteRefused,
       "UserAgents and MyUser links are never deleted",
@@ -1229,6 +1239,10 @@ mod validation_reason_tests {
 
   #[test]
   fn organization_reasons_keep_their_text() {
+    reads(
+      OrganizationValidationError::DeleteNotByCreator,
+      "an organisation is deleted only by its creator",
+    );
     reads(
       OrganizationValidationError::LegalNameEmpty,
       "Full legal name must not be empty",

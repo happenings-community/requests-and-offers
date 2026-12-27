@@ -111,12 +111,10 @@ pub fn update_organization(input: UpdateOrganizationInput) -> ExternResult<Recor
 pub fn delete_organization(organization_original_action_hash: ActionHash) -> ExternResult<ActionHash>
 ```
 
-- Deletes organization profile
-- Open to two callers, and nobody else:
-  - a coordinator of the organisation, on their own grant. One is enough: an organisation may run with a single coordinator, and the last one cannot leave, so this is their way out
-  - its creator, while it has never had a coordinator, which means a proposal never approved
-- An administrator's or a steward's grant does not cover it (`Ability::Dissolve`)
-- Removes its status link, its entry in the list of all organisations, and every member's `UserOrganizations` pointer to it, with the caller's own (a proposal's creator has one and is not yet a member). Revokes each coordinator's grant for it, the caller's own last. Its member, coordinator and contact links are never tombstoned, and nothing reads them once the organisation's record is deleted; its update links stay too. Closing an accepted organisation by status replaces this in stewarding step 4
+- Withdraws a proposal: only its creator, and only while it has never had a coordinator, which means it was never approved. Anyone else is refused ("Only its creator withdraws an organisation, and only before it is approved")
+- **An approved organisation is never deleted** (ruling 32), not by its coordinators, a steward or an administrator; closing it by status comes in stewarding step 4. Until then an administrator or steward suspends it
+- Validation refuses a delete of an `Organization` by anyone but its creator. It cannot see an approval, so the app's check is what stops a creator deleting an approved organisation
+- Removes its status link, its entry in the list of all organisations, and the creator's own `UserOrganizations` pointer to it. A proposal has no members or coordinators; the clean-up that would revoke their grants stays until step 4 replaces it. Its links and update links stay
 - Revokes the coordinator grants of everyone on its coordinator links, the caller's own last. A coordinator grant with no coordinator link behind it (an acceptance whose links were never written, or one written by a modified client) is not found, and stays
 - Returns the hash of the delete action
 
@@ -283,7 +281,7 @@ pub fn check_if_agent_is_organization_coordinator(organization_original_action_h
 
 A coordinator is whoever holds a live `org_coordinator` grant scoped to the organisation (see [administration](administration.md), "The chain of grants"). The `OrganizationCoordinators` link is the listing the interface reads; permission is the grant.
 
-**The abilities** (stewarding step 1). The coordinator grant covers six abilities, each scoped to the organisation: ManageOrganisation (profile, contact person), AddMembers, RemoveMembers, PostForOrganisation and ManageListings (enforced on listings from stewarding step 3), and Dissolve, which only the organisation's own coordinators hold. Stewards (where the stewarding module is on) and administrators hold the first five for every organisation. Giving the role is `Grant(OrgCoordinator)`.
+**The abilities** (stewarding step 1). The coordinator grant covers six abilities, each scoped to the organisation: ManageOrganisation (profile, contact person), AddMembers, RemoveMembers, PostForOrganisation and ManageListings (enforced on listings from stewarding step 3), and Dissolve, which only the organisation's own coordinators hold: it marks the coordinator role, and becomes the ability to close the organisation in stewarding step 4 (no one deletes an approved organisation). Stewards (where the stewarding module is on) and administrators hold the first five for every organisation. Giving the role is `Grant(OrgCoordinator)`.
 
 **How the role is given.** The first coordinator is the creator, and the grant is issued by the administrator or steward who approves the organisation, on the first approval only. After that a coordinator, a steward or an administrator invites someone with `invite_coordinator_to_organization`, and they take it up themselves. The creator's powers over a proposal end at its first approval for good.
 
@@ -314,7 +312,7 @@ A coordinator is whoever holds a live `org_coordinator` grant scoped to the orga
 - Revocation is read-side, as for every grant: a removed coordinator with a modified client can still write an edit that validates. An honest client asks `can` and does not show it as theirs to make.
 - An administrator can give themselves a coordinator grant for any organisation, and with it delete the organisation. Doing so leaves the grant as a record of who did it.
 
-**Tests.** `tests/sweettest/tests/grants.rs`: `approval_makes_the_creator_coordinator_and_only_of_that_organisation`, `approval_makes_the_creator_coordinator_once`, `an_organisation_is_deleted_by_a_coordinator_alone_and_by_nobody_outside_it`, `an_update_link_is_never_deleted_and_points_at_a_real_update_by_its_author`. Each names, in its doc comment, the change that turns it red. A proposal's creator reaching "Edit Organization" in the interface has no e2e case. Not covered by any test: a steward's approval, which is the only caller that reaches the status-grant branch of the membership rule (an administrator's grant already covers the coordinator branch). The update op the original's authorities receive is a unit test in `users_organizations_integrity` (`record_op_tests`).
+**Tests.** `tests/sweettest/tests/grants.rs`: `approval_makes_the_creator_coordinator_and_only_of_that_organisation`, `approval_makes_the_creator_coordinator_once`, `an_organisation_is_withdrawn_by_its_creator_before_approval_and_never_deleted_after`, `an_update_link_is_never_deleted_and_points_at_a_real_update_by_its_author`. Each names, in its doc comment, the change that turns it red. A proposal's creator reaching "Edit Organization" in the interface has no e2e case. Not covered by any test: a steward's approval, which is the only caller that reaches the status-grant branch of the membership rule (an administrator's grant already covers the coordinator branch). The update op the original's authorities receive is a unit test in `users_organizations_integrity` (`record_op_tests`).
 
 ### 6. Contact Management
 
@@ -376,7 +374,7 @@ pub fn is_organization_contact(input: OrganizationUserInput) -> ExternResult<boo
 Contact links are automatically cleaned up in:
 - **`leave_organization`**: Ends the contact link with a `Removal` if the leaving member is the contact
 - **`remove_organization_member`**: Ends the contact link with a `Removal` if the removed member is the contact
-- **`delete_organization`**: Leaves the contact link in place; nothing reads it once the organisation's record is deleted
+- **`delete_organization`**: Withdraws only a proposal, which has no contact; the contact link is never tombstoned
 
 ### 7. Status Integration
 

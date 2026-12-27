@@ -121,7 +121,7 @@ Contact links are automatically cleaned up in these existing functions:
 
 - **`leave_organization`**: If the leaving member is the contact, their contact link is removed
 - **`remove_organization_member`**: If the removed member is the contact, their contact link is removed
-- **`delete_organization`**: All contact links are deleted as part of organization cleanup
+- **`delete_organization`**: Withdraws only a proposal, which has no contact; an approved organisation is never deleted
 
 ## Frontend Service
 

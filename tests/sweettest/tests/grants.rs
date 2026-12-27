@@ -1452,7 +1452,7 @@ async fn approval_makes_the_creator_coordinator_once() {
         ),
     }
 
-    // Suspended. Its creator, no longer a coordinator, cannot delete it.
+    // Suspended. Its creator cannot delete it: an approved organisation is never deleted.
     set_organization_status(
         &conductors[0],
         alice,
@@ -1465,8 +1465,8 @@ async fn approval_makes_the_creator_coordinator_once() {
     let by_its_creator = delete_organization(&conductors[1], bob, &org).await;
     refused(
         &by_its_creator,
-        "Not a coordinator",
-        "a delete by a creator who is no longer a coordinator",
+        "Only its creator withdraws an organisation, and only before it is approved",
+        "a delete of an approved organisation by its creator",
     );
 
     // Accepted again: the second approval gives Bob nothing back.
@@ -1494,26 +1494,26 @@ async fn approval_makes_the_creator_coordinator_once() {
     );
 }
 
-/// Who deletes an organisation: a coordinator of it, alone, or the creator of
-/// a proposal that was never approved. Nobody outside it, an administrator
-/// included.
+/// Only its creator withdraws an organisation, and only while it is a proposal; once
+/// approved, it is never deleted (ruling 32). Closing it by status comes in step 4.
 ///
-/// Bob proposes an organisation. Mallory, a member, and Alice, the
-/// administrator, are each refused; Bob withdraws it himself. He proposes a
-/// second, Alice approves it and is still refused; Bob makes Mallory a
-/// coordinator and she deletes it on her own. Both coordinator grants are
-/// revoked with it.
+/// Bob proposes an organisation. Mallory, a member, and Alice, the administrator,
+/// are each refused; Bob withdraws it himself. He proposes a second and Alice
+/// approves it: now Alice, Bob and Mallory, made a coordinator, are each refused by
+/// the app, and Mallory's delete written past the app is refused by validation as
+/// not the creator's. The organisation and Bob's coordinator grant stay.
 ///
-/// **To make this go red:** in `roles_for` (`utils/src/grants.rs`), add
-/// `Role::Admin` to `Ability::Dissolve`. Alice's delete of the approved
-/// organisation then goes through. Or drop the creator's branch from
-/// `require_dissolve` in `coordinator/users_organizations/src/organization.rs`:
-/// Bob can then not withdraw his own proposal.
+/// **To make this go red:** in `require_withdrawable`
+/// (`coordinator/users_organizations/src/organization.rs`), drop
+/// `!ever_had_a_coordinator`: Bob's delete of the approved organisation goes
+/// through. Or let any author's delete through in `validate_delete`
+/// (`integrity/users_organizations/src/lib.rs`): Mallory's forged delete is written.
 #[tokio::test(flavor = "multi_thread")]
-async fn an_organisation_is_deleted_by_a_coordinator_alone_and_by_nobody_outside_it() {
+async fn an_organisation_is_withdrawn_by_its_creator_before_approval_and_never_deleted_after() {
     let (conductors, cells, mallory) = setup_agents_and_a_forger(2, true).await;
     let (alice, bob) = (&cells[0], &cells[1]);
     let users = everyone_accepted(&conductors, &[alice, bob, &mallory]).await;
+    let not_withdrawable = "Only its creator withdraws an organisation, and only before it is approved";
 
     // A proposal, not yet approved.
     let proposal: Record = conductors[1]
@@ -1523,13 +1523,9 @@ async fn an_organisation_is_deleted_by_a_coordinator_alone_and_by_nobody_outside
     await_consistency_s(15, [alice, bob, &mallory]).await.unwrap();
 
     let by_a_member = delete_organization(&conductors[2], &mallory, &proposal).await;
-    refused(&by_a_member, "Not a coordinator", "a delete of someone else's proposal");
+    refused(&by_a_member, not_withdrawable, "a delete of someone else's proposal");
     let by_the_administrator = delete_organization(&conductors[0], alice, &proposal).await;
-    refused(
-        &by_the_administrator,
-        "Not a coordinator",
-        "an administrator's delete of a proposal",
-    );
+    refused(&by_the_administrator, not_withdrawable, "an administrator's delete of a proposal");
     delete_organization(&conductors[1], bob, &proposal)
         .await
         .unwrap_or_else(|e| panic!("its creator should be able to withdraw a proposal; got {e}"));
@@ -1543,27 +1539,6 @@ async fn an_organisation_is_deleted_by_a_coordinator_alone_and_by_nobody_outside
     await_consistency_s(15, [alice, bob, &mallory]).await.unwrap();
     accept_entity(&conductors[0], alice, ENTITY_ORGANIZATIONS, org.clone()).await;
     await_consistency_s(15, [alice, bob, &mallory]).await.unwrap();
-
-    assert!(
-        grant_over(&conductors[1], bob, bob.agent_pubkey(), "Dissolve", &org)
-            .await
-            .is_some(),
-        "its coordinator may delete it"
-    );
-    assert!(
-        grant_over(&conductors[0], alice, alice.agent_pubkey(), "Dissolve", &org)
-            .await
-            .is_none(),
-        "an administrator's grant does not cover deleting an organisation"
-    );
-    let by_the_administrator = delete_organization(&conductors[0], alice, &org).await;
-    refused(
-        &by_the_administrator,
-        "Not a coordinator",
-        "an administrator's delete of an approved organisation",
-    );
-
-    // A second coordinator, who is not its creator, deletes it alone.
     invite_and_accept(
         (&conductors[1], bob),
         "users_organizations",
@@ -1573,19 +1548,108 @@ async fn an_organisation_is_deleted_by_a_coordinator_alone_and_by_nobody_outside
         &[alice, bob, &mallory],
     )
     .await;
-    delete_organization(&conductors[2], &mallory, &org)
-        .await
-        .unwrap_or_else(|e| panic!("a coordinator should be able to delete the organisation alone; got {e}"));
+
+    for (conductor, cell, who) in [
+        (&conductors[0], alice, "the administrator"),
+        (&conductors[1], bob, "its creator and coordinator"),
+        (&conductors[2], &mallory, "a second coordinator"),
+    ] {
+        let deleted = delete_organization(conductor, cell, &org).await;
+        refused(&deleted, not_withdrawable, &format!("a delete of an approved organisation by {who}"));
+    }
+    let forged = reason(
+        conductors[2]
+            .call_fallible::<_, ActionHash>(&mallory.zome("forge"), "forge_delete", org.clone())
+            .await,
+    );
+    refused(
+        &forged,
+        "an organisation is deleted only by its creator",
+        "a coordinator's delete of the organisation past the app",
+    );
     await_consistency_s(15, [alice, bob, &mallory]).await.unwrap();
 
-    for (conductor, cell, who) in [(&conductors[1], bob, "Bob"), (&conductors[2], &mallory, "Mallory")] {
-        assert!(
-            grant_over(conductor, cell, cell.agent_pubkey(), "ManageOrganisation", &org)
-                .await
-                .is_none(),
-            "{who}'s coordinator grant should be revoked with the organisation"
-        );
-    }
+    let still: Option<Record> = conductors[0]
+        .call(&alice.zome("users_organizations"), "get_latest_organization_record", org.clone())
+        .await;
+    assert!(still.is_some(), "the approved organisation stays");
+    assert!(
+        grant_over(&conductors[1], bob, bob.agent_pubkey(), "ManageOrganisation", &org)
+            .await
+            .is_some(),
+        "and so does Bob's coordinator grant"
+    );
+}
+
+/// The User entry's fields, for a profile update written past the app.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct ForgedUser {
+    name: String,
+    nickname: String,
+    bio: String,
+    picture: Option<SerializedBytes>,
+    user_type: String,
+    email: String,
+    phone: Option<String>,
+    time_zone: String,
+    location: String,
+}
+holochain_serialized_bytes::holochain_serial!(ForgedUser);
+
+/// A profile is changed only by its author. Mallory writes a new revision of Bob's
+/// profile past the app (the app refuses her before writing): refused, and Bob's
+/// own edit is written.
+///
+/// **To make this go red:** in `validate_entry`
+/// (`integrity/users_organizations/src/lib.rs`), drop the author check on a `User`
+/// update: Mallory's revision is written.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_profile_is_updated_only_by_its_author() {
+    let (conductors, cells, mallory) = setup_agents_and_a_forger(2, true).await;
+    let (alice, bob) = (&cells[0], &cells[1]);
+    let users = everyone_accepted(&conductors, &[alice, bob, &mallory]).await;
+
+    let by_the_app = reason(
+        conductors[2]
+            .call_fallible::<_, Record>(
+                &mallory.zome("users_organizations"),
+                "update_user",
+                serde_json::json!({
+                    "original_action_hash": users[1],
+                    "previous_action_hash": users[1],
+                    "updated_user": sample_user("Bob, as Mallory wrote him"),
+                }),
+            )
+            .await,
+    );
+    assert!(by_the_app.is_err(), "the app refuses Mallory's edit of Bob's profile: {by_the_app:?}");
+
+    let u = sample_user("Bob, as Mallory wrote him");
+    let forged = ForgedUser {
+        name: u.name,
+        nickname: u.nickname,
+        bio: u.bio,
+        picture: u.picture,
+        user_type: u.user_type,
+        email: u.email,
+        phone: u.phone,
+        time_zone: u.time_zone,
+        location: u.location,
+    };
+    let past_the_app = forge_update(&conductors[2], &mallory, &users[1], forged).await;
+    refused(&past_the_app, "a User is updated only by its author", "a revision of someone else's profile");
+
+    let _: Record = conductors[1]
+        .call(
+            &bob.zome("users_organizations"),
+            "update_user",
+            serde_json::json!({
+                "original_action_hash": users[1],
+                "previous_action_hash": users[1],
+                "updated_user": sample_user("Bob, renamed"),
+            }),
+        )
+        .await;
 }
 
 /// The link from a record to one of its updates is what readers follow to the
@@ -4174,7 +4238,7 @@ async fn the_last_coordinator_is_removed_by_an_administrator_not_by_a_coordinato
     );
     let withdrawn = delete_organization(&conductors[1], &mallory, &org).await;
     assert!(
-        withdrawn.as_ref().is_err_and(|e| e.contains("Not a coordinator")),
+        withdrawn.as_ref().is_err_and(|e| e.contains("only before it is approved")),
         "the creator does not withdraw it: {withdrawn:?}"
     );
 }

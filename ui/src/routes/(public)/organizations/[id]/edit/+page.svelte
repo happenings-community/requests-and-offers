@@ -166,7 +166,7 @@
 
       if (success) {
         toastStore.trigger({
-          message: 'Organization deleted successfully',
+          message: 'Proposal withdrawn',
           background: 'variant-filled-success'
         });
 
@@ -211,11 +211,13 @@
         </div>
       </header>
 
+      <!-- Only its creator withdraws a proposal, before approval gives it a coordinator;
+           an approved organisation is never deleted (ruling 32). -->
       <OrganizationForm
         mode="edit"
         {organization}
         onSubmit={handleUpdateOrganization}
-        onDelete={handleDeleteOrganization}
+        onDelete={organization.coordinators.length === 0 ? handleDeleteOrganization : undefined}
       />
     </div>
 

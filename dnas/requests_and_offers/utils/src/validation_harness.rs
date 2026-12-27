@@ -198,6 +198,19 @@ pub fn created_record(entry_index: u8, bytes: SerializedBytes) -> Record {
   )
 }
 
+/// As [`created_record`], written by `by`: for rules that compare a later action's
+/// author with the original's.
+pub fn created_record_by(entry_index: u8, bytes: SerializedBytes, by: AgentPubKey) -> Record {
+  let entry = app_entry(bytes);
+  let create = CreateData {
+    entry_type: entry_type(entry_index),
+    entry_hash: EntryHash::with_data_sync(&entry),
+  };
+  let mut header = header(7, 2);
+  header.author = by;
+  Record::new(signed(header, ActionData::Create(create)), RecordEntry::Present(entry))
+}
+
 /// A created capability grant to put on the stand-in DHT: a system entry, private, so
 /// the record carries no entry. Its delete is shown to every integrity zome.
 pub fn created_cap_grant() -> Record {

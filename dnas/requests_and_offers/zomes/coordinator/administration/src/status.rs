@@ -42,7 +42,12 @@ pub fn create_status(input: EntityActionHash) -> ExternResult<Record> {
     return Err(StatusError::AlreadyStatus.into());
   }
 
-  let status_hash = create_entry(&EntryTypes::Status(Status::pending()))?;
+  // The status names its entity, which validation checks was written by the same
+  // author, and keeps on every revision.
+  let status_hash = create_entry(&EntryTypes::Status(Status {
+    entity: Some(resolved_original_action_hash.0.clone()),
+    ..Status::pending()
+  }))?;
   let record = get(status_hash.clone(), GetOptions::default())?
     .ok_or(CommonError::RecordNotFound("status".to_string()))?;
 
@@ -350,12 +355,45 @@ pub fn update_entity_status(input: UpdateEntityActionHash) -> ExternResult<Recor
   // `ChangeStatus` is answered by an admin grant, or by a steward grant on a network
   // with the stewarding module: only there can a steward grant be valid.
   let authority = require(Ability::ChangeStatus, None)?;
-  let mut new_status = input.new_status.clone();
-  new_status.grant = Some(authority.clone());
+  write_status(input, authority)
+}
 
+/// A coordinator closes their organisation (ruling 60): its status moves from
+/// accepted to archived, on their Dissolve grant for it. It stays readable, with its
+/// members and history; from then its coordinators' grants no longer count (ruling
+/// 59), and an administrator or steward reopens it by accepting it again.
+#[hdk_extern]
+pub fn close_organization(organization: ActionHash) -> ExternResult<Record> {
+  let root = find_original_action_hash(organization)?;
+  let authority = require(Ability::Dissolve, Some(root.0.clone()))?;
+  let entity = EntityActionHash { entity: "organizations".to_string(), entity_original_action_hash: root.clone() };
+  let current = get_latest_status_record_for_entity(entity)?
+    .ok_or(CommonError::RecordNotFound("status".to_string()))?;
+  let status: Option<Status> = current.entry().to_app_option().ok().flatten();
+  if status.map(|s| s.status_type) != Some("accepted".to_string()) {
+    return Err(StatusError::CloseNotAccepted.into());
+  }
+  write_status(
+    UpdateEntityActionHash {
+      entity: "organizations".to_string(),
+      entity_original_action_hash: root,
+      status_original_action_hash: OriginalActionHash(current.action_address().clone()),
+      status_previous_action_hash: PreviousActionHash(current.action_address().clone()),
+      new_status: Status::archive(),
+    },
+    authority,
+  )
+}
+
+/// Writes a status change on `authority`, the grant it rests on. The entity is set
+/// here from the entity's original record, never taken from the client.
+fn write_status(input: UpdateEntityActionHash, authority: ActionHash) -> ExternResult<Record> {
   // Resolve the original action hash in case we received an updated action hash
   let resolved_original_action_hash =
     find_original_action_hash(input.entity_original_action_hash.0.clone())?;
+  let mut new_status = input.new_status.clone();
+  new_status.grant = Some(authority.clone());
+  new_status.entity = Some(resolved_original_action_hash.0.clone());
 
   // Check if entity has a status link using the resolved original action hash
   let link_type_filter = LinkTypes::EntityStatus

@@ -50,8 +50,12 @@ impl FromStr for StatusType {
 /// - `suspended_until` — when a temporary suspension ends, a Holochain timestamp (microseconds),
 ///   so validation can check it and a reader never parses text. Only present for
 ///   `"suspended temporarily"`, and it must be after the moment the status is written.
-/// - `grant` — the admin or steward grant the change rests on. Absent
-///   only on the `"pending"` status an entity's own author writes at creation.
+/// - `grant` — the admin or steward grant the change rests on, or, for a coordinator
+///   closing their organisation, their Dissolve grant for it. Absent only on the
+///   `"pending"` status an entity's own author writes at creation.
+/// - `entity` — the original record of the user or organisation this status belongs
+///   to. Set by the coordinator zome, never by the client, and the same on every
+///   revision, so a grant scoped to one organisation can be checked against it.
 #[hdk_entry_helper]
 #[derive(Clone, PartialEq)]
 pub struct Status {
@@ -60,6 +64,8 @@ pub struct Status {
   pub suspended_until: Option<Timestamp>,
   #[serde(default)]
   pub grant: Option<ActionHash>,
+  #[serde(default)]
+  pub entity: Option<ActionHash>,
 }
 
 impl Status {
@@ -70,6 +76,7 @@ impl Status {
       reason: None,
       suspended_until: None,
       grant: None,
+      entity: None,
     }
   }
 
@@ -80,6 +87,7 @@ impl Status {
       reason: None,
       suspended_until: None,
       grant: None,
+      entity: None,
     }
   }
 
@@ -90,6 +98,7 @@ impl Status {
       reason: None,
       suspended_until: None,
       grant: None,
+      entity: None,
     }
   }
 
@@ -100,6 +109,7 @@ impl Status {
       reason: None,
       suspended_until: None,
       grant: None,
+      entity: None,
     }
   }
 
@@ -120,6 +130,7 @@ impl Status {
         reason: Some(reason.to_string()),
         suspended_until: Some(Timestamp::from_micros(now.saturating_add(duration))),
         grant: None,
+        entity: None,
       };
     }
 
@@ -128,6 +139,7 @@ impl Status {
       reason: Some(reason.to_string()),
       suspended_until: None,
       grant: None,
+      entity: None,
     }
   }
 
@@ -194,19 +206,23 @@ impl Status {
 
 /// Validates that a `Status` entry conforms to the zome's business rules.
 ///
-/// Enforces six rules:
+/// Enforces seven rules:
 /// 1. `status_type` must match a known [`StatusType`] discriminant string.
 /// 2. Any `suspended*` status must include a non-`None` `reason`.
 /// 3. `"suspended temporarily"` must have a `suspended_until` timestamp.
 /// 4. `"suspended indefinitely"` must NOT have a `suspended_until` timestamp.
 /// 5. A `suspended_until` ends after `at`, the moment the action writing it was made.
-/// 6. A status change is a role act: every update, and any created status other than
-///    `"pending"`, carries an admin or steward grant held by its author. The `"pending"`
-///    status an entity's author writes at creation is the one write without a grant.
+/// 6. A status names its entity, and keeps it on every revision. An entity's first
+///    `"pending"` status is written by the entity's own author.
+/// 7. A status change is a role act: every update, and any created status other than
+///    `"pending"`, carries an admin or steward grant held by its author. The one
+///    exception is a coordinator closing their organisation (ruling 60): a move from
+///    `"accepted"` to `"archived"` on a Dissolve grant for that organisation.
+///    Reopening it, like every other change, needs ChangeStatus.
 pub fn validate_status(
   status: Status,
   author: &AgentPubKey,
-  is_update: bool,
+  replaces: Option<&ActionHash>,
   at: Timestamp,
 ) -> ExternResult<ValidateCallbackResult> {
   if StatusType::from_str(&status.status_type).is_err() {
@@ -235,10 +251,34 @@ pub fn validate_status(
     }
   }
 
-  if is_update || status.status_type != "pending" {
-    if let Err(reason) = check_act(&status.grant, author, &Ability::ChangeStatus, &None)? {
-      return invalid(StatusValidationError::ChangeIsRoleAct(reason.to_string()));
+  let Some(entity) = status.entity.clone() else {
+    return invalid(StatusValidationError::EntityMissing);
+  };
+
+  if let Some(previous) = replaces {
+    let replaced: Option<Status> = must_get_valid_record(previous.clone())?.entry().to_app_option().ok().flatten();
+    let Some(replaced) = replaced else {
+      return invalid(StatusValidationError::EntityChanged);
+    };
+    if replaced.entity.as_ref() != Some(&entity) {
+      return invalid(StatusValidationError::EntityChanged);
     }
+    // A coordinator closing their organisation, while it is accepted.
+    if status.status_type == "archived"
+      && replaced.status_type == "accepted"
+      && check_act(&status.grant, author, &Ability::Dissolve, &Some(entity.clone()))?.is_ok()
+    {
+      return Ok(ValidateCallbackResult::Valid);
+    }
+  } else if status.status_type == "pending" {
+    if must_get_valid_record(entity)?.action().author() != author {
+      return invalid(StatusValidationError::PendingForAnothersEntity);
+    }
+    return Ok(ValidateCallbackResult::Valid);
+  }
+
+  if let Err(reason) = check_act(&status.grant, author, &Ability::ChangeStatus, &None)? {
+    return invalid(StatusValidationError::ChangeIsRoleAct(reason.to_string()));
   }
 
   Ok(ValidateCallbackResult::Valid)

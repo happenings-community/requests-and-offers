@@ -161,6 +161,9 @@ pub enum StatusError {
   #[error("Invalid status change")]
   InvalidStatusChange,
 
+  #[error("Only an accepted organisation can be closed")]
+  CloseNotAccepted,
+
   #[error("Duration in days not provided")]
   DurationInDaysNotProvided,
 
@@ -670,6 +673,15 @@ pub enum StatusValidationError {
 
   #[error("a status change is a role act: {0}")]
   ChangeIsRoleAct(String),
+
+  #[error("a status names the record it belongs to")]
+  EntityMissing,
+
+  #[error("a status keeps the record it belongs to")]
+  EntityChanged,
+
+  #[error("an entity's first status is written by the entity's author")]
+  PendingForAnothersEntity,
 
   #[error("An EntityStatus link points at a status record")]
   EntityStatusLinkTarget,
@@ -1348,6 +1360,12 @@ mod validation_reason_tests {
 
   #[test]
   fn status_reasons_keep_their_text() {
+    reads(StatusValidationError::EntityMissing, "a status names the record it belongs to");
+    reads(StatusValidationError::EntityChanged, "a status keeps the record it belongs to");
+    reads(
+      StatusValidationError::PendingForAnothersEntity,
+      "an entity's first status is written by the entity's author",
+    );
     reads(
       StatusValidationError::InvalidStatusType("bogus".into()),
       "Invalid status type: bogus",

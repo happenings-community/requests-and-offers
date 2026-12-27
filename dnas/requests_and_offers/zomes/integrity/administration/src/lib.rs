@@ -183,12 +183,13 @@ fn validate_delete(action: &TypedAction<DeleteData>) -> ExternResult<ValidateCal
 fn validate_entry(
   app_entry: EntryTypes,
   author: &AgentPubKey,
-  is_update: bool,
+  replaces: Option<&ActionHash>,
   at: Timestamp,
   prev_action: Option<&ActionHash>,
 ) -> ExternResult<ValidateCallbackResult> {
+  let is_update = replaces.is_some();
   match app_entry {
-    EntryTypes::Status(status) => validate_status(status, author, is_update, at),
+    EntryTypes::Status(status) => validate_status(status, author, replaces, at),
     // A grant or a revocation is a record: never updated, as it is never
     // deleted. An update would be the other way to rewrite one.
     EntryTypes::RoleGrant(_) | EntryTypes::RoleRevocation(_) if is_update => {
@@ -230,19 +231,19 @@ pub fn validate(op: Op) -> ExternResult<ValidateCallbackResult> {
   match op.flattened::<EntryTypes, LinkTypes>()? {
     FlatOp::CreateEntry(store_entry) => match store_entry {
       OpEntry::CreateEntry { app_entry, action } => {
-        validate_entry(app_entry, action.author(), false, action.timestamp(), action.prev_action())
+        validate_entry(app_entry, action.author(), None, action.timestamp(), action.prev_action())
       }
       OpEntry::UpdateEntry { app_entry, action, .. } => {
-        validate_entry(app_entry, action.author(), true, action.timestamp(), action.prev_action())
+        validate_entry(app_entry, action.author(), Some(&action.original_action_address), action.timestamp(), action.prev_action())
       }
       _ => Ok(ValidateCallbackResult::Valid),
     },
     FlatOp::CreateRecord(store_record) => match store_record {
       OpRecord::CreateEntry { app_entry, action } => {
-        validate_entry(app_entry, action.author(), false, action.timestamp(), action.prev_action())
+        validate_entry(app_entry, action.author(), None, action.timestamp(), action.prev_action())
       }
       OpRecord::UpdateEntry { app_entry, action, .. } => {
-        validate_entry(app_entry, action.author(), true, action.timestamp(), action.prev_action())
+        validate_entry(app_entry, action.author(), Some(&action.original_action_address), action.timestamp(), action.prev_action())
       }
       // Nothing in this zome is deleted but an invitation, by its inviter: a
       // status is a history, a grant or a revocation is the record an act rests
@@ -256,7 +257,7 @@ pub fn validate(op: Op) -> ExternResult<ValidateCallbackResult> {
     // above. Left to fall through, it would mark a grant deleted on the word
     // of a node whose own record authority had refused the delete.
     FlatOp::Update(OpUpdate::Entry { app_entry, action }) => {
-      validate_entry(app_entry, action.author(), true, action.timestamp(), action.prev_action())
+      validate_entry(app_entry, action.author(), Some(&action.original_action_address), action.timestamp(), action.prev_action())
     }
     FlatOp::Delete(OpDelete { action }) => validate_delete(&action),
     FlatOp::Link(OpLink::CreateLink { link_type, action }) => {
@@ -330,6 +331,7 @@ mod record_op_tests {
       reason: None,
       suspended_until: None,
       grant: None,
+      entity: None,
     }
     .try_into()
     .unwrap()
@@ -360,6 +362,7 @@ mod record_op_tests {
       reason: Some("a reason".to_string()),
       suspended_until: Some(Timestamp::from_micros(when().as_micros() + offset)),
       grant: None,
+      entity: None,
     }
     .try_into()
     .unwrap()
@@ -392,13 +395,13 @@ mod record_op_tests {
     }
   }
 
-  /// One microsecond later passes this rule; what refuses it then is the grant rule,
-  /// since the harness's status carries no grant.
+  /// One microsecond later passes this rule; what refuses it then is a later rule
+  /// (the entity, since the harness's status names none).
   #[test]
   fn a_suspension_that_ends_after_its_writing_passes_the_rule() {
     let (entry, record) = verdicts(update_ops(0, suspended_until(1)));
     assert!(
-      matches!(&entry, ValidateCallbackResult::Invalid(r) if r.starts_with("a status change is a role act")),
+      matches!(&entry, ValidateCallbackResult::Invalid(r) if r != ENDS_BEFORE),
       "{entry:?}"
     );
     assert_eq!(record, entry);
@@ -424,8 +427,8 @@ mod record_op_tests {
 
   use utils::grants::{Authority, RoleGrant};
   use utils::validation_harness::{
-    created_cap_grant, created_record, delete_ops, set_zome_types_holding,
-    update_op_for_the_original,
+    created_cap_grant, created_record, created_record_by, delete_ops,
+    set_zome_types_holding, update_op_for_the_original, update_ops_of,
   };
 
   use crate::UnitEntryTypes;
@@ -501,6 +504,49 @@ mod record_op_tests {
     assert_eq!(validate(original_op).unwrap(), refusal, "and on the op the original's authorities receive");
   }
 
+  fn status_of(status_type: &str, entity: Option<ActionHash>) -> Status {
+    Status { status_type: status_type.to_string(), reason: None, suspended_until: None, grant: None, entity }
+  }
+
+  /// Goes red if `validate_status` stops requiring an entity, or lets a revision name
+  /// another one.
+  #[test]
+  fn a_status_names_its_entity_and_keeps_it_on_every_op() {
+    let theirs = ActionHash::from_raw_36(vec![5; 36]);
+    let nameless: SerializedBytes = status_of("pending", None).try_into().unwrap();
+    let (entry, record) = (create_ops(0, nameless.clone()).0, create_ops(0, nameless).1);
+    set_zome_types_holding(EntryTypes::ENUM_LEN, LinkTypes::ENUM_LEN, vec![]);
+    let missing = ValidateCallbackResult::Invalid("a status names the record it belongs to".into());
+    assert_eq!(validate(entry).unwrap(), missing, "a status without an entity (entry op)");
+    assert_eq!(validate(record).unwrap(), missing, "a status without an entity (record op)");
+
+    let original = created_record(UnitEntryTypes::Status as u8, status_of("accepted", Some(theirs)).try_into().unwrap());
+    set_zome_types_holding(EntryTypes::ENUM_LEN, LinkTypes::ENUM_LEN, vec![original.clone()]);
+    let moved: SerializedBytes = status_of("archived", Some(ActionHash::from_raw_36(vec![6; 36]))).try_into().unwrap();
+    let changed = ValidateCallbackResult::Invalid("a status keeps the record it belongs to".into());
+    let (entry, record, at_the_original) = update_ops_of(UnitEntryTypes::Status as u8, &original, moved, when());
+    for (op, name) in [(entry, "entry"), (record, "record"), (at_the_original, "original's")] {
+      assert_eq!(validate(op).unwrap(), changed, "a revision naming another entity ({name} op)");
+    }
+  }
+
+  /// Goes red if the author check on an entity's first status is dropped.
+  #[test]
+  fn an_entitys_first_status_is_written_by_its_author() {
+    let mine = created_record(UnitEntryTypes::Status as u8, status_of("accepted", None).try_into().unwrap());
+    let someone_elses = created_record_by(UnitEntryTypes::Status as u8, status_of("accepted", None).try_into().unwrap(), AgentPubKey::from_raw_36(vec![2; 36]));
+    for (entity, verdict) in [
+      (&mine, ValidateCallbackResult::Valid),
+      (&someone_elses, ValidateCallbackResult::Invalid("an entity's first status is written by the entity's author".into())),
+    ] {
+      set_zome_types_holding(EntryTypes::ENUM_LEN, LinkTypes::ENUM_LEN, vec![entity.clone()]);
+      let pending: SerializedBytes = status_of("pending", Some(entity.action_address().clone())).try_into().unwrap();
+      let (entry, record) = create_ops(0, pending);
+      assert_eq!(validate(entry).unwrap(), verdict);
+      assert_eq!(validate(record).unwrap(), verdict);
+    }
+  }
+
   #[test]
   fn a_delete_of_a_status_is_refused_on_both_ops() {
     let status: SerializedBytes = Status {
@@ -508,6 +554,7 @@ mod record_op_tests {
       reason: None,
       suspended_until: None,
       grant: None,
+      entity: None,
     }
     .try_into()
     .unwrap();

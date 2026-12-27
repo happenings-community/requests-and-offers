@@ -415,6 +415,21 @@ async fn status_of(conductor: &SweetConductor, cell: &SweetCell, user: &ActionHa
     status.expect("the user has a status")
 }
 
+async fn organisation_status(conductor: &SweetConductor, cell: &SweetCell, org: &ActionHash) -> Record {
+    let status: Option<Record> = conductor
+        .call(
+            &cell.zome("administration"),
+            "get_latest_status_record_for_entity",
+            serde_json::json!({ "entity": ENTITY_ORGANIZATIONS, "entity_original_action_hash": org }),
+        )
+        .await;
+    status.expect("the organisation has a status")
+}
+
+fn status_type(record: &Record) -> String {
+    record.entry().to_app_option::<Status>().unwrap().expect("a status").status_type
+}
+
 /// A link of any type, with any tag, written past the coordinator.
 async fn forge_link(
     conductor: &SweetConductor,
@@ -1580,6 +1595,104 @@ async fn an_organisation_is_withdrawn_by_its_creator_before_approval_and_never_d
     );
 }
 
+/// Coordinators close their organisation, and only theirs, and only while it is
+/// accepted; an administrator reopens it (rulings 32 and 60). A status names its
+/// entity, so a Dissolve grant is checked against the organisation it belongs to.
+///
+/// Bob's organisation and Mallory's are approved. Mallory, coordinator of hers, cannot
+/// close Bob's through the app, nor by writing an archived status for it on her
+/// Dissolve grant past the app. Bob closes his; closing it again is refused. Alice
+/// suspends Mallory's organisation, and Mallory's archived status for it, which would
+/// bury the suspension, is refused. Alice reopens Bob's by accepting it again.
+///
+/// **To make this go red:** in `validate_status`
+/// (`integrity/administration/src/status.rs`), drop `replaced.status_type ==
+/// "accepted"` from the closing rule: Mallory's archive of her suspended organisation
+/// is written. Or check the Dissolve grant against no organisation (`&None`): her
+/// archive of Bob's is written.
+#[tokio::test(flavor = "multi_thread")]
+async fn coordinators_close_their_organisation_and_an_administrator_reopens_it() {
+    let (conductors, cells, mallory) = setup_agents_and_a_forger(2, true).await;
+    let (alice, bob) = (&cells[0], &cells[1]);
+    everyone_accepted(&conductors, &[alice, bob, &mallory]).await;
+
+    let bobs: Record = conductors[1]
+        .call(&bob.zome("users_organizations"), "create_organization", sample_organization("Bob's"))
+        .await;
+    let bobs = bobs.action_address().clone();
+    let hers: Record = conductors[2]
+        .call(&mallory.zome("users_organizations"), "create_organization", sample_organization("Mallory's"))
+        .await;
+    let hers = hers.action_address().clone();
+    await_consistency_s(15, [alice, bob, &mallory]).await.unwrap();
+    accept_entity(&conductors[0], alice, ENTITY_ORGANIZATIONS, bobs.clone()).await;
+    accept_entity(&conductors[0], alice, ENTITY_ORGANIZATIONS, hers.clone()).await;
+    await_consistency_s(15, [alice, bob, &mallory]).await.unwrap();
+    let her_dissolve = grant_over(&conductors[2], &mallory, mallory.agent_pubkey(), "Dissolve", &hers)
+        .await
+        .expect("Mallory holds Dissolve for her organisation");
+
+    // Mallory cannot close Bob's: not through the app, not past it.
+    let by_the_app = reason(
+        conductors[2]
+            .call_fallible::<_, Record>(&mallory.zome("administration"), "close_organization", bobs.clone())
+            .await
+            .map(|r| r.action_address().clone()),
+    );
+    refused(&by_the_app, "Unauthorized", "a coordinator closing another organisation");
+    let bobs_status = organisation_status(&conductors[2], &mallory, &bobs).await;
+    let archived = |status: &Record, grant: &ActionHash| Status {
+        status_type: "archived".to_string(),
+        reason: None,
+        suspended_until: None,
+        grant: Some(grant.clone()),
+        entity: status.entry().to_app_option::<Status>().unwrap().expect("a status").entity,
+    };
+    let past_the_app =
+        forge_update(&conductors[2], &mallory, bobs_status.action_address(), archived(&bobs_status, &her_dissolve)).await;
+    refused(&past_the_app, "a status change is a role act", "an archived status for another organisation on her Dissolve grant");
+
+    // Bob closes his own.
+    let closed: Record = conductors[1]
+        .call(&bob.zome("administration"), "close_organization", bobs.clone())
+        .await;
+    assert_eq!(status_type(&closed), "archived", "Bob's organisation is closed");
+    await_consistency_s(15, [alice, bob, &mallory]).await.unwrap();
+    let again = reason(
+        conductors[1]
+            .call_fallible::<_, Record>(&bob.zome("administration"), "close_organization", bobs.clone())
+            .await
+            .map(|r| r.action_address().clone()),
+    );
+    refused(&again, "Only an accepted organisation can be closed", "closing a closed organisation");
+
+    // Alice suspends Mallory's; Mallory cannot close it to bury the suspension.
+    let hers_status = organisation_status(&conductors[0], alice, &hers).await;
+    let _: Record = conductors[0]
+        .call(
+            &alice.zome("administration"),
+            "suspend_entity_indefinitely",
+            SuspendEntityIndefinitelyInput {
+                entity: ENTITY_ORGANIZATIONS.to_string(),
+                entity_original_action_hash: hers.clone(),
+                status_original_action_hash: hers_status.action_address().clone(),
+                status_previous_action_hash: hers_status.action_address().clone(),
+                reason: "Under review".to_string(),
+            },
+        )
+        .await;
+    await_consistency_s(15, [alice, bob, &mallory]).await.unwrap();
+    let suspended = organisation_status(&conductors[2], &mallory, &hers).await;
+    assert_eq!(status_type(&suspended), "suspended indefinitely");
+    let buried = forge_update(&conductors[2], &mallory, suspended.action_address(), archived(&suspended, &her_dissolve)).await;
+    refused(&buried, "a status change is a role act", "a coordinator archiving her suspended organisation");
+
+    // Alice reopens Bob's.
+    accept_entity(&conductors[0], alice, ENTITY_ORGANIZATIONS, bobs.clone()).await;
+    await_consistency_s(15, [alice, bob, &mallory]).await.unwrap();
+    assert_eq!(status_type(&organisation_status(&conductors[1], bob, &bobs).await), "accepted", "an administrator reopens it");
+}
+
 /// The User entry's fields, for a profile update written past the app.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct ForgedUser {
@@ -2171,11 +2284,14 @@ async fn a_status_change_carries_the_administrators_grant() {
         .cloned()
         .expect("Alice holds the admin grant");
 
+    // Each forgery keeps the real status's entity, so it breaks only the grant rule.
+    let entity = current.entry().to_app_option::<Status>().unwrap().expect("a status").entity;
     let accepted = |grant: Option<ActionHash>| Status {
         status_type: "accepted".to_string(),
         reason: None,
         suspended_until: None,
         grant,
+        entity: entity.clone(),
     };
     let without = forge_update(
         &conductors[1],

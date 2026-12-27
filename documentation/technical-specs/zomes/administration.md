@@ -47,9 +47,14 @@ pub struct Status {
     pub status_type: String,
     pub reason: Option<String>,
     pub suspended_until: Option<Timestamp>, // when a temporary suspension ends
-    /// The admin or steward grant the change rests on. Absent only on the
+    /// The admin or steward grant the change rests on, or a coordinator's
+    /// Dissolve grant when they close their organisation. Absent only on the
     /// "pending" status an entity's own author writes at creation.
     pub grant: Option<ActionHash>,
+    /// The original record of the user or organisation the status belongs to.
+    /// Set by the coordinator zome, never the client, and the same on every
+    /// revision, so a grant scoped to one organisation can be checked against it.
+    pub entity: Option<ActionHash>,
 }
 ```
 
@@ -247,10 +252,21 @@ pub fn create_status(input: EntityActionHash) -> ExternResult<Record>
 pub fn update_entity_status(input: UpdateEntityActionHash) -> ExternResult<Record>
 ```
 
-- Updates entity's status
+- Updates entity's status, on the caller's ChangeStatus grant
+- Sets the status's `entity` to the entity's original record, whatever the client sent
 - Creates status update links
 - Handles accepted status links
 - Returns updated record
+
+##### `close_organization`
+
+```rust
+pub fn close_organization(organization: ActionHash) -> ExternResult<Record>
+```
+
+- A coordinator closes their organisation (rulings 32 and 60): its status moves from `accepted` to `archived`, on their Dissolve grant for it
+- Refused for anyone without Dissolve for that organisation ("Unauthorized"), and for an organisation that is not accepted ("Only an accepted organisation can be closed"), so a suspension cannot be buried under a closure
+- The organisation stays readable, with its members and history, and leaves the public lists. Reopening it is an administrator's or steward's act: accepting it again through `update_entity_status`
 
 #### Status Query Functions
 
@@ -438,7 +454,9 @@ Integrity zomes use `hdi::prelude::*`, which exposes `must_get_*` but not `get_l
 
 | Operation | Integrity guarantee |
 |-----------|---------------------|
-| Create `Status` past `pending`, or update any `Status` | carries a grant covering `ChangeStatus`, held by the author |
+| Create any `Status` | names its entity; a `pending` status is written by the entity's own author |
+| Update a `Status` | keeps the entity of the status it replaces |
+| Create `Status` past `pending`, or update any `Status` | carries a grant covering `ChangeStatus`, held by the author; or, for a move from `accepted` to `archived`, a Dissolve grant for the entity, held by the author (a coordinator closing their organisation) |
 | Delete `Status` | refused |
 | Create `RoleGrant` | role available on this network; scope fits the role; authority is a valid root or a grant above it held by the author that may grant this role |
 | Create `RoleRevocation` | names a grant held by the author that may grant the revoked role |

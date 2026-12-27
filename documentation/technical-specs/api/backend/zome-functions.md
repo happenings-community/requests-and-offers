@@ -187,13 +187,13 @@ Creates a new organization.
 
 Retrieves all organizations.
 
-#### `add_organization_member(input: AddMemberInput) -> ExternResult<()>`
+#### `invite_member_to_organization(input: OrganizationUserInput) -> ExternResult<ActionHash>`
 
-Adds a member to an organization.
+Invites an accepted person to be a member, on the caller's AddMembers grant; they become one when they accept (`administration`'s `accept_invitation`). Nobody is added directly.
 
-#### `remove_organization_member(input: RemoveMemberInput) -> ExternResult<()>`
+#### `remove_organization_member(input: OrganizationUserInput) -> ExternResult<ActionHash>`
 
-Removes a member from an organization.
+Ends a membership with a `Removal` record carrying the caller's RemoveMembers grant; the member link itself is never tombstoned.
 
 ## Administration Zome
 

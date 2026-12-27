@@ -1,5 +1,7 @@
-//! The chain of grants, written and read: `grant_role`, `revoke_role` and
-//! `can`, which every other coordinator reaches through `external_calls`.
+//! The chain of grants, written and read: the first administrators' grants,
+//! `revoke_role` and `can`, which every other coordinator reaches through
+//! `external_calls`. Every later grant is accepted from an invitation
+//! (`invitations.rs`).
 //!
 //! The entries and their validation are in `administration_integrity` and
 //! `utils::grants`. This file is the app's side: it decides what authority a

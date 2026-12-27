@@ -565,14 +565,6 @@ pub struct RevokeRolesOfInput {
   pub reason: String,
 }
 
-/// Input to the administration coordinator's `grant_role`.
-#[derive(Serialize, Deserialize, Debug, Clone)]
-pub struct GrantRoleInput {
-  pub role: Role,
-  pub holder: AgentPubKey,
-  pub scope: Option<ActionHash>,
-}
-
 /// Input to the administration coordinator's `can`.
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct CanInput {

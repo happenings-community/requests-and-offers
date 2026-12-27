@@ -261,7 +261,7 @@ interface FeedbackEntry {
 Exchange records are public on alpha 2.
 Every entry of the `exchanges` zome (interest, agreement, response, completion, review, cancellation) is a public entry: its author publishes it to the DHT, and any agent on the network, administrators included, can read it.
 hREA's entries, the mirror's Commitments and EconomicEvents among them, are public as well: the pinned `happ-0.5.0-beta.1` declares no private entry type.
-No capability grant restricts the exchange zome's functions to the two parties; the coordinator's only unrestricted grant is the messaging zome's `recv_remote_signal`.
+No capability grant restricts the exchange zome's functions to the two parties; the coordinators' only unrestricted grants are the `recv_remote_signal` of the messaging zome and of the administration zome (which receives an invitation's hash, or news of a status change, as a cue to read again, never as content).
 There is no `conversations` zome: a conversation is the `messaging` zome, which encrypts a message's content to each recipient's key while who wrote to whom, and when, stays public.
 
 Public records let both parties and their peers validate each step against the one before it.

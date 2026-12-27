@@ -707,7 +707,7 @@ pub fn get_organization_contact(
     let user = get_latest_user(user_hash)?;
     let (_, role) = contact_tag_parts(&link.tag);
     let role = String::from_utf8(role.to_vec())
-      .map_err(|e| wasm_error!(WasmErrorInner::Guest(format!("Invalid role tag: {}", e))))?;
+      .map_err(|e| CommonError::InvalidData(format!("Invalid role tag: {e}")))?;
 
     Ok(Some((user, role)))
   } else {

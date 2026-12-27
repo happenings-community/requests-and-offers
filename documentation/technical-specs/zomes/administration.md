@@ -473,8 +473,9 @@ Forged-client coverage lives in `tests/sweettest/tests/grants.rs`, where one con
 ### Administrator Management
 
 ```rust
-// Register first administrator (progenitor auto-registration via create_user)
-// or add a new administrator (requires caller to be admin or progenitor)
+// Register the first administrator (progenitor auto-registration via create_user,
+// or the first user on a network with no progenitor key). Every later
+// administrator is invited (`invite`) and accepts (`accept_invitation`).
 let input = EntityActionHashAgents {
     entity: "network".to_string(),
     entity_original_action_hash: hash,

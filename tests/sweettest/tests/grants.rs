@@ -825,11 +825,9 @@ async fn a_listing_is_edited_by_its_author_or_an_administrator() {
 /// **To make this go red:** in `users_organizations_integrity`, make
 /// `validate_organization_write` return `Valid` for an update (the forged edit
 /// is written), or make `validate_create_link_organization_membership` return
-/// `Valid` before it reads the tag (the forged links are). In the coordinator,
-/// drop `require_coordinate` from `add_member_to_organization`: the pending
-/// creator is then refused for the organisation's status, not for the role.
-/// Or let `register_approved_coordinator` take a coordinator's grant: Bob's
-/// direct call then writes the links.
+/// `Valid` before it reads the tag (the forged links are). Or let
+/// `register_approved_coordinator` take a coordinator's grant: Bob's direct call
+/// then writes the links.
 #[tokio::test(flavor = "multi_thread")]
 async fn approval_makes_the_creator_coordinator_and_only_of_that_organisation() {
     let (conductors, cells, mallory) = setup_agents_and_a_forger(2, true).await;

@@ -285,7 +285,7 @@ pub fn create_service_type(input: ServiceTypeInput) -> ExternResult<Record> {
 
 #### **Requests Zome**
 
-- ✅ **CRUD Operations**: Create, read, update, delete requests
+- ✅ **Create, read, update, remove**: Requests are removed by status and can be restored, never deleted
 - ✅ **Status Transitions**: Active → Fulfilled/Cancelled workflows
 - ✅ **Service Type Linking**: Link requests to service types for discovery
 - ✅ **User Association**: Track request creators and assignees
@@ -404,7 +404,7 @@ The application implements a **dual-interface routing system** with clear separa
 **Key Route Groups**:
 
 - **Service Types** (`/service-types/`): Browse service categories, view details, submit suggestions
-- **Requests** (`/requests/`): View and manage service requests with full CRUD operations
+- **Requests** (`/requests/`): View, create, edit, archive, remove and restore service requests
 - **Offers** (`/offers/`): Browse available offers and create new ones
 - **Organizations** (`/organizations/`): Organization directory and management
 - **Users** (`/users/`, `/user/`): User directory and personal profile management

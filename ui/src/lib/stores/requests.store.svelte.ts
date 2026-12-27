@@ -631,7 +631,7 @@ export const createRequestsStore = (): E.Effect<
           ),
           E.asVoid,
           E.catchAll((error) =>
-            E.fail(RequestError.fromError(error, REQUEST_CONTEXTS.DELETE_REQUEST))
+            E.fail(RequestError.fromError(error, REQUEST_CONTEXTS.RESTORE_REQUEST))
           )
         )
       )(setters);

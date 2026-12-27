@@ -28,9 +28,9 @@ A user who offers help or services to others in the community.
    - I want to archive a request that's been fulfilled
    - So that it's no longer visible to the public but I can still reference it
 
-4. **Delete a Request**
-   - I want to permanently delete a request I no longer need
-   - So that it's completely removed from the system
+4. **Remove a Request**
+   - I want to remove a request I no longer need
+   - So that it leaves every public list; it stays on record, and I can restore it
 
 5. **Browse Offers**
    - I want to browse all active offers from providers
@@ -54,9 +54,9 @@ A user who offers help or services to others in the community.
    - I want to archive an offer that's no longer available
    - So that it's no longer visible to the public but I can still reference it
 
-4. **Delete an Offer**
-   - I want to permanently delete an offer I no longer want to provide
-   - So that it's completely removed from the system
+4. **Remove an Offer**
+   - I want to remove an offer I no longer want to provide
+   - So that it leaves every public list; it stays on record, and I can restore it
 
 5. **Browse Requests**
    - I want to browse all active requests from requesters

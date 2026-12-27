@@ -614,7 +614,7 @@ export const createOffersStore = (): E.Effect<
             })
           ),
           E.asVoid,
-          E.catchAll((error) => E.fail(OfferError.fromError(error, OFFER_CONTEXTS.DELETE_OFFER)))
+          E.catchAll((error) => E.fail(OfferError.fromError(error, OFFER_CONTEXTS.RESTORE_OFFER)))
         )
       )(setters);
 

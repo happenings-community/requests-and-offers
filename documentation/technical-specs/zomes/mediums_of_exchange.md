@@ -211,19 +211,19 @@ Input/Output structs are defined in Rust for type safety and clarity.
   - **Returns**: Vector of `ActionHash`es.
 
 - **`delete_all_medium_of_exchange_links_for_entity(input: GetMediumOfExchangeForEntityInput) -> ExternResult<()>`**
-  - **Description**: Deletes all medium of exchange links for a request or offer (used when deleting the entity).
+  - **Description**: Deletes all medium of exchange links for a request or offer. Listings are removed by status, never deleted, and a removed listing keeps its links; nothing in the app calls this.
   - **Access Control**: Public.
   - **Returns**: Success confirmation.
 
 #### Cross-Entity Discovery Functions
 
 - **`get_requests_for_medium_of_exchange(medium_of_exchange_hash: ActionHash) -> ExternResult<Vec<Record>>`**
-  - **Description**: Retrieves all requests linked to a specific medium of exchange. A link whose record no longer reads is skipped, so one deleted listing does not fail the list.
+  - **Description**: Retrieves all requests linked to a specific medium of exchange. A removed listing is left out; a link whose record will not read is skipped with a warning, so one bad link does not fail the list.
   - **Access Control**: Public.
   - **Returns**: A vector of Request `Record`s.
 
 - **`get_offers_for_medium_of_exchange(medium_of_exchange_hash: ActionHash) -> ExternResult<Vec<Record>>`**
-  - **Description**: Retrieves all offers linked to a specific medium of exchange. A link whose record no longer reads is skipped, as for requests.
+  - **Description**: Retrieves all offers linked to a specific medium of exchange. Removed listings and unreadable links are left out, as for requests.
   - **Access Control**: Public.
   - **Returns**: A vector of Offer `Record`s.
 

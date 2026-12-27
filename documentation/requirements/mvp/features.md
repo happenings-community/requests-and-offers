@@ -38,8 +38,8 @@ This document outlines the features included in the MVP version of the Requests 
 ### 5. User Dashboard
 
 - View all own requests and offers
-- Quick actions to archive/delete listings
-- Simple status indicators (active/archived)
+- Quick actions to archive, remove or restore listings
+- Simple status indicators (active/archived/removed)
 
 ## Upcoming MVP Features
 

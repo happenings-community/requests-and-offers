@@ -781,6 +781,39 @@ async fn a_listing_its_creator_removed_is_restored_only_by_its_creator() {
     assert_eq!(status_of(&w, &root).await.status, "Active", "its creator restores it");
 }
 
+/// A listing a moderator took down stays down until a moderator puts it back: Alice,
+/// an administrator, removes Bob's organisation listing; Carol, its coordinator, who
+/// could restore her own coordinators' removals, cannot restore Alice's; Alice can.
+///
+/// **To make it go red:** drop the `ModeratorRemovalRestoredByOther` check in
+/// `utils/src/listing_authority.rs` (Carol's restore is written).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_listing_a_moderator_removed_is_restored_only_by_a_moderator() {
+    let w = world().await;
+    let _: Record = w.conductors[0]
+        .call(&w.alice.zome("offers"), "remove_offer", json!({ "original_action_hash": w.offer, "reason": "Breaks the network's rules" }))
+        .await;
+    w.sync().await;
+    assert_eq!(offer_of(&w.latest(2, &w.carol).await).status, "Removed", "a moderator takes it down");
+
+    let by_carol = reason(
+        w.conductors[2]
+            .call_fallible::<_, Record>(
+                &w.carol.zome("offers"),
+                "restore_offer",
+                json!({ "original_action_hash": w.offer, "reason": "We disagree" }),
+            )
+            .await,
+    );
+    refused(&by_carol, "a moderator removed is restored only by a moderator", "a coordinator restoring a moderator's removal");
+
+    let _: Record = w.conductors[0]
+        .call(&w.alice.zome("offers"), "restore_offer", json!({ "original_action_hash": w.offer, "reason": "Reviewed and fine" }))
+        .await;
+    w.sync().await;
+    assert_eq!(offer_of(&w.latest(2, &w.carol).await).status, "Active", "a moderator puts it back");
+}
+
 /// A listing's own links are never tombstoned, its creator's included: the listing is
 /// removed, never deleted, so whose it is and the lists it is on stay. A tombstone of
 /// Mallory's own `OfferCreator` link is refused, and `get_offer_creator` still finds her.

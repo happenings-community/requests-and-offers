@@ -192,6 +192,15 @@ pub fn check_listing_authority(
     if matches!(creator_of(replaced.action)?, Ok(creator) if creator == removed_by) {
       return refuse(ListingValidationError::OwnRemovalRestoredByOther(kind));
     }
+    // A removal made with the network's moderation power is undone only with it: an
+    // organisation's coordinators may not put back what a moderator took down.
+    if check_act(&before.grant, &removed_by, &Ability::ModerateListings, &None)?.is_ok() {
+      return match check_act(&new.grant, author, &Ability::ModerateListings, &None)? {
+        Ok(_) if has_reason(new) => Ok(ValidateCallbackResult::Valid),
+        Ok(_) => refuse(ListingValidationError::StatusReasonRequired(kind)),
+        Err(reason) => refuse(ListingValidationError::ModeratorRemovalRestoredByOther(reason.to_string())),
+      };
+    }
     return match may_moderate(new, author)? {
       Ok(()) if has_reason(new) => Ok(ValidateCallbackResult::Valid),
       Ok(()) => refuse(ListingValidationError::StatusReasonRequired(kind)),

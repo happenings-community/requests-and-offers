@@ -1238,6 +1238,9 @@ pub enum ListingValidationError {
   #[error("A listing its creator removed is restored only by its creator")]
   OwnRemovalRestoredByOther(String),
 
+  #[error("A listing a moderator removed is restored only by a moderator: {0}")]
+  ModeratorRemovalRestoredByOther(String),
+
   #[error("A listing may be linked only to the organisation its entry names")]
   LinkedToAnotherOrganisation,
 }
@@ -2218,6 +2221,10 @@ mod validation_reason_tests {
       "A listing removed by someone else is restored only by someone who could remove it",
     );
     reads(L::OwnRemovalRestoredByOther(offer()), "A listing its creator removed is restored only by its creator");
+    reads(
+      L::ModeratorRemovalRestoredByOther(why()),
+      "A listing a moderator removed is restored only by a moderator: a member grant does not cover it",
+    );
     reads(L::LinkedToAnotherOrganisation, "A listing may be linked only to the organisation its entry names");
   }
 

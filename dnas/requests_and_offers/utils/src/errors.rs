@@ -590,8 +590,11 @@ pub enum UserValidationError {
 
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 pub enum OrganizationValidationError {
-  #[error("Full legal name must not be empty")]
-  LegalNameEmpty,
+  #[error("An organisation needs a name")]
+  NameEmpty,
+
+  #[error("An organisation's name never changes")]
+  NameChanged,
 
   #[error("Organization logo must be a valid image")]
   LogoInvalid,
@@ -1327,10 +1330,8 @@ mod validation_reason_tests {
       OrganizationValidationError::DeleteNotByCreator,
       "an organisation is deleted only by its creator",
     );
-    reads(
-      OrganizationValidationError::LegalNameEmpty,
-      "Full legal name must not be empty",
-    );
+    reads(OrganizationValidationError::NameEmpty, "An organisation needs a name");
+    reads(OrganizationValidationError::NameChanged, "An organisation's name never changes");
     reads(
       OrganizationValidationError::LogoInvalid,
       "Organization logo must be a valid image",

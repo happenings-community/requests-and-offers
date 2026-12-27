@@ -935,8 +935,7 @@ async fn approval_makes_the_creator_coordinator_and_only_of_that_organisation() 
     let her_grant = grant_for_role(&conductors[2], &mallory, mallory.agent_pubkey(), "org_coordinator").await;
 
     // Her grant does not reach Bob's organisation: the record, then the link.
-    let mut edit = sample_organization("Bob's, renamed");
-    edit.name = "Bob's, renamed".to_string();
+    let edit = sample_organization_described("Bob's", "Bob's, as Mallory edited it");
     let forged_edit = forge_update(
         &conductors[2],
         &mallory,
@@ -944,7 +943,7 @@ async fn approval_makes_the_creator_coordinator_and_only_of_that_organisation() 
         Organization {
             name: edit.name,
             description: edit.description,
-            full_legal_name: edit.full_legal_name,
+            also_known_as: edit.also_known_as,
             logo: None,
             email: edit.email,
             urls: edit.urls,
@@ -1080,7 +1079,7 @@ async fn approval_makes_the_creator_coordinator_and_only_of_that_organisation() 
             serde_json::json!({
                 "original_action_hash": org,
                 "previous_action_hash": org,
-                "updated_organization": sample_organization("Bob's, by Bob"),
+                "updated_organization": sample_organization_described("Bob's", "Bob's, by Bob"),
             }),
         )
         .await;
@@ -1100,7 +1099,7 @@ async fn approval_makes_the_creator_coordinator_and_only_of_that_organisation() 
             serde_json::json!({
                 "original_action_hash": org,
                 "previous_action_hash": by_bob.action_address(),
-                "updated_organization": sample_organization("Bob's, tidied"),
+                "updated_organization": sample_organization_described("Bob's", "Bob's, tidied"),
             }),
         )
         .await;
@@ -1436,7 +1435,7 @@ async fn approval_makes_the_creator_coordinator_once() {
                 serde_json::json!({
                     "original_action_hash": org,
                     "previous_action_hash": org,
-                    "updated_organization": sample_organization("Bob's, again"),
+                    "updated_organization": sample_organization_described("Bob's", "Bob's, again"),
                 }),
             )
             .await,
@@ -1697,7 +1696,7 @@ async fn an_update_link_is_never_deleted_and_points_at_a_real_update_by_its_auth
             serde_json::json!({
                 "original_action_hash": org,
                 "previous_action_hash": org,
-                "updated_organization": sample_organization("Bob's, renamed"),
+                "updated_organization": sample_organization_described("Bob's", "Bob's, edited"),
             }),
         )
         .await;
@@ -1709,7 +1708,7 @@ async fn an_update_link_is_never_deleted_and_points_at_a_real_update_by_its_auth
             serde_json::json!({
                 "original_action_hash": hers,
                 "previous_action_hash": hers,
-                "updated_organization": sample_organization("Mallory's, renamed"),
+                "updated_organization": sample_organization_described("Mallory's", "Mallory's, edited"),
             }),
         )
         .await;
@@ -4227,7 +4226,7 @@ async fn the_last_coordinator_is_removed_by_an_administrator_not_by_a_coordinato
                 serde_json::json!({
                     "original_action_hash": org,
                     "previous_action_hash": org,
-                    "updated_organization": sample_organization("Mallory's again"),
+                    "updated_organization": sample_organization_described("Mallory's", "Mallory's again"),
                 }),
             )
             .await,

@@ -32,7 +32,8 @@ export type StatusInDHT = {
 export type OrganizationInDHT = {
   name: string;
   description: string;
-  full_legal_name: string;
+  /** Also known as, or trading as (#107). The official name, `name`, never changes. */
+  also_known_as?: string | null;
   logo?: Uint8Array;
   email: string;
   urls: string[];

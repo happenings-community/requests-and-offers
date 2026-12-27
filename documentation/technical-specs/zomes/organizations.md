@@ -16,15 +16,18 @@ The Organizations Zome manages organization profiles and their relationships wit
 ```rust
 #[hdk_entry_helper]
 pub struct Organization {
-    /// Display name of the organization
+    /// The organisation's official name ("Organisation name"). Required, and never
+    /// changes once written (rulings 30, 58): validation cannot see an approval, so
+    /// it is fixed from creation, and a proposal is renamed by withdrawing it and
+    /// proposing again. After approval a new name is a new organisation
     pub name: String,
 
     /// Organization's vision and mission statement (supports markdown, rendered on frontend with `marked` + `DOMPurify`)
     pub description: String,
 
-    /// Full legal name for business registration compliance
-    /// Required field for formal business entity identification
-    pub full_legal_name: String,
+    /// Also known as, or trading as (#107). Optional and editable
+    #[serde(default)]
+    pub also_known_as: Option<String>,
 
     /// Optional organization logo (serialized)
     pub logo: Option<SerializedBytes>,
@@ -100,7 +103,7 @@ pub fn create_organization(organization: Organization) -> ExternResult<Record>
 pub fn update_organization(input: UpdateOrganizationInput) -> ExternResult<Record>
 ```
 
-- Updates existing organization profile
+- Updates existing organization profile. Everything but `name` may change; a new name is refused ("An organisation's name never changes"), by validation, whoever writes it
 - Its creator edits a proposal with no grant until it has ever had a coordinator (`ever_had_a_coordinator`): that is, until it is first approved. Losing every coordinator later does not reopen it. From then on every edit, the creator's included, needs a coordinator grant for it or an admin grant, which the zome writes into the update's `grant` field. A creator who has stood down or been removed as coordinator no longer edits it
 - Creates update links
 - Returns updated organization record
@@ -292,8 +295,8 @@ A coordinator is whoever holds a live `org_coordinator` grant scoped to the orga
 
 | Op | Rule |
 |---|---|
-| Create `Organization` | the field rules only; the `grant` field is not read, and the app writes it empty |
-| Update `Organization` | the author is the organisation's creator, or the `grant` field names a coordinator grant for this organisation or an admin grant, held by the author. Run on the entry op, the record op and the op the original's authorities receive |
+| Create `Organization` | the field rules only (a name, a valid email, a logo that is an image); the `grant` field is not read, and the app writes it empty |
+| Update `Organization` | the field rules; the name of the revision it replaces, so the name never changes; and the author is the organisation's creator, or the `grant` field names a coordinator grant for this organisation or an admin grant, held by the author. Run on the entry op, the record op and the op the original's authorities receive |
 | Create `OrganizationMembers` / `OrganizationCoordinators` | from an organisation to a user, by declared entry type; the tag carries a grant held by the link's author: a coordinator grant for this organisation, or a network grant that may change a status (admin, or steward with the stewarding module) |
 | Create `UserUpdates` / `OrganizationUpdates` | starts at the record's original `Create`; points at an `Update` of the same type in that record's chain; written by that update's author. Readers take the newest such link as the latest revision, so nobody can point a record at an entry of their own, and nobody but a revision's own author can point it back at that revision |
 | Delete `UserUpdates` / `OrganizationUpdates` | refused |

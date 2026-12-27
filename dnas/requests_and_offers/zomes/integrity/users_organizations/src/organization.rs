@@ -12,9 +12,15 @@ use utils::{
 #[hdk_entry_helper]
 #[derive(Clone, PartialEq)]
 pub struct Organization {
+  /// The organisation's official name. It never changes once written (rulings 30,
+  /// 58): validation cannot see an approval, so it is fixed from creation, and a
+  /// proposal is renamed by withdrawing it and proposing again. After approval a new
+  /// name is a new organisation.
   pub name: String,
   pub description: String,
-  pub full_legal_name: String,
+  /// Also known as, or trading as (#107). Editable.
+  #[serde(default)]
+  pub also_known_as: Option<String>,
   pub logo: Option<SerializedBytes>,
   pub email: String,
   pub urls: Vec<String>,
@@ -41,6 +47,7 @@ pub fn validate_organization_write(
   update_of: Option<&ActionHash>,
 ) -> ExternResult<ValidateCallbackResult> {
   let grant = organization.grant.clone();
+  let name = organization.name.clone();
   let fields = validate_organization(organization)?;
   if fields != ValidateCallbackResult::Valid {
     return Ok(fields);
@@ -48,6 +55,12 @@ pub fn validate_organization_write(
   let Some(previous) = update_of else {
     return Ok(ValidateCallbackResult::Valid);
   };
+  // Each revision keeps the name of the one it replaces, so every revision keeps the
+  // name it was created with.
+  let replaced: Option<Organization> = must_get_valid_record(previous.clone())?.entry().to_app_option().ok().flatten();
+  if replaced.is_some_and(|r| r.name != name) {
+    return invalid(OrganizationValidationError::NameChanged);
+  }
   let (root, creator) = match chain_root(previous)? {
     Ok(found) => found,
     Err(reason) => return invalid(reason),
@@ -161,8 +174,8 @@ pub fn contact_tag_parts(tag: &LinkTag) -> (Result<ActionHash, GrantValidationEr
 }
 
 pub fn validate_organization(organization: Organization) -> ExternResult<ValidateCallbackResult> {
-  if organization.full_legal_name.trim().is_empty() {
-    return invalid(OrganizationValidationError::LegalNameEmpty);
+  if organization.name.trim().is_empty() {
+    return invalid(OrganizationValidationError::NameEmpty);
   }
 
   if let Some(bytes) = organization.logo {

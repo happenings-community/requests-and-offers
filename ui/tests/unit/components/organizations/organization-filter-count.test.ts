@@ -7,7 +7,7 @@ const org = (name: string) =>
   ({
     name,
     description: '',
-    full_legal_name: '',
+    also_known_as: null,
     email: '',
     location: ''
   }) as unknown as UIOrganization;

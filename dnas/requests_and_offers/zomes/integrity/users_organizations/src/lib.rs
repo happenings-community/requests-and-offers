@@ -463,6 +463,29 @@ mod record_op_tests {
     }
   }
 
+  /// Goes red if the name check is dropped from `validate_organization_write`.
+  #[test]
+  fn an_organisations_name_never_changes_on_any_update_op() {
+    let original = created_record(ORGANIZATION, sample_organization_struct().try_into().unwrap());
+    set_zome_types_holding(EntryTypes::ENUM_LEN, LinkTypes::ENUM_LEN, vec![original.clone()]);
+
+    let mut edited = sample_organization_struct();
+    edited.description = "We grow vegetables".to_string();
+    edited.also_known_as = Some("The Plots".to_string());
+    let (entry, record, at_the_original) = update_ops_of(ORGANIZATION, &original, edited.try_into().unwrap(), when());
+    for (op, name) in [(entry, "entry"), (record, "record"), (at_the_original, "original's")] {
+      assert_eq!(validate(op).unwrap(), ValidateCallbackResult::Valid, "its creator edits the rest ({name} op)");
+    }
+
+    let mut renamed = sample_organization_struct();
+    renamed.name = "Allotment Society Ltd".to_string();
+    let refusal = ValidateCallbackResult::Invalid("An organisation's name never changes".into());
+    let (entry, record, at_the_original) = update_ops_of(ORGANIZATION, &original, renamed.try_into().unwrap(), when());
+    for (op, name) in [(entry, "entry"), (record, "record"), (at_the_original, "original's")] {
+      assert_eq!(validate(op).unwrap(), refusal, "a new name is refused, even from its creator ({name} op)");
+    }
+  }
+
   /// Goes red if the creator check on an `Organization` delete is dropped from
   /// `validate_delete`.
   #[test]
@@ -514,7 +537,7 @@ mod record_op_tests {
     Organization {
       name: "Allotment Society".to_string(),
       description: String::new(),
-      full_legal_name: "Colchester Allotment Society".to_string(),
+      also_known_as: Some("The Allotments".to_string()),
       logo: None,
       email: "hello@example.org".to_string(),
       urls: vec![],
@@ -523,11 +546,11 @@ mod record_op_tests {
     }
   }
 
-  fn organization_without_legal_name() -> SerializedBytes {
+  fn nameless_organization() -> SerializedBytes {
     Organization {
-      name: "Allotment Society".to_string(),
+      name: "  ".to_string(),
       description: String::new(),
-      full_legal_name: String::new(),
+      also_known_as: None,
       logo: None,
       email: "hello@example.org".to_string(),
       urls: vec![],
@@ -568,20 +591,20 @@ mod record_op_tests {
 
   #[test]
   fn an_organization_create_the_entry_op_refuses_is_refused_on_the_record_op_too() {
-    let (entry, record) = verdicts(create_ops(ORGANIZATION, organization_without_legal_name()));
+    let (entry, record) = verdicts(create_ops(ORGANIZATION, nameless_organization()));
     assert_eq!(
       entry,
-      ValidateCallbackResult::Invalid("Full legal name must not be empty".into())
+      ValidateCallbackResult::Invalid("An organisation needs a name".into())
     );
     assert_eq!(record, entry);
   }
 
   #[test]
   fn an_organization_update_the_entry_op_refuses_is_refused_on_the_record_op_too() {
-    let (entry, record) = verdicts(update_ops(ORGANIZATION, organization_without_legal_name()));
+    let (entry, record) = verdicts(update_ops(ORGANIZATION, nameless_organization()));
     assert_eq!(
       entry,
-      ValidateCallbackResult::Invalid("Full legal name must not be empty".into())
+      ValidateCallbackResult::Invalid("An organisation needs a name".into())
     );
     assert_eq!(record, entry);
   }
@@ -601,10 +624,10 @@ mod record_op_tests {
   #[test]
   fn an_organization_update_the_entry_op_refuses_is_refused_on_the_op_the_original_receives() {
     set_zome_types(EntryTypes::ENUM_LEN, LinkTypes::ENUM_LEN);
-    let verdict = validate(update_op_for_the_original(ORGANIZATION, organization_without_legal_name())).unwrap();
+    let verdict = validate(update_op_for_the_original(ORGANIZATION, nameless_organization())).unwrap();
     assert_eq!(
       verdict,
-      ValidateCallbackResult::Invalid("Full legal name must not be empty".into())
+      ValidateCallbackResult::Invalid("An organisation needs a name".into())
     );
   }
 }

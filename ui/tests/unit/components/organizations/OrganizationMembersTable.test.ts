@@ -12,7 +12,7 @@ function createMockOrganization(overrides: Partial<UIOrganization> = {}): UIOrga
   return {
     name: 'Test Org',
     description: 'A test organization',
-    full_legal_name: 'Test Organization LLC',
+    also_known_as: null,
     email: 'test@example.com',
     urls: [],
     location: 'Test City',

@@ -369,11 +369,11 @@ async fn an_organisation_read_through_its_first_revision_is_its_latest() {
         )
         .await;
     let root = hash_of(&created);
-    let edit = |original: &ActionHash, previous: &ActionHash, name: &str| {
+    let edit = |original: &ActionHash, previous: &ActionHash, description: &str| {
         serde_json::json!({
             "original_action_hash": original,
             "previous_action_hash": previous,
-            "updated_organization": sample_organization(name)
+            "updated_organization": sample_organization_described("Created", description)
         })
     };
     let first: Record = conductors[0]
@@ -395,7 +395,7 @@ async fn an_organisation_read_through_its_first_revision_is_its_latest() {
         .await;
     let latest: Organization =
         latest.expect("found").entry().to_app_option().unwrap().expect("entry");
-    assert_eq!(latest.name, "Second edit", "read from a revision, the latest is the second edit");
+    assert_eq!(latest.description, "Second edit", "read from a revision, the latest is the second edit");
 }
 
 #[tokio::test(flavor = "multi_thread")]

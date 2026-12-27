@@ -72,10 +72,7 @@ async fn basic_organization_operations() {
     assert_eq!(org_status.unwrap().status_type, "pending");
 
     // Alice updates the organization.
-    let updated_input = OrganizationInput {
-        name: "Updated Test Org".to_string(),
-        ..sample_organization("Updated Test Org")
-    };
+    let updated_input = sample_organization_described("Test Org", "Updated description");
     let _: Record = conductors[0]
         .call(
             &alice.zome("users_organizations"),
@@ -94,11 +91,28 @@ async fn basic_organization_operations() {
         .call(
             &alice.zome("users_organizations"),
             "get_latest_organization_record",
-            org_hash,
+            org_hash.clone(),
         )
         .await;
-    let latest_org: Organization = latest.unwrap().entry().to_app_option().unwrap().expect("org");
-    assert_eq!(latest_org.name, "Updated Test Org");
+    let latest_org: Organization = latest.clone().unwrap().entry().to_app_option().unwrap().expect("org");
+    assert_eq!(latest_org.description, "Updated description");
+    assert_eq!(latest_org.name, "Test Org", "the name never changes");
+
+    // A new name is refused, even from its creator: a renamed organisation is a new one.
+    let latest_hash = latest.as_ref().map(|r| r.signed_action.hashed.hash.clone()).unwrap();
+    let renamed = conductors[0]
+        .call_fallible::<_, Record>(
+            &alice.zome("users_organizations"),
+            "update_organization",
+            serde_json::json!({
+                "original_action_hash": org_hash,
+                "previous_action_hash": latest_hash,
+                "updated_organization": sample_organization("Test Org, renamed")
+            }),
+        )
+        .await;
+    let reason = format!("{:?}", renamed.expect_err("a rename must be refused"));
+    assert!(reason.contains("An organisation's name never changes"), "refused for the name: {reason}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -235,10 +249,7 @@ async fn organization_tolerates_a_revision_handed_back_as_original() {
             serde_json::json!({
                 "original_action_hash": org_hash,
                 "previous_action_hash": org_record.signed_action.hashed.hash,
-                "updated_organization": OrganizationInput {
-                    name: "Chain Org 1".to_string(),
-                    ..sample_organization("Chain Org 1")
-                }
+                "updated_organization": sample_organization_described("Chain Org", "edit 1")
             }),
         )
         .await;
@@ -250,10 +261,7 @@ async fn organization_tolerates_a_revision_handed_back_as_original() {
             serde_json::json!({
                 "original_action_hash": org_hash,
                 "previous_action_hash": first_hash,
-                "updated_organization": OrganizationInput {
-                    name: "Chain Org 2".to_string(),
-                    ..sample_organization("Chain Org 2")
-                }
+                "updated_organization": sample_organization_described("Chain Org", "edit 2")
             }),
         )
         .await;
@@ -270,10 +278,7 @@ async fn organization_tolerates_a_revision_handed_back_as_original() {
             serde_json::json!({
                 "original_action_hash": first_hash,
                 "previous_action_hash": second_hash,
-                "updated_organization": OrganizationInput {
-                    name: "Chain Org 3".to_string(),
-                    ..sample_organization("Chain Org 3")
-                }
+                "updated_organization": sample_organization_described("Chain Org", "edit 3")
             }),
         )
         .await;
@@ -292,7 +297,7 @@ async fn organization_tolerates_a_revision_handed_back_as_original() {
         )
         .await;
     let latest_org: Organization = latest.unwrap().entry().to_app_option().unwrap().expect("org");
-    assert_eq!(latest_org.name, "Chain Org 3", "third edit must be readable from the Create");
+    assert_eq!(latest_org.description, "edit 3", "third edit must be readable from the Create");
 
     // A member invitation with the same poisoned hash must be accepted, and the
     // accepted membership must land where members are read from.

@@ -54,7 +54,7 @@ export function useOrganizationSearch(
         (organization) =>
           organization.name.toLowerCase().includes(lowerSearchTerm) ||
           organization.description.toLowerCase().includes(lowerSearchTerm) ||
-          organization.full_legal_name.toLowerCase().includes(lowerSearchTerm) ||
+          (organization.also_known_as ?? '').toLowerCase().includes(lowerSearchTerm) ||
           organization.email.toLowerCase().includes(lowerSearchTerm) ||
           organization.location.toLowerCase().includes(lowerSearchTerm)
       );

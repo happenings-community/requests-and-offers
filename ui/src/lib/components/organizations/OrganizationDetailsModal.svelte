@@ -137,10 +137,10 @@
               </span>
             </div>
           {/if}
-          {#if organization.full_legal_name}
+          {#if organization.also_known_as}
             <div class="flex items-center">
-              <span class="min-w-[120px] font-medium">Legal Name:</span>
-              <span>{organization.full_legal_name}</span>
+              <span class="min-w-[120px] font-medium">Also known as:</span>
+              <span>{organization.also_known_as}</span>
             </div>
           {/if}
           <div class="flex items-center">

@@ -60,11 +60,6 @@ fn is_revoked(grant: &ActionHash) -> ExternResult<bool> {
   Ok(!links_from(grant.clone(), LinkTypes::GrantRevocations)?.is_empty())
 }
 
-/// [`is_revoked`], for the invitations module.
-pub(crate) fn revoked(grant: &ActionHash) -> ExternResult<bool> {
-  is_revoked(grant)
-}
-
 /// What a reader of an agent's grants does with one it is pointed at and
 /// cannot fetch.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

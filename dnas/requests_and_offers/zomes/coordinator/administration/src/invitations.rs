@@ -263,20 +263,17 @@ pub fn invitation_was_open(input: InvitationOpenInput) -> ExternResult<bool> {
   inviter_grant_counted(&invitation.grant, invited_at, 1)
 }
 
-/// Whether a grant counts for the readers: not revoked, and consented to. For
+/// Whether a grant was consented to when it was accepted, revoked since or not. For
 /// `users_organizations`, which counts a member link carrying a coordinator grant
-/// only if the grant does.
+/// only if the grant was: revoking the role later ends the role, not the membership.
 #[hdk_extern]
-pub fn grant_counts(grant_hash: ActionHash) -> ExternResult<bool> {
+pub fn grant_was_consented(grant_hash: ActionHash) -> ExternResult<bool> {
   let Some(record) = get(grant_hash.clone(), GetOptions::default())? else {
     return Ok(false);
   };
   let Ok(Some(grant)) = record.entry().to_app_option::<RoleGrant>() else {
     return Ok(false);
   };
-  if crate::grants::revoked(&grant_hash)? {
-    return Ok(false);
-  }
   accepted_in_time(&grant_hash, &grant)
 }
 

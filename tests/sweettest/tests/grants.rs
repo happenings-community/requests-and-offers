@@ -4474,7 +4474,7 @@ struct OpenInvitation {
 /// `details.deletes` (her list still shows the invitations, the app accepts, and her
 /// forged grants and links count); have `inviter_grant_counted` return `true` (the
 /// laundered grant counts); drop `accepted_in_time` from `live_administrators` (the
-/// roster counts her); or have `get_organization_members_links` skip `grant_counts`
+/// roster counts her); or have `get_organization_members_links` skip `grant_was_consented`
 /// (the coordinator-grant link counts her).
 #[tokio::test(flavor = "multi_thread")]
 async fn a_withdrawn_invitation_confers_nothing() {

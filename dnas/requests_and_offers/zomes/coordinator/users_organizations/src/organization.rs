@@ -387,8 +387,9 @@ pub fn get_organization_members_links(
     } else {
       // Self-written with a grant: only the coordinator grant for this organisation
       // they gave themselves on accepting, not a network role used to join on their
-      // own word; and only if that grant counts (one accepted from a withdrawn
-      // invitation is valid and confers nothing).
+      // own word; and only if that grant was consented to (one accepted from a
+      // withdrawn invitation is valid and confers nothing). A grant revoked since
+      // still counts here: removing a coordinator ends the role, not the membership.
       let grant_hash = grant_from_tag(&link.tag).ok();
       let for_this_organisation = grant_hash
         .clone()
@@ -400,7 +401,7 @@ pub fn get_organization_members_links(
         });
       match grant_hash {
         Some(grant_hash) if for_this_organisation => {
-          utils::external_local_call::<_, bool>("grant_counts", "administration", grant_hash)?
+          utils::external_local_call::<_, bool>("grant_was_consented", "administration", grant_hash)?
         }
         _ => false,
       }

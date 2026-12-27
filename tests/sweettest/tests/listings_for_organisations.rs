@@ -847,6 +847,115 @@ async fn a_listings_own_links_are_never_tombstoned() {
     assert!(creator.is_some(), "the listing's creator still reads");
 }
 
+/// Alice's proposal on Bob's organisation listing, sent to Bob.
+async fn alices_proposal(w: &World) -> Record {
+    let interest: Record = w.conductors[0]
+        .call(&w.alice.zome("exchanges"), "create_interest", json!({ "listing": w.offer, "listing_type": "Offer" }))
+        .await;
+    w.sync().await;
+    let agreement: Record = w.conductors[0]
+        .call(
+            &w.alice.zome("exchanges"),
+            "create_agreement",
+            json!({
+                "listing": w.offer,
+                "listing_type": "Offer",
+                "interest": interest.action_address(),
+                "primary": { "direction": "Provide", "resource_conforms_to": "Web design", "resource_kind": "Service", "quantity": { "value": "2", "unit": "h" } },
+                "reciprocal": { "direction": "Receive", "resource_conforms_to": "", "resource_kind": "Gift", "quantity": null },
+                "medium": "Free/Pay it Forward",
+                "medium_hash": w.fpf,
+                "terms": "Two hours, agreed by phone.",
+                "delivery_timeframe": { "Preset": "WithinTwoWeeks" }
+            }),
+        )
+        .await;
+    w.sync().await;
+    agreement
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct ForgedCountering {
+    agreement: ActionHash,
+    decline: ActionHash,
+}
+
+/// The exchanges integrity zome's `Agreement`, field for field; the terms are carried
+/// through unread.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct ForgedAgreement {
+    listing: ActionHash,
+    listing_type: serde_json::Value,
+    interest: ActionHash,
+    counterparty: ActionHash,
+    provider: ActionHash,
+    receiver: ActionHash,
+    primary: serde_json::Value,
+    reciprocal: serde_json::Value,
+    medium: String,
+    medium_hash: ActionHash,
+    reciprocal_offer: Option<ActionHash>,
+    terms: String,
+    delivery_timeframe: serde_json::Value,
+    counters: Option<ForgedCountering>,
+    grant: Option<ActionHash>,
+    listing_grant: Option<ActionHash>,
+}
+holochain_serialized_bytes::holochain_serial!(ForgedAgreement);
+
+fn agreement_of(record: &Record) -> ForgedAgreement {
+    record.entry().to_app_option().unwrap().expect("an agreement")
+}
+
+/// A proposal sent to an organisation's listing may be countered by anyone standing for
+/// it, and by nobody else. Alice proposes to Bob; Carol, the other coordinator, counters
+/// through the app, and the counter goes to Alice. Mallory, outside the organisation,
+/// writes a counter of the same proposal naming her member grant as if she stood for
+/// the listing; it is refused as written by someone who is not a party.
+///
+/// **To make it go red:** in `exchanges_integrity`'s `validate_agreement`, let a counter
+/// from any author through (drop `stands_for_listing` from the counter arm): Mallory's
+/// counter is then refused only later, for another reason, so the reason checked here
+/// fails. Or make that `stands_for_listing` false: Carol's counter is refused.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stand_in_counters_a_proposal_sent_to_the_listing_and_nobody_else_does() {
+    const AGREEMENT: u8 = 1;
+    let w = world().await;
+    let proposal = alices_proposal(&w).await;
+    let original = proposal.action_address().clone();
+    let alice_user = user_of(&w.conductors[0], &w.alice).await;
+
+    let counter: Record = w.conductors[2]
+        .call(
+            &w.carol.zome("exchanges"),
+            "counter_agreement",
+            json!({
+                "agreement": original,
+                "primary_quantity": { "value": "3", "unit": "h" },
+                "reciprocal_quantity": null,
+                "delivery_timeframe": { "Preset": "WithinTwoWeeks" }
+            }),
+        )
+        .await;
+    let countered = agreement_of(&counter);
+    assert_eq!(countered.counters.as_ref().map(|c| c.agreement.clone()), Some(original.clone()), "Carol's counter answers Alice's proposal");
+    assert_eq!(countered.counterparty, alice_user, "and goes to Alice");
+    w.sync().await;
+
+    let mut forged = agreement_of(&proposal);
+    let member = Some(grant_for(&w.conductors[3], &w.mallory, "member", None).await);
+    forged.counterparty = alice_user;
+    forged.counters = Some(ForgedCountering { agreement: original.clone(), decline: original });
+    forged.grant = member.clone();
+    forged.listing_grant = member;
+    let by_mallory = forge_entry(&w.conductors[3], &w.mallory, "exchanges_integrity", AGREEMENT, forged).await;
+    refused(
+        &by_mallory,
+        "agreement author is neither the listing author nor the interested member",
+        "a counter by someone not standing for the listing",
+    );
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct ForgedCompletion {
     agreement: ActionHash,
@@ -877,9 +986,8 @@ holochain_serialized_bytes::holochain_serial!(ForgedCancellation);
 /// a completion, a review or a cancellation for an exchange. Alice proposes on Bob's
 /// organisation listing; Mallory, outside both the agreement and the organisation,
 /// writes each of the three naming her member grant as if she stood for the listing.
-/// All three are refused. (A counter by someone not standing for the listing is refused
-/// earlier, by the agreement's listing-side rule:
-/// `exchanges_attacks::a_proposals_listing_side_is_its_poster_or_stands_for_it`.)
+/// All three are refused. (A counter by someone not standing for the listing:
+/// `a_stand_in_counters_a_proposal_sent_to_the_listing_and_nobody_else_does`.)
 ///
 /// **To make it go red:** have `stands_for_listing` in `exchanges_integrity` accept any
 /// grant (the three are written).
@@ -889,29 +997,7 @@ async fn only_a_party_or_a_stand_in_completes_reviews_or_cancels() {
     const REVIEW: u8 = 4;
     const CANCELLATION: u8 = 5;
     let w = world().await;
-    let interest: Record = w.conductors[0]
-        .call(&w.alice.zome("exchanges"), "create_interest", json!({ "listing": w.offer, "listing_type": "Offer" }))
-        .await;
-    w.sync().await;
-    let agreement: Record = w.conductors[0]
-        .call(
-            &w.alice.zome("exchanges"),
-            "create_agreement",
-            json!({
-                "listing": w.offer,
-                "listing_type": "Offer",
-                "interest": interest.action_address(),
-                "primary": { "direction": "Provide", "resource_conforms_to": "Web design", "resource_kind": "Service", "quantity": { "value": "2", "unit": "h" } },
-                "reciprocal": { "direction": "Receive", "resource_conforms_to": "", "resource_kind": "Gift", "quantity": null },
-                "medium": "Free/Pay it Forward",
-                "medium_hash": w.fpf,
-                "terms": "Two hours, agreed by phone.",
-                "delivery_timeframe": { "Preset": "WithinTwoWeeks" }
-            }),
-        )
-        .await;
-    let agreement = agreement.action_address().clone();
-    w.sync().await;
+    let agreement = alices_proposal(&w).await.action_address().clone();
     let member = Some(grant_for(&w.conductors[3], &w.mallory, "member", None).await);
 
     let completion = forge_entry(

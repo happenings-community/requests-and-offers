@@ -232,10 +232,20 @@ fn my_side(agreement: &Agreement) -> ExternResult<MySide> {
 /// Of `records` (completions or reviews), the one written for a side. The
 /// interest's side writes its own; anything else validation accepted was written
 /// for the listing's side, by its named party or someone standing for it.
+/// The earliest of a side's records, by timestamp and then action hash. Validation
+/// cannot see a side's other entries, so a second completion or review on the same
+/// side is written; every reader takes the same one.
 fn for_side(records: &[Record], interest_agent: &AgentPubKey, listing_side: bool) -> Option<Record> {
+  earliest(records.iter().filter(|r| (r.action().author() != interest_agent) == listing_side))
+}
+
+/// The earliest record, by timestamp and then action hash, so every reader agrees
+/// whatever order links come back in.
+fn earliest<'a>(records: impl Iterator<Item = &'a Record>) -> Option<Record> {
   records
-    .iter()
-    .find(|r| (r.action().author() != interest_agent) == listing_side)
+    .min_by(|a, b| {
+      (a.action().timestamp(), a.action_address()).cmp(&(b.action().timestamp(), b.action_address()))
+    })
     .cloned()
 }
 
@@ -334,8 +344,8 @@ fn assemble(agreement_record: Record) -> ExternResult<Exchange> {
   let countered_by = links_from(hash, LinkTypes::AgreementCounters)?
     .into_iter()
     .find_map(|link| link.target.into_action_hash());
-  let response = responses.into_iter().next();
-  let cancellation = cancellations.into_iter().next();
+  let response = earliest(responses.iter());
+  let cancellation = earliest(cancellations.iter());
   // Completions and reviews are authored by agents; the parties are user
   // hashes. Split them by the agents behind the party records so readers
   // see roles, not keys.

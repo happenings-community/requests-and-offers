@@ -131,6 +131,8 @@ It is acceptable inside the alpha 2 network reset.
 | either party completed | `OneSideDone` |
 | otherwise | `Agreed` |
 
+**Once per side is the coordinator's rule.** Validation reads one entry at a time and cannot see a side's other entries, so it does not refuse a second completion or review on the same side, nor, from a stand-in, a second response or cancellation; the coordinator refuses each before writing. A modified client can still write one, so every reader takes the earliest record of each kind on each side, by timestamp and then action hash, and all agree whatever order links come back in.
+
 A cancellation written before any response reads as *withdrawn* rather than *cancelled* in the UI; the record does not distinguish them, the read does (`statusLabel` in `ui/src/lib/utils/exchange-ui.ts`).
 
 ### 3.2. Functions

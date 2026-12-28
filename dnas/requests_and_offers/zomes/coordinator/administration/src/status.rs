@@ -365,14 +365,16 @@ pub fn update_entity_status(input: UpdateEntityActionHash) -> ExternResult<Recor
 #[hdk_extern]
 pub fn close_organization(organization: ActionHash) -> ExternResult<Record> {
   let root = find_original_action_hash(organization)?;
-  let authority = require(Ability::Dissolve, Some(root.0.clone()))?;
   let entity = EntityActionHash { entity: "organizations".to_string(), entity_original_action_hash: root.clone() };
   let current = get_latest_status_record_for_entity(entity)?
     .ok_or(CommonError::RecordNotFound("status".to_string()))?;
   let status: Option<Status> = current.entry().to_app_option().ok().flatten();
+  // Asked before the grant: an organisation that is not accepted counts nobody's grants
+  // (ruling 59), so the grant check alone would answer "unauthorised" for a closed one.
   if status.map(|s| s.status_type) != Some("accepted".to_string()) {
     return Err(StatusError::CloseNotAccepted.into());
   }
+  let authority = require(Ability::Dissolve, Some(root.0.clone()))?;
   write_status(
     UpdateEntityActionHash {
       entity: "organizations".to_string(),
@@ -394,6 +396,14 @@ pub(crate) fn write_status(input: UpdateEntityActionHash, authority: ActionHash)
   let mut new_status = input.new_status.clone();
   new_status.grant = Some(authority.clone());
   new_status.entity = Some(resolved_original_action_hash.0.clone());
+  let accepted = new_status.status_type == "accepted";
+
+  // A member leaving accepted loses their grants before the status is written: each
+  // revocation asks whether the actor counts, and an administrator rejecting or
+  // suspending their own profile stops counting once that status is on their chain.
+  if input.entity == "users" && !accepted {
+    revoke_member_grants(&resolved_original_action_hash.0, &new_status.status_type)?;
+  }
 
   // Check if entity has a status link using the resolved original action hash
   let link_type_filter = LinkTypes::EntityStatus
@@ -475,7 +485,6 @@ pub(crate) fn write_status(input: UpdateEntityActionHash, authority: ActionHash)
     entity: input.entity.clone(),
   })?;
 
-  let accepted = new_status.status_type == "accepted";
   if accepted {
     create_accepted_entity_link(EntityActionHash {
       entity_original_action_hash: resolved_original_action_hash.clone(),
@@ -487,8 +496,6 @@ pub(crate) fn write_status(input: UpdateEntityActionHash, authority: ActionHash)
     "users" => {
       if accepted {
         issue_member_grants(&resolved_original_action_hash.0, &authority)?;
-      } else {
-        revoke_member_grants(&resolved_original_action_hash.0, &new_status.status_type)?;
       }
       // Tell the member's devices their status changed, so a waiting applicant sees
       // the decision at once rather than on their app's slow fallback check. Best

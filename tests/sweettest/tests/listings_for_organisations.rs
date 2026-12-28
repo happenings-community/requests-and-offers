@@ -691,7 +691,7 @@ async fn an_edit_by_a_suspended_author_is_not_shown() {
         )
         .await;
     let status = status.expect("Mallory has a status").action_address().clone();
-    let _: Record = w.conductors[0]
+    let suspended: bool = w.conductors[0]
         .call(
             &w.alice.zome("administration"),
             "suspend_entity_indefinitely",
@@ -704,6 +704,7 @@ async fn an_edit_by_a_suspended_author_is_not_shown() {
             },
         )
         .await;
+    assert!(suspended, "Alice suspends Mallory");
     w.sync().await;
 
     let mut edited = offer_of(&mine);

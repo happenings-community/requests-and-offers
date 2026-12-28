@@ -483,6 +483,7 @@ struct StatusShapedLikeARevocation {
     suspended_until: Option<i64>,
     grant: Option<ActionHash>,
     authority: ActionHash,
+    entity: Option<ActionHash>,
 }
 holochain_serialized_bytes::holochain_serial!(StatusShapedLikeARevocation);
 
@@ -496,6 +497,7 @@ struct StatusShapedLikeAnInvitation {
     invitee: ActionHash,
     offer: InvitationOffer,
     grant: ActionHash,
+    entity: Option<ActionHash>,
 }
 holochain_serialized_bytes::holochain_serial!(StatusShapedLikeAnInvitation);
 
@@ -1668,7 +1670,7 @@ async fn coordinators_close_their_organisation_and_an_administrator_reopens_it()
 
     // Alice suspends Mallory's; Mallory cannot close it to bury the suspension.
     let hers_status = organisation_status(&conductors[0], alice, &hers).await;
-    let _: Record = conductors[0]
+    let suspended: bool = conductors[0]
         .call(
             &alice.zome("administration"),
             "suspend_entity_indefinitely",
@@ -1681,6 +1683,7 @@ async fn coordinators_close_their_organisation_and_an_administrator_reopens_it()
             },
         )
         .await;
+    assert!(suspended, "Alice suspends it");
     await_consistency_s(15, [alice, bob, &mallory]).await.unwrap();
     let suspended = organisation_status(&conductors[2], &mallory, &hers).await;
     assert_eq!(status_type(&suspended), "suspended indefinitely");
@@ -1718,7 +1721,7 @@ async fn a_suspended_coordinator_cannot_act_and_reinstatement_restores_them() {
         .expect("Bob coordinates his organisation");
 
     let status = status_of(&conductors[0], alice, &users[1]).await;
-    let _: Record = conductors[0]
+    let suspended: bool = conductors[0]
         .call(
             &alice.zome("administration"),
             "suspend_entity_indefinitely",
@@ -1731,6 +1734,7 @@ async fn a_suspended_coordinator_cannot_act_and_reinstatement_restores_them() {
             },
         )
         .await;
+    assert!(suspended, "Alice suspends it");
     await_consistency_s(15, [alice, bob, &mallory]).await.unwrap();
     assert!(
         grant_over(&conductors[1], bob, bob.agent_pubkey(), "ManageOrganisation", &org).await.is_none(),
@@ -1753,7 +1757,7 @@ async fn a_suspended_coordinator_cannot_act_and_reinstatement_restores_them() {
     assert!(invited.is_err(), "and so is his invitation");
 
     let suspended = status_of(&conductors[0], alice, &users[1]).await;
-    let _: Record = conductors[0]
+    let unsuspended: bool = conductors[0]
         .call(
             &alice.zome("administration"),
             "unsuspend_entity",
@@ -1765,6 +1769,7 @@ async fn a_suspended_coordinator_cannot_act_and_reinstatement_restores_them() {
             },
         )
         .await;
+    assert!(unsuspended, "Alice reinstates Bob");
     await_consistency_s(15, [alice, bob, &mallory]).await.unwrap();
     assert_eq!(
         grant_over(&conductors[1], bob, bob.agent_pubkey(), "ManageOrganisation", &org).await,
@@ -1864,7 +1869,7 @@ async fn an_invitation_from_a_suspended_coordinator_confers_nothing() {
         .expect("Mallory coordinates her organisation");
 
     let status = status_of(&conductors[0], alice, &users[2]).await;
-    let _: Record = conductors[0]
+    let suspended: bool = conductors[0]
         .call(
             &alice.zome("administration"),
             "suspend_entity_indefinitely",
@@ -1877,6 +1882,7 @@ async fn an_invitation_from_a_suspended_coordinator_confers_nothing() {
             },
         )
         .await;
+    assert!(suspended, "Alice suspends it");
     await_consistency_s(15, [alice, bob, &mallory]).await.unwrap();
 
     const INVITATIONS_FOR_LINK: u8 = 9; // LinkTypes::InvitationsFor in administration_integrity
@@ -2801,14 +2807,14 @@ async fn a_member_who_is_not_accepted_hears_only_from_administrators() {
 async fn a_revocation_link_points_at_a_real_revocation() {
     let (conductors, cells, mallory) = setup_agents_and_a_forger(1, true).await;
     let alice = &cells[0];
-    everyone_accepted(&conductors, &[alice, &mallory]).await;
+    let users = everyone_accepted(&conductors, &[alice, &mallory]).await;
     let administration = zome_index(&conductors[1], &mallory, "administration_integrity").await;
 
     let alices_admin = admin_grant_of(&conductors[0], alice, alice.agent_pubkey())
         .await
         .expect("Alice, the progenitor, administers the network");
 
-    // A valid pending status, by its own rules.
+    // A valid pending status, by its own rules: on her own profile.
     let lookalike = forge_entry(
         &conductors[1],
         &mallory,
@@ -2820,6 +2826,7 @@ async fn a_revocation_link_points_at_a_real_revocation() {
             suspended_until: None,
             grant: Some(alices_admin.clone()),
             authority: alices_admin.clone(),
+            entity: Some(users[1].clone()),
         },
     )
     .await
@@ -4785,6 +4792,7 @@ async fn invitations_and_removals_are_checked_past_the_coordinator() {
             invitee: hers.user.clone(),
             offer: InvitationOffer::Role { role: "admin".to_string(), scope: None },
             grant: her_member_grant.clone(),
+            entity: Some(hers.user.clone()),
         },
     )
     .await

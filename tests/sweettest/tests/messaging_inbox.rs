@@ -175,6 +175,24 @@ async fn two_accepted_members() -> (SweetConductorBatch, SweetCell, SweetCell, A
     (conductors, alice, bob, alice_user, bob_user)
 }
 
+/// Three accepted members: Alice, the administrator, and Bob and Carol.
+async fn three_accepted_members(
+) -> (SweetConductorBatch, SweetCell, SweetCell, SweetCell, ActionHash, ActionHash) {
+    let (conductors, alice, bob, carol) = setup_three_agents_with_alice_as_progenitor().await;
+    for (i, (cell, name)) in [(&alice, "Alice"), (&bob, "Bob"), (&carol, "Carol")].into_iter().enumerate() {
+        conductors[i]
+            .call::<_, Record>(&cell.zome("users_organizations"), "create_user", sample_user(name))
+            .await;
+    }
+    await_consistency_s(15, [&alice, &bob, &carol]).await.unwrap();
+    let bob_user = user_hash_of(&conductors[1], &bob).await;
+    let carol_user = user_hash_of(&conductors[2], &carol).await;
+    accept_entity(&conductors[0], &alice, ENTITY_USERS, bob_user.clone()).await;
+    accept_entity(&conductors[0], &alice, ENTITY_USERS, carol_user.clone()).await;
+    await_consistency_s(15, [&alice, &bob, &carol]).await.unwrap();
+    (conductors, alice, bob, carol, bob_user, carol_user)
+}
+
 async fn user_hash_of(conductor: &SweetConductor, cell: &SweetCell) -> ActionHash {
     let links: Vec<Link> = conductor
         .call(
@@ -731,16 +749,16 @@ async fn a_reader_who_is_not_accepted_hears_only_from_administrators() {
 /// it decides again every time they look.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_message_from_a_since_rejected_author_is_hidden() {
-    let (conductors, alice, bob, alice_user, bob_user) = two_accepted_members().await;
+    let (conductors, alice, bob, carol, bob_user, carol_user) = three_accepted_members().await;
 
-    let _: Vec<SentMessage> = conductors[0]
+    let _: Vec<SentMessage> = conductors[2]
         .call(
-            &alice.zome("messaging"),
+            &carol.zome("messaging"),
             "send_message",
             plain(bob_user, "written while I was in good standing".to_string()),
         )
         .await;
-    await_consistency_s(30, [&alice, &bob]).await.unwrap();
+    await_consistency_s(30, [&alice, &bob, &carol]).await.unwrap();
 
     let before = readable(conductors[1].call(&bob.zome("messaging"), "get_inbox", ()).await);
     assert_eq!(
@@ -749,17 +767,16 @@ async fn a_message_from_a_since_rejected_author_is_hidden() {
         "Bob should see the message while its author is accepted"
     );
 
-    // Alice, as admin, rejects her own profile. Contrived, but it is the same state
-    // change as an admin rejecting anyone, and it needs no fourth agent.
+    // Alice, the administrator, rejects Carol.
     reject_entity(
         &conductors[0],
         &alice,
         ENTITY_USERS,
-        alice_user,
+        carol_user,
         "testing the read-side recheck",
     )
     .await;
-    await_consistency_s(30, [&alice, &bob]).await.unwrap();
+    await_consistency_s(30, [&alice, &bob, &carol]).await.unwrap();
 
     let after = readable(conductors[1].call(&bob.zome("messaging"), "get_inbox", ()).await);
     assert!(
@@ -818,16 +835,16 @@ fn hash_of(entry: &InboxEntry) -> ActionHash {
 /// running the author filters on it (the third read then still lists it).
 #[tokio::test(flavor = "multi_thread")]
 async fn a_reader_that_keeps_what_it_read_is_told_only_what_is_new() {
-    let (conductors, alice, bob, alice_user, bob_user) = two_accepted_members().await;
+    let (conductors, alice, bob, carol, bob_user, carol_user) = three_accepted_members().await;
 
-    let _: Vec<SentMessage> = conductors[0]
+    let _: Vec<SentMessage> = conductors[2]
         .call(
-            &alice.zome("messaging"),
+            &carol.zome("messaging"),
             "send_message",
             plain(bob_user, "read me once".to_string()),
         )
         .await;
-    await_consistency_s(30, [&alice, &bob]).await.unwrap();
+    await_consistency_s(30, [&alice, &bob, &carol]).await.unwrap();
 
     let first: InboxDelta = conductors[1]
         .call(
@@ -864,11 +881,11 @@ async fn a_reader_that_keeps_what_it_read_is_told_only_what_is_new() {
         &conductors[0],
         &alice,
         ENTITY_USERS,
-        alice_user,
+        carol_user,
         "testing the cached read-side recheck",
     )
     .await;
-    await_consistency_s(30, [&alice, &bob]).await.unwrap();
+    await_consistency_s(30, [&alice, &bob, &carol]).await.unwrap();
 
     let third: InboxDelta = conductors[1]
         .call(

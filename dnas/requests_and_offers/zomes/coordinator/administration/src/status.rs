@@ -405,6 +405,15 @@ pub(crate) fn write_status(input: UpdateEntityActionHash, authority: ActionHash)
   // revocation asks whether the actor counts, and an administrator rejecting or
   // suspending their own profile stops counting once that status is on their chain.
   if input.entity == "users" && !accepted {
+    // A grant counts only while its holder is accepted (ruling 59), so a profile
+    // leaving accepted takes its administrator grant with it. The last counting
+    // administrator is not taken: the first-administrator seat never reopens, and the
+    // network would have nobody left to accept, reinstate or appoint anyone.
+    let agents = get_user_agents(resolved_original_action_hash.0.clone())?;
+    let live = crate::grants::live_administrators()?;
+    if !live.is_empty() && live.iter().all(|holder| agents.contains(holder)) {
+      return Err(StatusError::LeavesNoAdministrator.into());
+    }
     revoke_member_grants(&resolved_original_action_hash.0, &new_status.status_type)?;
   }
 

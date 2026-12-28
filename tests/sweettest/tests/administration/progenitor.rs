@@ -325,14 +325,16 @@ async fn the_first_administrator_is_accepted_when_seated() {
     assert!(is_admin(&conductors[1], &bob, &alice).await, "and administers the network");
 }
 
-/// The first-administrator seat on a network with no key opens once. Alice claims it,
-/// then rejects her own profile: nobody counts as an administrator now, and still the
-/// seat is not offered to Bob, and his claim is refused.
+/// The last administrator cannot be rejected or suspended: their grant counts only while
+/// their profile is accepted (ruling 59), so either would leave the network with nobody
+/// to accept, reinstate or appoint anyone, and the first-administrator seat never
+/// reopens. Alice, the only administrator, rejects and suspends her own profile, as
+/// someone might by mistake: both are refused, and she still administers the network.
 ///
-/// **To make this go red:** let `is_there_an_administrator` (or `authority_for`'s
-/// bootstrap) ask `live_administrators()` again: Bob is offered the seat.
+/// **To make this go red:** drop the `LeavesNoAdministrator` check from `write_status`
+/// (`administration/src/status.rs`): her rejection goes through.
 #[tokio::test(flavor = "multi_thread")]
-async fn the_first_administrator_seat_never_reopens() {
+async fn the_last_administrator_cannot_be_rejected_or_suspended() {
     let (conductors, alice, bob) = setup_two_agents_no_progenitor_configured().await;
     let alice_user: Record = conductors[0]
         .call(&alice.zome("users_organizations"), "create_user", sample_user("Alice"))
@@ -340,16 +342,36 @@ async fn the_first_administrator_seat_never_reopens() {
     let _: bool = conductors[0]
         .call(&alice.zome("users_organizations"), "claim_first_administrator", ())
         .await;
-    reject_entity(&conductors[0], &alice, ENTITY_USERS, alice_user.action_address().clone(), "stepping away").await;
-    conductors[1]
-        .call::<_, Record>(&bob.zome("users_organizations"), "create_user", sample_user("Bob"))
+    let entity = alice_user.action_address().clone();
+    let status: Option<Record> = conductors[0]
+        .call(
+            &alice.zome("administration"),
+            "get_latest_status_record_for_entity",
+            serde_json::json!({ "entity": ENTITY_USERS, "entity_original_action_hash": entity }),
+        )
         .await;
-    await_consistency_s(15, [&alice, &bob]).await.unwrap();
+    let status = status.expect("Alice has a status").action_address().clone();
 
-    assert!(!is_admin(&conductors[1], &bob, &alice).await, "a rejected administrator does not count");
-    assert!(!can_claim(&conductors[1], &bob).await, "the seat is not offered again");
-    let refusal = claim_refused(&conductors[1], &bob).await;
-    assert!(refusal.contains("This network already has an administrator"), "{refusal}");
+    for (status_type, suspended_until) in [("rejected", None), ("suspended indefinitely", None::<i64>)] {
+        let refused = conductors[0]
+            .call_fallible::<_, Record>(
+                &alice.zome("administration"),
+                "update_entity_status",
+                serde_json::json!({
+                    "entity": ENTITY_USERS,
+                    "entity_original_action_hash": entity,
+                    "status_original_action_hash": status,
+                    "status_previous_action_hash": status,
+                    "new_status": { "status_type": status_type, "reason": "stepping away", "suspended_until": suspended_until }
+                }),
+            )
+            .await;
+        let text = format!("{:?}", refused.expect_err("the last administrator's profile stays accepted"));
+        assert!(text.contains("This would leave the network with no administrator"), "{status_type}: {text}");
+    }
+    await_consistency_s(15, [&alice, &bob]).await.unwrap();
+    assert_eq!(profile_status(&conductors[1], &bob, &alice).await, "accepted");
+    assert!(is_admin(&conductors[1], &bob, &alice).await, "Alice still administers the network");
 }
 
 /// A claim needs a profile: the administrator seat hangs from the user entry.

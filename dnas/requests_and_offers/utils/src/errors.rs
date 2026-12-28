@@ -163,6 +163,8 @@ pub enum StatusError {
 
   #[error("This organisation is already closed")]
   AlreadyClosed,
+  #[error("This would leave the network with no administrator")]
+  LeavesNoAdministrator,
   #[error("This organisation is not approved yet, so there is nothing to close: withdraw the proposal instead")]
   CloseNotApproved,
   #[error("This organisation is suspended, so it cannot be closed until the suspension is lifted")]

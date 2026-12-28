@@ -1702,6 +1702,7 @@ async fn coordinators_close_their_organisation_and_an_administrator_reopens_it()
 #[tokio::test(flavor = "multi_thread")]
 async fn the_first_administrator_seat_never_reopens() {
     const STATUS_UPDATES_LINK: u8 = 2; // LinkTypes::StatusUpdates in administration_integrity
+    const ENTITY_STATUS_LINK: u8 = 4; // LinkTypes::EntityStatus
     let (conductors, cells, mallory) = setup_agents_and_a_forger(1, false).await;
     let alice = &cells[0];
     let hers: Record = conductors[1]
@@ -1737,9 +1738,24 @@ async fn the_first_administrator_seat_never_reopens() {
     )
     .await
     .expect("validation lets an administrator change a status, her own included");
-    forge_link(&conductors[1], &mallory, root.into(), rejected.into(), administration, STATUS_UPDATES_LINK, vec![])
+    forge_link(&conductors[1], &mallory, root.into(), rejected.clone().into(), administration, STATUS_UPDATES_LINK, vec![])
         .await
-        .expect("and link it as the latest revision");
+        .expect("and link it into the status chain");
+    // Rotate her profile's EntityStatus link to it, as the app does on every change:
+    // readers start from that link.
+    let pointer: Link = conductors[1]
+        .call(
+            &mallory.zome("administration"),
+            "get_entity_status_link",
+            serde_json::json!({ "entity": ENTITY_USERS, "entity_original_action_hash": her_user }),
+        )
+        .await;
+    forge_delete_link(&conductors[1], &mallory, pointer.create_link_hash)
+        .await
+        .expect("her old status pointer goes");
+    forge_link(&conductors[1], &mallory, her_user.clone().into(), rejected.into(), administration, ENTITY_STATUS_LINK, vec![])
+        .await
+        .expect("and points at the rejection");
 
     conductors[0]
         .call::<_, Record>(&alice.zome("users_organizations"), "create_user", sample_user("Alice"))

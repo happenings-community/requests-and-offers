@@ -54,7 +54,8 @@ async fn two_members() -> (SweetConductorBatch, SweetCell, SweetCell, ActionHash
         .call::<_, Record>(&bob.zome("users_organizations"), "create_user", sample_user("Bob"))
         .await;
     await_consistency_s(15, [&alice, &bob]).await.unwrap();
-    for (i, cell) in [(0, &alice), (1, &bob)] {
+    // Alice, the progenitor, was accepted when seated; she accepts Bob.
+    for (i, cell) in [(1, &bob)] {
         let links: Vec<Link> = conductors[i]
             .call(&cell.zome("users_organizations"), "get_agent_user", cell.agent_pubkey().clone())
             .await;

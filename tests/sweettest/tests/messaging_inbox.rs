@@ -168,7 +168,6 @@ async fn two_accepted_members() -> (SweetConductorBatch, SweetCell, SweetCell, A
 
     let alice_user = user_hash_of(&conductors[0], &alice).await;
     let bob_user = user_hash_of(&conductors[1], &bob).await;
-    accept_entity(&conductors[0], &alice, ENTITY_USERS, alice_user.clone()).await;
     accept_entity(&conductors[0], &alice, ENTITY_USERS, bob_user.clone()).await;
     await_consistency_s(15, [&alice, &bob]).await.unwrap();
 
@@ -320,9 +319,7 @@ async fn a_third_member_cannot_read_the_message() {
     // Alice is the progenitor here, so she is the admin who can accept members. With
     // the plain three-agent setup nobody holds the progenitor key and acceptance fails
     // with Unauthorized, which is what the first attempt at this test did.
-    let alice_user = user_hash_of(&conductors[0], &alice).await;
     let bob_user = user_hash_of(&conductors[1], &bob).await;
-    accept_entity(&conductors[0], &alice, ENTITY_USERS, alice_user).await;
     accept_entity(&conductors[0], &alice, ENTITY_USERS, bob_user.clone()).await;
     await_consistency_s(30, [&alice, &bob, &carol]).await.unwrap();
 
@@ -422,9 +419,7 @@ async fn a_message_arrives_with_the_sender_offline() {
     }
     await_consistency_s(30, [&alice, &bob, &carol]).await.unwrap();
 
-    let alice_user = user_hash_of(&conductors[0], &alice).await;
     let bob_user = user_hash_of(&conductors[1], &bob).await;
-    accept_entity(&conductors[0], &alice, ENTITY_USERS, alice_user).await;
     accept_entity(&conductors[0], &alice, ENTITY_USERS, bob_user.clone()).await;
     await_consistency_s(30, [&alice, &bob, &carol]).await.unwrap();
 
@@ -550,7 +545,6 @@ async fn an_unaccepted_sender_is_refused() {
     await_consistency_s(15, [&alice, &bob]).await.unwrap();
 
     let alice_user = user_hash_of(&conductors[0], &alice).await;
-    accept_entity(&conductors[0], &alice, ENTITY_USERS, alice_user.clone()).await;
     await_consistency_s(15, [&alice, &bob]).await.unwrap();
 
     // Bob, still pending, tries to write to Alice.
@@ -599,10 +593,8 @@ async fn only_an_administrator_may_write_to_a_member_who_is_not_accepted() {
 
     // Alice and Bob accepted; Carol left pending. Alice is the progenitor, so
     // `create_user` made her the network administrator.
-    let alice_user = user_hash_of(&conductors[0], &alice).await;
     let bob_user = user_hash_of(&conductors[1], &bob).await;
     let carol_user = user_hash_of(&conductors[2], &carol).await;
-    accept_entity(&conductors[0], &alice, ENTITY_USERS, alice_user).await;
     accept_entity(&conductors[0], &alice, ENTITY_USERS, bob_user).await;
     await_consistency_s(30, [&alice, &bob, &carol]).await.unwrap();
 
@@ -679,10 +671,9 @@ async fn a_reader_who_is_not_accepted_hears_only_from_administrators() {
     }
     await_consistency_s(30, [&alice, &bob, &carol]).await.unwrap();
 
-    let alice_user = user_hash_of(&conductors[0], &alice).await;
     let bob_user = user_hash_of(&conductors[1], &bob).await;
     let carol_user = user_hash_of(&conductors[2], &carol).await;
-    for user in [alice_user, bob_user, carol_user.clone()] {
+    for user in [bob_user, carol_user.clone()] {
         accept_entity(&conductors[0], &alice, ENTITY_USERS, user).await;
     }
     await_consistency_s(30, [&alice, &bob, &carol]).await.unwrap();

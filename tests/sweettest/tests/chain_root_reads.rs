@@ -33,7 +33,6 @@ async fn alice_ready() -> (SweetConductorBatch, SweetCell, SweetCell, ActionHash
         .call(&alice.zome("users_organizations"), "get_agent_user", alice.agent_pubkey().clone())
         .await;
     let alice_user_hash = alice_links[0].target.clone().into_action_hash().unwrap();
-    accept_entity(&conductors[0], &alice, ENTITY_USERS, alice_user_hash.clone()).await;
     await_consistency_s(15, [&alice, &bob]).await.unwrap();
 
     let st_record: Record = conductors[0]

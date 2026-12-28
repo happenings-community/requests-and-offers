@@ -41,7 +41,7 @@ async fn everyone_accepted(conductors: &SweetConductorBatch, cells: &[&SweetCell
     for (i, cell) in cells.iter().enumerate() {
         users.push(user_of(&conductors[i], cell).await);
     }
-    for user in &users {
+    for user in &users[1..] {
         accept_entity(&conductors[0], cells[0], ENTITY_USERS, user.clone()).await;
     }
     await_consistency_s(15, cells.iter().copied()).await.unwrap();

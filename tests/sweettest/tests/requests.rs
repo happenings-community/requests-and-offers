@@ -24,7 +24,6 @@ async fn basic_request_crud_operations() {
         .call(&alice.zome("users_organizations"), "get_agent_user", alice.agent_pubkey().clone())
         .await;
     let alice_user_hash = alice_links[0].target.clone().into_action_hash().unwrap();
-    accept_entity(&conductors[0], &alice, ENTITY_USERS, alice_user_hash.clone()).await;
 
     await_consistency_s(15, [&alice, &bob]).await.unwrap();
 
@@ -128,11 +127,6 @@ async fn request_archive_remove_and_restore() {
     await_consistency_s(15, [&alice, &bob]).await.unwrap();
 
     // Accept Alice's user profile so she can create requests.
-    let alice_links: Vec<Link> = conductors[0]
-        .call(&alice.zome("users_organizations"), "get_agent_user", alice.agent_pubkey().clone())
-        .await;
-    let alice_user_hash = alice_links[0].target.clone().into_action_hash().unwrap();
-    accept_entity(&conductors[0], &alice, ENTITY_USERS, alice_user_hash).await;
 
     await_consistency_s(15, [&alice, &bob]).await.unwrap();
 
@@ -263,7 +257,6 @@ async fn request_archived_through_an_edited_revision_reads_archived_from_the_roo
         .call(&alice.zome("users_organizations"), "get_agent_user", alice.agent_pubkey().clone())
         .await;
     let alice_user_hash = alice_links[0].target.clone().into_action_hash().unwrap();
-    accept_entity(&conductors[0], &alice, ENTITY_USERS, alice_user_hash.clone()).await;
     await_consistency_s(15, [&alice, &bob]).await.unwrap();
 
     let st_record: Record = conductors[0]

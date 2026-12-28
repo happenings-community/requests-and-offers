@@ -129,17 +129,12 @@ async fn organization_membership_management() {
 
     await_consistency_s(15, [&alice, &bob]).await.unwrap();
 
-    let alice_links: Vec<Link> = conductors[0]
-        .call(&alice.zome("users_organizations"), "get_agent_user", alice.agent_pubkey().clone())
-        .await;
     let bob_links: Vec<Link> = conductors[1]
         .call(&bob.zome("users_organizations"), "get_agent_user", bob.agent_pubkey().clone())
         .await;
-    let alice_user_hash = alice_links[0].target.clone().into_action_hash().unwrap();
     let bob_user_hash = bob_links[0].target.clone().into_action_hash().unwrap();
 
     // Accept Alice and Bob's user profiles so they can be org members.
-    accept_entity(&conductors[0], &alice, ENTITY_USERS, alice_user_hash.clone()).await;
     accept_entity(&conductors[0], &alice, ENTITY_USERS, bob_user_hash.clone()).await;
 
     // Alice creates organization.
@@ -217,16 +212,11 @@ async fn organization_tolerates_a_revision_handed_back_as_original() {
         .await;
     await_consistency_s(15, [&alice, &bob]).await.unwrap();
 
-    let alice_links: Vec<Link> = conductors[0]
-        .call(&alice.zome("users_organizations"), "get_agent_user", alice.agent_pubkey().clone())
-        .await;
-    let alice_user_hash = alice_links[0].target.clone().into_action_hash().unwrap();
     let bob_links: Vec<Link> = conductors[1]
         .call(&bob.zome("users_organizations"), "get_agent_user", bob.agent_pubkey().clone())
         .await;
     let bob_user_hash = bob_links[0].target.clone().into_action_hash().unwrap();
 
-    accept_entity(&conductors[0], &alice, ENTITY_USERS, alice_user_hash.clone()).await;
     accept_entity(&conductors[0], &alice, ENTITY_USERS, bob_user_hash.clone()).await;
 
     let org_record: Record = conductors[0]

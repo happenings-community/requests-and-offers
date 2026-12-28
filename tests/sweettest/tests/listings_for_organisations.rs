@@ -196,7 +196,7 @@ async fn world() -> World {
     for (i, cell) in all.iter().enumerate() {
         users.push(user_of(&conductors[i], cell).await);
     }
-    for user in &users {
+    for user in &users[1..] {
         accept_entity(&conductors[0], &alice, ENTITY_USERS, user.clone()).await;
     }
     await_consistency_s(30, all).await.unwrap();

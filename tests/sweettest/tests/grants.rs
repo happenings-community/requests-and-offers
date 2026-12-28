@@ -45,7 +45,8 @@ async fn everyone_accepted(conductors: &SweetConductorBatch, cells: &[&SweetCell
     for (i, cell) in cells.iter().enumerate() {
         users.push(user_of(&conductors[i], cell).await);
     }
-    for user in &users {
+    // The first, the administrator, was accepted when seated.
+    for user in &users[1..] {
         accept_entity(&conductors[0], cells[0], ENTITY_USERS, user.clone()).await;
     }
     await_consistency_s(15, cells.iter().copied()).await.unwrap();
@@ -1701,6 +1702,79 @@ async fn coordinators_close_their_organisation_and_an_administrator_reopens_it()
     accept_entity(&conductors[0], alice, ENTITY_ORGANIZATIONS, bobs.clone()).await;
     await_consistency_s(15, [alice, bob, &mallory]).await.unwrap();
     assert_eq!(status_type(&organisation_status(&conductors[1], bob, &bobs).await), "accepted", "an administrator reopens it");
+}
+
+/// The first-administrator seat on a network with no key opens once, and stays shut
+/// even when no administrator counts. The app cannot get there, since the last
+/// administrator cannot be rejected or suspended, but a modified client can: Mallory,
+/// the first administrator, writes a rejection of her own profile past the app, which
+/// validation allows because she holds ChangeStatus. Nobody counts as an
+/// administrator now, and still Alice is not offered the seat, and her claim is refused.
+///
+/// **To make this go red:** let `is_there_an_administrator` (or `authority_for`'s
+/// bootstrap) ask `live_administrators()` again: Alice is offered the seat.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_first_administrator_seat_never_reopens() {
+    const STATUS_UPDATES_LINK: u8 = 2; // LinkTypes::StatusUpdates in administration_integrity
+    let (conductors, cells, mallory) = setup_agents_and_a_forger(1, false).await;
+    let alice = &cells[0];
+    let hers: Record = conductors[1]
+        .call(&mallory.zome("users_organizations"), "create_user", sample_user("Mallory"))
+        .await;
+    let her_user = hers.action_address().clone();
+    let _: bool = conductors[1]
+        .call(&mallory.zome("users_organizations"), "claim_first_administrator", ())
+        .await;
+    let administration = zome_index(&conductors[1], &mallory, "administration_integrity").await;
+    let her_admin = admin_grant_of(&conductors[1], &mallory, mallory.agent_pubkey())
+        .await
+        .expect("Mallory administers the network, accepted when seated");
+
+    // Past the app: a rejection of her own profile, and the link that makes it the latest.
+    let current = status_of(&conductors[1], &mallory, &her_user).await;
+    // Pending, then accepted when she was seated: the accepted revision's original is the root.
+    let root = match &current.action().data {
+        ActionData::Update(update) => update.original_action_address.clone(),
+        _ => current.action_address().clone(),
+    };
+    let rejected = forge_update(
+        &conductors[1],
+        &mallory,
+        current.action_address(),
+        Status {
+            status_type: "rejected".to_string(),
+            reason: Some("stepping away".to_string()),
+            suspended_until: None,
+            grant: Some(her_admin),
+            entity: Some(her_user.clone()),
+        },
+    )
+    .await
+    .expect("validation lets an administrator change a status, her own included");
+    forge_link(&conductors[1], &mallory, root.into(), rejected.into(), administration, STATUS_UPDATES_LINK, vec![])
+        .await
+        .expect("and link it as the latest revision");
+
+    conductors[0]
+        .call::<_, Record>(&alice.zome("users_organizations"), "create_user", sample_user("Alice"))
+        .await;
+    await_consistency_s(15, [alice, &mallory]).await.unwrap();
+
+    assert!(
+        admin_grant_of(&conductors[0], alice, mallory.agent_pubkey()).await.is_none(),
+        "a rejected administrator does not count"
+    );
+    let open: bool = conductors[0]
+        .call(&alice.zome("users_organizations"), "can_claim_first_administrator", ())
+        .await;
+    assert!(!open, "the seat is not offered again");
+    let claim = reason(
+        conductors[0]
+            .call_fallible::<_, bool>(&alice.zome("users_organizations"), "claim_first_administrator", ())
+            .await
+            .map(|_| ActionHash::from_raw_36(vec![0; 36])),
+    );
+    refused(&claim, "This network already has an administrator", "claiming the seat after it was taken");
 }
 
 /// A suspended person's grants do not count, and reinstatement restores them with

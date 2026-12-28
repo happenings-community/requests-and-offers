@@ -252,6 +252,20 @@ pub async fn accept_entity(
 
     let status_record =
         status_record.unwrap_or_else(|| panic!("No status record found for entity {entity}"));
+    // Tests act as the app does: it offers Accept only for what is not accepted, and the
+    // first administrator is accepted when seated, so nobody accepts their own profile.
+    // Accepting what is already accepted proves nothing and hides a broken real path.
+    let current = status_record
+        .entry()
+        .to_app_option::<super::mirrors::Status>()
+        .ok()
+        .flatten()
+        .map(|status| status.status_type);
+    assert_ne!(
+        current.as_deref(),
+        Some("accepted"),
+        "{entity} {entity_hash} is already accepted: the app offers no Accept here, so a test must not do it"
+    );
     let status_hash = status_record.signed_action.hashed.hash.clone();
 
     let _: Record = admin_conductor

@@ -294,7 +294,7 @@ async fn two_admins_and_a_member() -> (
     let bob_user = user_hash_of(&conductors[1], &bob).await;
     let carol_user = user_hash_of(&conductors[2], &carol).await;
 
-    for user in [&alice_user, &bob_user, &carol_user] {
+    for user in [&bob_user, &carol_user] {
         accept_entity(&conductors[0], &alice, ENTITY_USERS, user.clone()).await;
     }
     await_consistency_s(15, [&alice, &bob, &carol])
@@ -550,10 +550,9 @@ async fn a_holder_may_reply_to_an_opener_who_is_no_longer_accepted() {
 
     // All three accepted; Alice is the progenitor, so `create_user` made her the
     // network administrator, and Bob is an ordinary member.
-    let alice_user = user_hash_of(&conductors[0], &alice).await;
     let bob_user = user_hash_of(&conductors[1], &bob).await;
     let carol_user = user_hash_of(&conductors[2], &carol).await;
-    for user in [&alice_user, &bob_user, &carol_user] {
+    for user in [&bob_user, &carol_user] {
         accept_entity(&conductors[0], &alice, ENTITY_USERS, user.clone()).await;
     }
     await_consistency_s(15, [&alice, &bob, &carol])
@@ -1027,7 +1026,7 @@ async fn the_role_calls_refuse_a_non_holder_and_the_roles_that_are_not_built_yet
 
     let alice_user = user_hash_of(&conductors[0], &alice).await;
     let bob_user = user_hash_of(&conductors[1], &bob).await;
-    for user in [&alice_user, &bob_user] {
+    for user in [&bob_user] {
         accept_entity(&conductors[0], &alice, ENTITY_USERS, user.clone()).await;
     }
     await_consistency_s(15, [&alice, &bob]).await.unwrap();
@@ -1432,7 +1431,7 @@ async fn a_roster_emptied_by_a_member_still_reaches_the_administrators() {
             .await;
     }
     await_consistency_s(15, [alice, &mallory]).await.unwrap();
-    for (i, cell) in [(0usize, alice), (1, &mallory)] {
+    for (i, cell) in [(1usize, &mallory)] {
         let user = user_hash_of(&conductors[i], cell).await;
         accept_entity(&conductors[0], alice, ENTITY_USERS, user).await;
     }
@@ -1529,7 +1528,7 @@ async fn a_member_put_on_the_roster_by_a_modified_client_is_sent_no_case() {
     for (i, cell) in everyone.iter().enumerate() {
         users.push(user_hash_of(&conductors[i], cell).await);
     }
-    for user in &users {
+    for user in &users[1..] {
         accept_entity(&conductors[0], alice, ENTITY_USERS, user.clone()).await;
     }
     await_consistency_s(15, everyone).await.unwrap();

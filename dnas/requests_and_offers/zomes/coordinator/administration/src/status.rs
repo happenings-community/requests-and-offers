@@ -371,8 +371,11 @@ pub fn close_organization(organization: ActionHash) -> ExternResult<Record> {
   let status: Option<Status> = current.entry().to_app_option().ok().flatten();
   // Asked before the grant: an organisation that is not accepted counts nobody's grants
   // (ruling 59), so the grant check alone would answer "unauthorised" for a closed one.
-  if status.map(|s| s.status_type) != Some("accepted".to_string()) {
-    return Err(StatusError::CloseNotAccepted.into());
+  match status.map(|s| s.status_type).as_deref() {
+    Some("accepted") => {}
+    Some("archived") => return Err(StatusError::AlreadyClosed.into()),
+    Some(suspended) if suspended.starts_with("suspended") => return Err(StatusError::CloseWhileSuspended.into()),
+    _ => return Err(StatusError::CloseNotApproved.into()),
   }
   let authority = require(Ability::Dissolve, Some(root.0.clone()))?;
   write_status(

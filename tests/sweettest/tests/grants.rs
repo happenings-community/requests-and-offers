@@ -1666,7 +1666,7 @@ async fn coordinators_close_their_organisation_and_an_administrator_reopens_it()
             .await
             .map(|r| r.action_address().clone()),
     );
-    refused(&again, "Only an accepted organisation can be closed", "closing a closed organisation");
+    refused(&again, "This organisation is already closed", "closing a closed organisation");
 
     // Alice suspends Mallory's; Mallory cannot close it to bury the suspension.
     let hers_status = organisation_status(&conductors[0], alice, &hers).await;
@@ -1687,6 +1687,13 @@ async fn coordinators_close_their_organisation_and_an_administrator_reopens_it()
     await_consistency_s(15, [alice, bob, &mallory]).await.unwrap();
     let suspended = organisation_status(&conductors[2], &mallory, &hers).await;
     assert_eq!(status_type(&suspended), "suspended indefinitely");
+    let by_the_app = reason(
+        conductors[2]
+            .call_fallible::<_, Record>(&mallory.zome("administration"), "close_organization", hers.clone())
+            .await
+            .map(|r| r.action_address().clone()),
+    );
+    refused(&by_the_app, "This organisation is suspended", "closing a suspended organisation through the app");
     let buried = forge_update(&conductors[2], &mallory, suspended.action_address(), archived(&suspended, &her_dissolve)).await;
     refused(&buried, "a status change is a role act", "a coordinator archiving her suspended organisation");
 

@@ -161,8 +161,12 @@ pub enum StatusError {
   #[error("Invalid status change")]
   InvalidStatusChange,
 
-  #[error("Only an accepted organisation can be closed")]
-  CloseNotAccepted,
+  #[error("This organisation is already closed")]
+  AlreadyClosed,
+  #[error("This organisation is not approved yet, so there is nothing to close: withdraw the proposal instead")]
+  CloseNotApproved,
+  #[error("This organisation is suspended, so it cannot be closed until the suspension is lifted")]
+  CloseWhileSuspended,
 
   #[error("Duration in days not provided")]
   DurationInDaysNotProvided,

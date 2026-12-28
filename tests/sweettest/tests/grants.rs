@@ -1509,7 +1509,7 @@ async fn approval_makes_the_creator_coordinator_once() {
 }
 
 /// Only its creator withdraws an organisation, and only while it is a proposal; once
-/// approved, it is never deleted (ruling 32). Closing it by status comes in step 4.
+/// approved, it is never deleted (ruling 32): its coordinators close it instead.
 ///
 /// Bob proposes an organisation. Mallory, a member, and Alice, the administrator,
 /// are each refused; Bob withdraws it himself. He proposes a second and Alice
@@ -1691,6 +1691,152 @@ async fn coordinators_close_their_organisation_and_an_administrator_reopens_it()
     accept_entity(&conductors[0], alice, ENTITY_ORGANIZATIONS, bobs.clone()).await;
     await_consistency_s(15, [alice, bob, &mallory]).await.unwrap();
     assert_eq!(status_type(&organisation_status(&conductors[1], bob, &bobs).await), "accepted", "an administrator reopens it");
+}
+
+/// A suspended person's grants do not count, and reinstatement restores them with
+/// nothing re-issued (ruling 59). Bob coordinates his organisation; Alice suspends
+/// him: his coordinator grant no longer counts, and his edit of the organisation and
+/// his invitation into it are refused. Alice lifts the suspension: the same grant
+/// counts again, and his edit goes through.
+///
+/// **To make this go red:** drop the holder check from `counting`
+/// (`administration/src/grants.rs`): Bob's grant still counts while he is suspended.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_suspended_coordinator_cannot_act_and_reinstatement_restores_them() {
+    let (conductors, cells, mallory) = setup_agents_and_a_forger(2, true).await;
+    let (alice, bob) = (&cells[0], &cells[1]);
+    let users = everyone_accepted(&conductors, &[alice, bob, &mallory]).await;
+    let org: Record = conductors[1]
+        .call(&bob.zome("users_organizations"), "create_organization", sample_organization("Bob's"))
+        .await;
+    let org = org.action_address().clone();
+    await_consistency_s(15, [alice, bob, &mallory]).await.unwrap();
+    accept_entity(&conductors[0], alice, ENTITY_ORGANIZATIONS, org.clone()).await;
+    await_consistency_s(15, [alice, bob, &mallory]).await.unwrap();
+    let his = grant_over(&conductors[1], bob, bob.agent_pubkey(), "ManageOrganisation", &org)
+        .await
+        .expect("Bob coordinates his organisation");
+
+    let status = status_of(&conductors[0], alice, &users[1]).await;
+    let _: Record = conductors[0]
+        .call(
+            &alice.zome("administration"),
+            "suspend_entity_indefinitely",
+            SuspendEntityIndefinitelyInput {
+                entity: ENTITY_USERS.to_string(),
+                entity_original_action_hash: users[1].clone(),
+                status_original_action_hash: status.action_address().clone(),
+                status_previous_action_hash: status.action_address().clone(),
+                reason: "Under review".to_string(),
+            },
+        )
+        .await;
+    await_consistency_s(15, [alice, bob, &mallory]).await.unwrap();
+    assert!(
+        grant_over(&conductors[1], bob, bob.agent_pubkey(), "ManageOrganisation", &org).await.is_none(),
+        "a suspended coordinator's grant does not count"
+    );
+    let edit = |description: &str| {
+        serde_json::json!({
+            "original_action_hash": org,
+            "previous_action_hash": org,
+            "updated_organization": sample_organization_described("Bob's", description),
+        })
+    };
+    let edited = conductors[1]
+        .call_fallible::<_, Record>(&bob.zome("users_organizations"), "update_organization", edit("while suspended"))
+        .await;
+    assert!(edited.is_err(), "a suspended coordinator's edit is refused");
+    let invited = conductors[1]
+        .call_fallible::<_, ActionHash>(&bob.zome("users_organizations"), "invite_member_to_organization", pair(&org, &users[2]))
+        .await;
+    assert!(invited.is_err(), "and so is his invitation");
+
+    let suspended = status_of(&conductors[0], alice, &users[1]).await;
+    let _: Record = conductors[0]
+        .call(
+            &alice.zome("administration"),
+            "unsuspend_entity",
+            UnsuspendEntityInput {
+                entity: ENTITY_USERS.to_string(),
+                entity_original_action_hash: users[1].clone(),
+                status_original_action_hash: suspended.action_address().clone(),
+                status_previous_action_hash: suspended.action_address().clone(),
+            },
+        )
+        .await;
+    await_consistency_s(15, [alice, bob, &mallory]).await.unwrap();
+    assert_eq!(
+        grant_over(&conductors[1], bob, bob.agent_pubkey(), "ManageOrganisation", &org).await,
+        Some(his),
+        "reinstated, the same grant counts again: nothing was re-issued"
+    );
+    let _: Record = conductors[1]
+        .call(&bob.zome("users_organizations"), "update_organization", edit("reinstated"))
+        .await;
+}
+
+/// A closed organisation's coordinators cannot act for it; administrators and stewards
+/// can, and reopening it restores its coordinators (rulings 59, 60). Bob closes his
+/// organisation: his grant for it no longer counts and his edit is refused; Alice, an
+/// administrator, edits it; Alice reopens it and Bob's grant counts again.
+///
+/// **To make this go red:** drop the organisation check from `counting`: Bob's grant
+/// still counts while his organisation is closed.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_closed_organisations_coordinators_cannot_act_and_an_administrator_can() {
+    let (conductors, cells, mallory) = setup_agents_and_a_forger(2, true).await;
+    let (alice, bob) = (&cells[0], &cells[1]);
+    everyone_accepted(&conductors, &[alice, bob, &mallory]).await;
+    let created: Record = conductors[1]
+        .call(&bob.zome("users_organizations"), "create_organization", sample_organization("Bob's"))
+        .await;
+    let org = created.action_address().clone();
+    await_consistency_s(15, [alice, bob, &mallory]).await.unwrap();
+    accept_entity(&conductors[0], alice, ENTITY_ORGANIZATIONS, org.clone()).await;
+    await_consistency_s(15, [alice, bob, &mallory]).await.unwrap();
+    let his = grant_over(&conductors[1], bob, bob.agent_pubkey(), "ManageOrganisation", &org)
+        .await
+        .expect("Bob coordinates his organisation");
+
+    let _: Record = conductors[1]
+        .call(&bob.zome("administration"), "close_organization", org.clone())
+        .await;
+    await_consistency_s(15, [alice, bob, &mallory]).await.unwrap();
+    assert!(
+        grant_over(&conductors[1], bob, bob.agent_pubkey(), "ManageOrganisation", &org).await.is_none(),
+        "a closed organisation's coordinator grant does not count"
+    );
+    let latest: Option<Record> = conductors[0]
+        .call(&alice.zome("users_organizations"), "get_latest_organization_record", org.clone())
+        .await;
+    let latest = latest.expect("the organisation stays readable").action_address().clone();
+    let edit = |previous: &ActionHash, description: &str| {
+        serde_json::json!({
+            "original_action_hash": org,
+            "previous_action_hash": previous,
+            "updated_organization": sample_organization_described("Bob's", description),
+        })
+    };
+    let by_bob = conductors[1]
+        .call_fallible::<_, Record>(&bob.zome("users_organizations"), "update_organization", edit(&latest, "Bob, closed"))
+        .await;
+    assert!(by_bob.is_err(), "its coordinator cannot edit a closed organisation");
+    let by_alice: Record = conductors[0]
+        .call(&alice.zome("users_organizations"), "update_organization", edit(&latest, "Alice, while closed"))
+        .await;
+    await_consistency_s(15, [alice, bob, &mallory]).await.unwrap();
+
+    accept_entity(&conductors[0], alice, ENTITY_ORGANIZATIONS, org.clone()).await;
+    await_consistency_s(15, [alice, bob, &mallory]).await.unwrap();
+    assert_eq!(
+        grant_over(&conductors[1], bob, bob.agent_pubkey(), "ManageOrganisation", &org).await,
+        Some(his),
+        "reopened, its coordinator's grant counts again"
+    );
+    let _: Record = conductors[1]
+        .call(&bob.zome("users_organizations"), "update_organization", edit(by_alice.action_address(), "Bob, reopened"))
+        .await;
 }
 
 /// The User entry's fields, for a profile update written past the app.

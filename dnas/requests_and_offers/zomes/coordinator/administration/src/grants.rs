@@ -20,7 +20,7 @@ use utils::{
     grant_covers, grant_tag, Ability, Authority, CanInput, GrantBody,
     RevokeRolesOfInput, Role, RoleGrant, RoleRevocation,
   },
-  DnaProperties,
+  DnaProperties, EntityActionHash, OriginalActionHash,
 };
 
 fn my_pubkey() -> ExternResult<AgentPubKey> {
@@ -194,7 +194,9 @@ pub fn live_administrators() -> ExternResult<HashSet<AgentPubKey>> {
     // valid but confers nothing, so it must not count here either, where
     // messaging addresses administrators' mail and the last-administrator guard
     // counts them.
-    if !is_revoked(&hash)? && crate::invitations::accepted_in_time(&hash, &grant)? {
+    // And only while they are accepted (ruling 59): a suspended administrator is
+    // not addressed, not counted by the last-administrator guard, and acts on nothing.
+    if !is_revoked(&hash)? && crate::invitations::accepted_in_time(&hash, &grant)? && holder_accepted(&grant.holder)? {
       holders.insert(grant.holder);
     }
   }
@@ -222,13 +224,32 @@ pub fn get_live_administrator_agents(_: ()) -> ExternResult<Vec<AgentPubKey>> {
   Ok(agents)
 }
 
-/// Whether any agent holds a live network administrator grant.
-/// `can_claim_first_administrator` and `claim_first_administrator` ask this
-/// before offering the first user the root on a network with no progenitor key,
-/// so it and [`authority_for`] cannot disagree.
+/// Whether this network has ever had an administrator: any network admin grant ever
+/// written, revoked or not, counted now or not. `can_claim_first_administrator`,
+/// `claim_first_administrator` and [`authority_for`]'s bootstrap ask this, so the
+/// first-administrator seat on a network with no progenitor key opens once and never
+/// again: suspending or revoking every administrator does not reopen it.
+pub fn ever_had_an_administrator() -> ExternResult<bool> {
+  for link in links_from(
+    Path::from(format!("grants.{}", Role::Admin)).path_entry_hash()?,
+    LinkTypes::AllGrants,
+  )? {
+    let Some(hash) = link.target.into_action_hash() else {
+      continue;
+    };
+    if let Some(grant) = fetch_grant(&hash)? {
+      if grant.parsed_role() == Ok(Role::Admin) && grant.scope.is_none() {
+        return Ok(true);
+      }
+    }
+  }
+  Ok(false)
+}
+
+/// See [`ever_had_an_administrator`].
 #[hdk_extern]
 pub fn is_there_an_administrator(_: ()) -> ExternResult<bool> {
-  Ok(!live_administrators()?.is_empty())
+  ever_had_an_administrator()
 }
 
 /// Refuses an act that would leave the network with no administrator.
@@ -242,6 +263,83 @@ pub fn refuse_to_leave_no_administrator(leaving: &[AgentPubKey]) -> ExternResult
     return Err(AdministrationError::LastAdmin.into());
   }
   Ok(())
+}
+
+/// Leaves out the grants that do not count now (rulings 59, 60): every grant of a
+/// holder who is not accepted, and a grant scoped to an organisation while the
+/// organisation is not accepted. Nothing is revoked, so reinstating the holder, or
+/// reopening the organisation, restores the grants as they were. Asked only where
+/// power is decided ([`can_local`], [`can_local_strict`], [`live_administrators`]);
+/// the readers that say what someone holds (revoking, the roles shown in the
+/// interface) see every grant.
+pub fn counting(
+  agent: &AgentPubKey,
+  grants: Vec<(ActionHash, RoleGrant)>,
+) -> ExternResult<Vec<(ActionHash, RoleGrant)>> {
+  if grants.is_empty() || !holder_accepted(agent)? {
+    return Ok(Vec::new());
+  }
+  let mut organisations: std::collections::HashMap<ActionHash, bool> = std::collections::HashMap::new();
+  let mut kept = Vec::with_capacity(grants.len());
+  for (hash, grant) in grants {
+    let counts = match &grant.scope {
+      None => true,
+      Some(organisation) => match organisations.get(organisation) {
+        Some(accepted) => *accepted,
+        None => {
+          let accepted = entity_accepted("organizations", organisation)?;
+          organisations.insert(organisation.clone(), accepted);
+          accepted
+        }
+      },
+    };
+    if counts {
+      kept.push((hash, grant));
+    }
+  }
+  Ok(kept)
+}
+
+/// Whether an agent's profile is accepted. Their profile is the oldest their key
+/// links to, so a second profile, accepted while the first is suspended, does not
+/// make their grants count again.
+pub fn holder_accepted(agent: &AgentPubKey) -> ExternResult<bool> {
+  let mut links = crate::external_calls::get_agent_user(agent.clone())?;
+  links.sort_by_key(|link| link.timestamp);
+  let Some(user) = links.first().and_then(|link| link.target.clone().into_action_hash()) else {
+    return Ok(false);
+  };
+  entity_accepted("users", &user)
+}
+
+/// Whether an entity's latest status is accepted. A temporary suspension whose end
+/// has passed counts as accepted even before anyone writes the status again.
+pub fn entity_accepted(entity: &str, hash: &ActionHash) -> ExternResult<bool> {
+  let record = crate::status::get_latest_status_record_for_entity(EntityActionHash {
+    entity: entity.to_string(),
+    entity_original_action_hash: OriginalActionHash(hash.clone()),
+  })?;
+  let Some(status) = record.and_then(|r| r.entry().to_app_option::<status::Status>().ok().flatten()) else {
+    return Ok(false);
+  };
+  Ok(match status.status_type.as_str() {
+    "accepted" => true,
+    "suspended temporarily" => match status.suspended_until {
+      Some(until) => until <= sys_time()?,
+      None => false,
+    },
+    _ => false,
+  })
+}
+
+/// Whether the agent holds a live grant that covers an ability in a scope, whether
+/// or not it counts now. For deciding whether a grant needs writing at all.
+pub fn holds_strict(
+  agent: &AgentPubKey,
+  ability: &Ability,
+  scope: &Option<ActionHash>,
+) -> ExternResult<Option<ActionHash>> {
+  Ok(covering(live_grants_of(agent)?, ability, scope))
 }
 
 /// The first of these grants that covers an ability in a scope.
@@ -265,7 +363,7 @@ pub fn can_local(
   ability: &Ability,
   scope: &Option<ActionHash>,
 ) -> ExternResult<Option<ActionHash>> {
-  Ok(covering(held_grants_of(agent)?, ability, scope))
+  Ok(covering(counting(agent, held_grants_of(agent)?)?, ability, scope))
 }
 
 /// As [`can_local`], failing with `RecordNotFound` if any unrevoked grant
@@ -279,7 +377,7 @@ pub fn can_local_strict(
   ability: &Ability,
   scope: &Option<ActionHash>,
 ) -> ExternResult<Option<ActionHash>> {
-  Ok(covering(live_grants_of(agent)?, ability, scope))
+  Ok(covering(counting(agent, live_grants_of(agent)?)?, ability, scope))
 }
 
 /// The agent's grant that covers an ability in a scope, or none.
@@ -306,7 +404,7 @@ pub fn authority_for(role: Role, scope: &Option<ActionHash>, holder: &AgentPubKe
   }
   if role == Role::Admin {
     let progenitor_configured = DnaProperties::get_progenitor_pubkey()?.is_some();
-    let bootstrap = !progenitor_configured && live_administrators()?.is_empty();
+    let bootstrap = !progenitor_configured && !ever_had_an_administrator()?;
     if utils::check_if_progenitor()? || bootstrap {
       let body = GrantBody {
         role: role.to_string(),

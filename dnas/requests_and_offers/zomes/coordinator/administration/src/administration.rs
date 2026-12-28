@@ -3,11 +3,11 @@ use hdk::prelude::*;
 use utils::{
   errors::{AdministrationError, CommonError},
   grants::{grant_tag, Ability, Authority, Role},
-  EntityActionHash, EntityActionHashAgents, EntityAgent,
+  EntityActionHash, EntityActionHashAgents, EntityAgent, OriginalActionHash, PreviousActionHash,
 };
 
 use crate::grants::{
-  authority_for, can_local, can_local_strict, refuse_to_leave_no_administrator, require,
+  authority_for, can_local, holds_strict, refuse_to_leave_no_administrator, require,
   revoke_all, write_grant,
 };
 
@@ -46,7 +46,9 @@ pub fn add_administrator(input: EntityActionHashAgents) -> ExternResult<bool> {
   let path = Path::from(format!("{}.administrators", input.entity));
   let mut first_grant = None;
   for agent_pubkey in input.agent_pubkeys.clone() {
-    if can_local_strict(&agent_pubkey, &Ability::Administer, &None)?.is_some() {
+    // Whether a grant exists, counting now or not: a suspended administrator is not
+    // given a second root grant.
+    if holds_strict(&agent_pubkey, &Ability::Administer, &None)?.is_some() {
       continue;
     }
     // Only the first administrators are written here, on the progenitor's root.
@@ -72,7 +74,7 @@ pub fn add_administrator(input: EntityActionHashAgents) -> ExternResult<bool> {
     entity_original_action_hash: input.entity_original_action_hash.clone(),
     entity: input.entity.clone(),
   })?;
-  if let (false, Some(roster_grant)) = (listed, first_grant) {
+  if let (false, Some(roster_grant)) = (listed, first_grant.clone()) {
     create_link(
       path.path_entry_hash()?,
       input.entity_original_action_hash.clone(),
@@ -81,7 +83,38 @@ pub fn add_administrator(input: EntityActionHashAgents) -> ExternResult<bool> {
     )?;
   }
 
+  // A grant counts only while its holder is accepted (ruling 59), and only an
+  // accepted administrator can accept anyone, so the first administrator's own
+  // profile is accepted here, on the grant just written. It adds no power: they are
+  // the root of trust, and could accept themselves anyway.
+  if let (true, Some(grant)) = (input.entity == "network", first_grant) {
+    accept_own_profile(&input.entity_original_action_hash.0, grant)?;
+  }
+
   Ok(true)
+}
+
+/// Accepts a profile on `authority`, unless it is accepted already.
+fn accept_own_profile(user: &ActionHash, authority: ActionHash) -> ExternResult<()> {
+  let entity = EntityActionHash { entity: "users".to_string(), entity_original_action_hash: OriginalActionHash(user.clone()) };
+  let Some(current) = crate::status::get_latest_status_record_for_entity(entity)? else {
+    return Ok(());
+  };
+  let status: Option<status::Status> = current.entry().to_app_option().ok().flatten();
+  if status.is_some_and(|s| s.status_type == "accepted") {
+    return Ok(());
+  }
+  crate::status::write_status(
+    crate::status::UpdateEntityActionHash {
+      entity: "users".to_string(),
+      entity_original_action_hash: OriginalActionHash(user.clone()),
+      status_original_action_hash: OriginalActionHash(current.action_address().clone()),
+      status_previous_action_hash: PreviousActionHash(current.action_address().clone()),
+      new_status: status::Status::accept(),
+    },
+    authority,
+  )?;
+  Ok(())
 }
 
 /// Returns all `AllAdministrators` links anchored to the `"{entity}.administrators"` path.

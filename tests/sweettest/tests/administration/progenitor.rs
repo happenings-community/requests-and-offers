@@ -281,6 +281,77 @@ async fn dev_mode_the_first_administrator_claims_the_seat() {
     assert!(!is_admin(&conductors[1], &bob, &bob).await, "the refused claim leaves Bob a member");
 }
 
+async fn profile_status(conductor: &SweetConductor, cell: &SweetCell, who: &SweetCell) -> String {
+    let links: Vec<Link> = conductor
+        .call(&cell.zome("users_organizations"), "get_agent_user", who.agent_pubkey().clone())
+        .await;
+    let user = links[0].target.clone().into_action_hash().expect("a profile");
+    let status: Option<Status> = conductor
+        .call(
+            &cell.zome("administration"),
+            "get_latest_status_for_entity",
+            serde_json::json!({ "entity": ENTITY_USERS, "entity_original_action_hash": user }),
+        )
+        .await;
+    status.expect("a status").status_type
+}
+
+/// A grant counts only while its holder is accepted (ruling 59), and only an accepted
+/// administrator accepts anyone, so the first administrator's own profile is accepted
+/// in the call that seats them: by the progenitor key at profile creation, and by the
+/// claim on a network with no key.
+///
+/// **To make this go red:** drop `accept_own_profile` from `add_administrator`: both
+/// stay pending, and neither is an administrator.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_first_administrator_is_accepted_when_seated() {
+    let (conductors, alice, bob) = setup_two_agents_with_alice_as_progenitor().await;
+    conductors[0]
+        .call::<_, Record>(&alice.zome("users_organizations"), "create_user", sample_user("Alice"))
+        .await;
+    await_consistency_s(15, [&alice, &bob]).await.unwrap();
+    assert_eq!(profile_status(&conductors[1], &bob, &alice).await, "accepted", "the progenitor is accepted");
+    assert!(is_admin(&conductors[1], &bob, &alice).await, "and administers the network");
+
+    let (conductors, alice, bob) = setup_two_agents_no_progenitor_configured().await;
+    conductors[0]
+        .call::<_, Record>(&alice.zome("users_organizations"), "create_user", sample_user("Alice"))
+        .await;
+    let _: bool = conductors[0]
+        .call(&alice.zome("users_organizations"), "claim_first_administrator", ())
+        .await;
+    await_consistency_s(15, [&alice, &bob]).await.unwrap();
+    assert_eq!(profile_status(&conductors[1], &bob, &alice).await, "accepted", "the claimant is accepted");
+    assert!(is_admin(&conductors[1], &bob, &alice).await, "and administers the network");
+}
+
+/// The first-administrator seat on a network with no key opens once. Alice claims it,
+/// then rejects her own profile: nobody counts as an administrator now, and still the
+/// seat is not offered to Bob, and his claim is refused.
+///
+/// **To make this go red:** let `is_there_an_administrator` (or `authority_for`'s
+/// bootstrap) ask `live_administrators()` again: Bob is offered the seat.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_first_administrator_seat_never_reopens() {
+    let (conductors, alice, bob) = setup_two_agents_no_progenitor_configured().await;
+    let alice_user: Record = conductors[0]
+        .call(&alice.zome("users_organizations"), "create_user", sample_user("Alice"))
+        .await;
+    let _: bool = conductors[0]
+        .call(&alice.zome("users_organizations"), "claim_first_administrator", ())
+        .await;
+    reject_entity(&conductors[0], &alice, ENTITY_USERS, alice_user.action_address().clone(), "stepping away").await;
+    conductors[1]
+        .call::<_, Record>(&bob.zome("users_organizations"), "create_user", sample_user("Bob"))
+        .await;
+    await_consistency_s(15, [&alice, &bob]).await.unwrap();
+
+    assert!(!is_admin(&conductors[1], &bob, &alice).await, "a rejected administrator does not count");
+    assert!(!can_claim(&conductors[1], &bob).await, "the seat is not offered again");
+    let refusal = claim_refused(&conductors[1], &bob).await;
+    assert!(refusal.contains("This network already has an administrator"), "{refusal}");
+}
+
 /// A claim needs a profile: the administrator seat hangs from the user entry.
 #[tokio::test(flavor = "multi_thread")]
 async fn dev_mode_a_claim_without_a_profile_is_refused() {

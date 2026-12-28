@@ -387,7 +387,7 @@ pub fn close_organization(organization: ActionHash) -> ExternResult<Record> {
 
 /// Writes a status change on `authority`, the grant it rests on. The entity is set
 /// here from the entity's original record, never taken from the client.
-fn write_status(input: UpdateEntityActionHash, authority: ActionHash) -> ExternResult<Record> {
+pub(crate) fn write_status(input: UpdateEntityActionHash, authority: ActionHash) -> ExternResult<Record> {
   // Resolve the original action hash in case we received an updated action hash
   let resolved_original_action_hash =
     find_original_action_hash(input.entity_original_action_hash.0.clone())?;

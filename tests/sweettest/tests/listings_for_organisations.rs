@@ -666,6 +666,54 @@ async fn forge_offer_updates_link(w: &World, base: &ActionHash, target: &ActionH
     )
 }
 
+/// A listing shows its newest revision whose author counted when they wrote it
+/// (ruling 61). Mallory posts an offer; Alice suspends her; past the app she edits it,
+/// which validation cannot refuse (it sees no status), and links the edit as the
+/// coordinator would. Readers still show the offer as she posted it.
+///
+/// **To make this go red:** let `revision_counts` (`utils/src/listing_authority.rs`)
+/// pass every revision: the edit is shown.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_edit_by_a_suspended_author_is_not_shown() {
+    let w = world().await;
+    let mine: Record = w.conductors[3]
+        .call(&w.mallory.zome("offers"), "create_offer", sample_offer("Mallory's own", w.service_type.clone(), w.fpf.clone()))
+        .await;
+    let root = mine.action_address().clone();
+    w.sync().await;
+
+    let mallory_user = user_of(&w.conductors[3], &w.mallory).await;
+    let status: Option<Record> = w.conductors[0]
+        .call(
+            &w.alice.zome("administration"),
+            "get_latest_status_record_for_entity",
+            json!({ "entity": ENTITY_USERS, "entity_original_action_hash": mallory_user }),
+        )
+        .await;
+    let status = status.expect("Mallory has a status").action_address().clone();
+    let _: Record = w.conductors[0]
+        .call(
+            &w.alice.zome("administration"),
+            "suspend_entity_indefinitely",
+            SuspendEntityIndefinitelyInput {
+                entity: ENTITY_USERS.to_string(),
+                entity_original_action_hash: mallory_user,
+                status_original_action_hash: status.clone(),
+                status_previous_action_hash: status,
+                reason: "Under review".to_string(),
+            },
+        )
+        .await;
+    w.sync().await;
+
+    let mut edited = offer_of(&mine);
+    edited.title = "Edited while suspended".into();
+    let forged = forge_update(&w.conductors[3], &w.mallory, &root, edited).await.expect("validation sees no status, so her edit is written");
+    forge_offer_updates_link(&w, &root, &forged).await.expect("and its update link");
+    w.sync().await;
+    assert_eq!(status_of(&w, &root).await.title, "Mallory's own", "an edit written while its author was suspended is not shown");
+}
+
 /// A removal stands until a restore follows it. Validation sees only the revision an
 /// update replaces, not which revision is latest, so after Alice removes Mallory's
 /// listing Mallory could try to bring it back without a restore. Editing the removal

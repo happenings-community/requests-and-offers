@@ -577,6 +577,57 @@ pub struct CanInput {
   pub scope: Option<ActionHash>,
 }
 
+/// Input to the administration coordinator's `grant_counted_at` (ruling 61).
+#[derive(Serialize, Deserialize, Debug, Clone)]
+pub struct CountedAtInput {
+  pub grant: ActionHash,
+  pub author: AgentPubKey,
+  pub at: Timestamp,
+}
+
+/// Input to the administration coordinator's `entity_accepted_then`.
+#[derive(Serialize, Deserialize, Debug, Clone)]
+pub struct AcceptedAtInput {
+  pub entity: String,
+  pub hash: ActionHash,
+  pub at: Timestamp,
+}
+
+/// Whether an act's author counted when they wrote it (ruling 61): asked of the
+/// administration zome, from any coordinator.
+pub fn author_counted_at(grant: &ActionHash, author: &AgentPubKey, at: Timestamp) -> ExternResult<bool> {
+  crate::external_local_call(
+    "grant_counted_at",
+    "administration",
+    CountedAtInput { grant: grant.clone(), author: author.clone(), at },
+  )
+}
+
+/// Input to the administration coordinator's `agent_accepted_then`.
+#[derive(Serialize, Deserialize, Debug, Clone)]
+pub struct AgentAcceptedAtInput {
+  pub agent: AgentPubKey,
+  pub at: Timestamp,
+}
+
+/// Whether an agent's profile was accepted at `at`, from any coordinator.
+pub fn agent_accepted_then(agent: &AgentPubKey, at: Timestamp) -> ExternResult<bool> {
+  crate::external_local_call(
+    "agent_accepted_then",
+    "administration",
+    AgentAcceptedAtInput { agent: agent.clone(), at },
+  )
+}
+
+/// Whether an entity's status in effect at `at` was accepted, from any coordinator.
+pub fn accepted_then(entity: &str, hash: &ActionHash, at: Timestamp) -> ExternResult<bool> {
+  crate::external_local_call(
+    "entity_accepted_then",
+    "administration",
+    AcceptedAtInput { entity: entity.to_string(), hash: hash.clone(), at },
+  )
+}
+
 /// From another coordinator: the calling agent's grant for an ability, or none.
 pub fn can_i(ability: Ability, scope: Option<ActionHash>) -> ExternResult<Option<ActionHash>> {
   external_local_call(

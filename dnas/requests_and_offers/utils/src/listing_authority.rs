@@ -298,13 +298,17 @@ pub fn unanswered_removal(revision: &ActionHash) -> ExternResult<Option<Timestam
 
 /// The revision readers take as a listing's latest, from its root and the targets of
 /// its update links (with their timestamps): a removal no update follows, the newest
-/// if there are several; otherwise the newest link's target; otherwise the root.
+/// if there are several; otherwise the newest link's target; otherwise the root. Only
+/// revisions whose author counted when they wrote them are taken (ruling 61): an edit,
+/// removal or restore written past the app by someone suspended or no longer holding
+/// the grant it names is valid but not shown. The root always stands.
 pub fn latest_revision(root: ActionHash, links: &[Link]) -> ExternResult<ActionHash> {
+  let creator = get(root.clone(), GetOptions::default())?.map(|r| r.action().author().clone());
   let mut standing: Option<(Timestamp, ActionHash)> = None;
   for link in links {
     let Some(hash) = link.target.clone().into_action_hash() else { continue };
     if let Some(at) = unanswered_removal(&hash)? {
-      if standing.as_ref().map_or(true, |(newest, _)| at > *newest) {
+      if standing.as_ref().map_or(true, |(newest, _)| at > *newest) && revision_counts(creator.as_ref(), &hash)? {
         standing = Some((at, hash));
       }
     }
@@ -312,13 +316,51 @@ pub fn latest_revision(root: ActionHash, links: &[Link]) -> ExternResult<ActionH
   if let Some((_, hash)) = standing {
     return Ok(hash);
   }
-  Ok(
-    links
-      .iter()
-      .max_by(|a, b| a.timestamp.cmp(&b.timestamp))
-      .and_then(|link| link.target.clone().into_action_hash())
-      .unwrap_or(root),
-  )
+  let mut newest_first: Vec<&Link> = links.iter().collect();
+  newest_first.sort_by(|a, b| b.timestamp.cmp(&a.timestamp));
+  for link in newest_first {
+    let Some(hash) = link.target.clone().into_action_hash() else { continue };
+    if revision_counts(creator.as_ref(), &hash)? {
+      return Ok(hash);
+    }
+  }
+  Ok(root)
+}
+
+/// The fields a reader needs to judge who could write a revision.
+#[derive(Serialize, Deserialize, Debug, Clone, SerializedBytes)]
+struct RevisionCredit {
+  #[serde(default)]
+  grant: Option<ActionHash>,
+  #[serde(default)]
+  organization: Option<ActionHash>,
+}
+
+/// Whether a listing revision's author counted when they wrote it (ruling 61). One
+/// carrying a grant: its author held that grant, in standing, then. One without: its
+/// creator's own edit, which counts if they, and an organisation's listing's
+/// organisation, were accepted then.
+fn revision_counts(creator: Option<&AgentPubKey>, revision: &ActionHash) -> ExternResult<bool> {
+  let Some(record) = get(revision.clone(), GetOptions::default())? else {
+    return Ok(false);
+  };
+  let Ok(Some(credit)) = record.entry().to_app_option::<RevisionCredit>() else {
+    return Ok(false);
+  };
+  let author = record.action().author();
+  let at = record.action().timestamp();
+  match credit.grant {
+    Some(grant) => crate::grants::author_counted_at(&grant, author, at),
+    None => {
+      if Some(author) != creator || !crate::grants::agent_accepted_then(author, at)? {
+        return Ok(false);
+      }
+      match credit.organization {
+        Some(organization) => crate::grants::accepted_then("organizations", &organization, at),
+        None => Ok(true),
+      }
+    }
+  }
 }
 
 /// The one field a reader needs to leave a removed listing out.

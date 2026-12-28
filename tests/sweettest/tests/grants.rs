@@ -1839,6 +1839,141 @@ async fn a_closed_organisations_coordinators_cannot_act_and_an_administrator_can
         .await;
 }
 
+/// An invitation written by a coordinator while suspended confers nothing (ruling 61):
+/// Mallory coordinates her organisation; Alice suspends her; past the app she invites
+/// Bob to coordinate it, which validation cannot refuse (it sees no status), and Bob
+/// accepts. Bob is not counted as a coordinator.
+///
+/// **To make this go red:** drop `in_standing_at` from `inviter_grant_counted`
+/// (`administration/src/invitations.rs`): Bob's grant counts.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_invitation_from_a_suspended_coordinator_confers_nothing() {
+    let (conductors, cells, mallory) = setup_agents_and_a_forger(2, true).await;
+    let (alice, bob) = (&cells[0], &cells[1]);
+    let users = everyone_accepted(&conductors, &[alice, bob, &mallory]).await;
+    let administration = zome_index(&conductors[2], &mallory, "administration_integrity").await;
+    let hers: Record = conductors[2]
+        .call(&mallory.zome("users_organizations"), "create_organization", sample_organization("Mallory's"))
+        .await;
+    let hers = hers.action_address().clone();
+    await_consistency_s(15, [alice, bob, &mallory]).await.unwrap();
+    accept_entity(&conductors[0], alice, ENTITY_ORGANIZATIONS, hers.clone()).await;
+    await_consistency_s(15, [alice, bob, &mallory]).await.unwrap();
+    let her_grant = grant_over(&conductors[2], &mallory, mallory.agent_pubkey(), "ManageOrganisation", &hers)
+        .await
+        .expect("Mallory coordinates her organisation");
+
+    let status = status_of(&conductors[0], alice, &users[2]).await;
+    let _: Record = conductors[0]
+        .call(
+            &alice.zome("administration"),
+            "suspend_entity_indefinitely",
+            SuspendEntityIndefinitelyInput {
+                entity: ENTITY_USERS.to_string(),
+                entity_original_action_hash: users[2].clone(),
+                status_original_action_hash: status.action_address().clone(),
+                status_previous_action_hash: status.action_address().clone(),
+                reason: "Under review".to_string(),
+            },
+        )
+        .await;
+    await_consistency_s(15, [alice, bob, &mallory]).await.unwrap();
+
+    const INVITATIONS_FOR_LINK: u8 = 9; // LinkTypes::InvitationsFor in administration_integrity
+    let invitation = forge_entry(
+        &conductors[2],
+        &mallory,
+        administration,
+        INVITATION,
+        Invitation {
+            invitee: users[1].clone(),
+            offer: InvitationOffer::Role { role: "org_coordinator".to_string(), scope: Some(hers.clone()) },
+            grant: her_grant,
+        },
+    )
+    .await
+    .expect("validation sees no status, so her invitation is written");
+    forge_link(&conductors[2], &mallory, users[1].clone().into(), invitation.clone().into(), administration, INVITATIONS_FOR_LINK, Vec::new())
+        .await
+        .expect("and its index link");
+    await_consistency_s(15, [alice, bob, &mallory]).await.unwrap();
+    let _ = conductors[1]
+        .call_fallible::<_, bool>(&bob.zome("administration"), "accept_invitation", invitation)
+        .await;
+    await_consistency_s(15, [alice, bob, &mallory]).await.unwrap();
+    assert!(
+        grant_over(&conductors[0], alice, bob.agent_pubkey(), "ManageOrganisation", &hers).await.is_none(),
+        "an invitation written while its inviter was suspended confers nothing"
+    );
+}
+
+/// An organisation's profile shows its newest revision whose author counted when they
+/// wrote it (ruling 61). Mallory closes her organisation; past the app she writes an
+/// edit on her coordinator grant, which validation cannot refuse. Readers still show
+/// the revision before it.
+///
+/// **To make this go red:** let `revision_counted`
+/// (`users_organizations/src/organization.rs`) pass every revision: the edit is shown.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_edit_written_after_closing_is_not_shown() {
+    let (conductors, cells, mallory) = setup_agents_and_a_forger(2, true).await;
+    let (alice, bob) = (&cells[0], &cells[1]);
+    everyone_accepted(&conductors, &[alice, bob, &mallory]).await;
+    let hers: Record = conductors[2]
+        .call(&mallory.zome("users_organizations"), "create_organization", sample_organization("Mallory's"))
+        .await;
+    let hers = hers.action_address().clone();
+    await_consistency_s(15, [alice, bob, &mallory]).await.unwrap();
+    accept_entity(&conductors[0], alice, ENTITY_ORGANIZATIONS, hers.clone()).await;
+    await_consistency_s(15, [alice, bob, &mallory]).await.unwrap();
+    let her_grant = grant_over(&conductors[2], &mallory, mallory.agent_pubkey(), "ManageOrganisation", &hers)
+        .await
+        .expect("Mallory coordinates her organisation");
+    let _: Record = conductors[2]
+        .call(&mallory.zome("administration"), "close_organization", hers.clone())
+        .await;
+    await_consistency_s(15, [alice, bob, &mallory]).await.unwrap();
+
+    let edit = sample_organization_described("Mallory's", "written after closing");
+    let forged = forge_update(
+        &conductors[2],
+        &mallory,
+        &hers,
+        Organization {
+            name: edit.name,
+            description: edit.description,
+            also_known_as: edit.also_known_as,
+            logo: None,
+            email: edit.email,
+            urls: edit.urls,
+            location: edit.location,
+            grant: Some(her_grant),
+        },
+    )
+    .await;
+    assert!(forged.is_ok(), "validation sees no status, so the edit is written: {forged:?}");
+    // The update link, as the coordinator would write it, so readers find the edit.
+    let users_organizations = zome_index(&conductors[2], &mallory, "users_organizations_integrity").await;
+    forge_link(
+        &conductors[2],
+        &mallory,
+        hers.clone().into(),
+        forged.unwrap().into(),
+        users_organizations,
+        ORGANIZATION_UPDATES_LINK,
+        Vec::new(),
+    )
+    .await
+    .expect("its update link is written by the edit's author");
+    await_consistency_s(15, [alice, bob, &mallory]).await.unwrap();
+
+    let shown: Option<Record> = conductors[0]
+        .call(&alice.zome("users_organizations"), "get_latest_organization_record", hers.clone())
+        .await;
+    let shown: Organization = shown.expect("it reads").entry().to_app_option().unwrap().expect("an organisation");
+    assert_ne!(shown.description, "written after closing", "an edit by a closed organisation's coordinator is not shown");
+}
+
 /// The User entry's fields, for a profile update written past the app.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct ForgedUser {

@@ -332,6 +332,86 @@ pub fn entity_accepted(entity: &str, hash: &ActionHash) -> ExternResult<bool> {
   })
 }
 
+/// Whether an entity's status in effect at `at` was accepted: the newest revision of
+/// its status chain written at or before `at`. A temporary suspension that had ended
+/// by `at` counts as accepted.
+pub fn entity_accepted_at(entity: &str, hash: &ActionHash, at: Timestamp) -> ExternResult<bool> {
+  let Some(latest) = crate::status::get_latest_status_record_for_entity(EntityActionHash {
+    entity: entity.to_string(),
+    entity_original_action_hash: OriginalActionHash(hash.clone()),
+  })?
+  else {
+    return Ok(false);
+  };
+  let in_effect = crate::status::get_all_revisions_for_status(latest.action_address().clone())?
+    .into_iter()
+    .filter(|record| record.action().timestamp() <= at)
+    .max_by_key(|record| record.action().timestamp());
+  let Some(status) = in_effect.and_then(|r| r.entry().to_app_option::<status::Status>().ok().flatten()) else {
+    return Ok(false);
+  };
+  Ok(match status.status_type.as_str() {
+    "accepted" => true,
+    "suspended temporarily" => status.suspended_until.is_some_and(|until| until <= at),
+    _ => false,
+  })
+}
+
+/// As [`holder_accepted`], as things stood at `at`.
+pub fn holder_accepted_at(agent: &AgentPubKey, at: Timestamp) -> ExternResult<bool> {
+  let mut links = crate::external_calls::get_agent_user(agent.clone())?;
+  links.sort_by_key(|link| link.timestamp);
+  let Some(user) = links.first().and_then(|link| link.target.clone().into_action_hash()) else {
+    return Ok(false);
+  };
+  entity_accepted_at("users", &user, at)
+}
+
+/// Whether a grant's holder, and its organisation for a scoped grant, were accepted
+/// at `at` (rulings 59, 61).
+pub fn in_standing_at(grant: &RoleGrant, at: Timestamp) -> ExternResult<bool> {
+  if !holder_accepted_at(&grant.holder, at)? {
+    return Ok(false);
+  }
+  match &grant.scope {
+    Some(organisation) => entity_accepted_at("organizations", organisation, at),
+    None => Ok(true),
+  }
+}
+
+/// Ruling 61: an act counts only if its author counted when they wrote it. True if
+/// the grant is `author`'s and, at `at`: it was not revoked, it was consented to (up
+/// the chain of invitations), and its holder, and its organisation for a scoped
+/// grant, were accepted. For readers that show the result of acts; the permission
+/// question is [`can_local`].
+pub fn counted_at(grant: &ActionHash, author: &AgentPubKey, at: Timestamp) -> ExternResult<bool> {
+  let Some(held) = fetch_grant(grant)? else {
+    return Ok(false);
+  };
+  if &held.holder != author {
+    return Ok(false);
+  }
+  crate::invitations::grant_counted_at(grant, at)
+}
+
+/// See [`counted_at`]; for other zomes.
+#[hdk_extern]
+pub fn grant_counted_at(input: utils::grants::CountedAtInput) -> ExternResult<bool> {
+  counted_at(&input.grant, &input.author, input.at)
+}
+
+/// Whether an agent's profile was accepted at a moment; for other zomes.
+#[hdk_extern]
+pub fn agent_accepted_then(input: utils::grants::AgentAcceptedAtInput) -> ExternResult<bool> {
+  holder_accepted_at(&input.agent, input.at)
+}
+
+/// Whether an entity's status in effect at a moment was accepted; for other zomes.
+#[hdk_extern]
+pub fn entity_accepted_then(input: utils::grants::AcceptedAtInput) -> ExternResult<bool> {
+  entity_accepted_at(&input.entity, &input.hash, input.at)
+}
+
 /// Whether the agent holds a live grant that covers an ability in a scope, whether
 /// or not it counts now. For deciding whether a grant needs writing at all.
 pub fn holds_strict(

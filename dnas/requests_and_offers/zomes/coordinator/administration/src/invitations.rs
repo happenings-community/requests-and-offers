@@ -388,7 +388,18 @@ fn inviter_grant_counted(grant_hash: &ActionHash, at: Timestamp, depth: usize) -
   if revocations.iter().any(|link| link.timestamp <= at) {
     return Ok(false);
   }
+  // Its holder, and its organisation for a scoped grant, were accepted then: a
+  // suspended coordinator's invitation confers nothing (ruling 61).
+  if !crate::grants::in_standing_at(&grant, at)? {
+    return Ok(false);
+  }
   consented(&grant, record.action().timestamp(), depth)
+}
+
+/// Whether a grant counted at `at`: not revoked by then, its holder and organisation
+/// accepted then, and consented to up the chain (ruling 61).
+pub(crate) fn grant_counted_at(grant: &ActionHash, at: Timestamp) -> ExternResult<bool> {
+  inviter_grant_counted(grant, at, 1)
 }
 
 /// The consent rule for one grant written at `written`, `depth` invitations below

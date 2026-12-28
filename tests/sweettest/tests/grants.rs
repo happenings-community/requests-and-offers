@@ -1670,21 +1670,7 @@ async fn coordinators_close_their_organisation_and_an_administrator_reopens_it()
     refused(&again, "This organisation is already closed", "closing a closed organisation");
 
     // Alice suspends Mallory's; Mallory cannot close it to bury the suspension.
-    let hers_status = organisation_status(&conductors[0], alice, &hers).await;
-    let suspended: bool = conductors[0]
-        .call(
-            &alice.zome("administration"),
-            "suspend_entity_indefinitely",
-            SuspendEntityIndefinitelyInput {
-                entity: ENTITY_ORGANIZATIONS.to_string(),
-                entity_original_action_hash: hers.clone(),
-                status_original_action_hash: hers_status.action_address().clone(),
-                status_previous_action_hash: hers_status.action_address().clone(),
-                reason: "Under review".to_string(),
-            },
-        )
-        .await;
-    assert!(suspended, "Alice suspends it");
+    suspend_entity(&conductors[0], alice, ENTITY_ORGANIZATIONS, hers.clone(), "Under review").await;
     await_consistency_s(15, [alice, bob, &mallory]).await.unwrap();
     let suspended = organisation_status(&conductors[2], &mallory, &hers).await;
     assert_eq!(status_type(&suspended), "suspended indefinitely");
@@ -1801,21 +1787,7 @@ async fn a_suspended_coordinator_cannot_act_and_reinstatement_restores_them() {
         .await
         .expect("Bob coordinates his organisation");
 
-    let status = status_of(&conductors[0], alice, &users[1]).await;
-    let suspended: bool = conductors[0]
-        .call(
-            &alice.zome("administration"),
-            "suspend_entity_indefinitely",
-            SuspendEntityIndefinitelyInput {
-                entity: ENTITY_USERS.to_string(),
-                entity_original_action_hash: users[1].clone(),
-                status_original_action_hash: status.action_address().clone(),
-                status_previous_action_hash: status.action_address().clone(),
-                reason: "Under review".to_string(),
-            },
-        )
-        .await;
-    assert!(suspended, "Alice suspends it");
+    suspend_entity(&conductors[0], alice, ENTITY_USERS, users[1].clone(), "Under review").await;
     await_consistency_s(15, [alice, bob, &mallory]).await.unwrap();
     assert!(
         grant_over(&conductors[1], bob, bob.agent_pubkey(), "ManageOrganisation", &org).await.is_none(),
@@ -1837,20 +1809,8 @@ async fn a_suspended_coordinator_cannot_act_and_reinstatement_restores_them() {
         .await;
     assert!(invited.is_err(), "and so is his invitation");
 
-    let suspended = status_of(&conductors[0], alice, &users[1]).await;
-    let unsuspended: bool = conductors[0]
-        .call(
-            &alice.zome("administration"),
-            "unsuspend_entity",
-            UnsuspendEntityInput {
-                entity: ENTITY_USERS.to_string(),
-                entity_original_action_hash: users[1].clone(),
-                status_original_action_hash: suspended.action_address().clone(),
-                status_previous_action_hash: suspended.action_address().clone(),
-            },
-        )
-        .await;
-    assert!(unsuspended, "Alice reinstates Bob");
+    // Reinstating is accepting again, as the app does it.
+    accept_entity(&conductors[0], alice, ENTITY_USERS, users[1].clone()).await;
     await_consistency_s(15, [alice, bob, &mallory]).await.unwrap();
     assert_eq!(
         grant_over(&conductors[1], bob, bob.agent_pubkey(), "ManageOrganisation", &org).await,
@@ -1949,21 +1909,7 @@ async fn an_invitation_from_a_suspended_coordinator_confers_nothing() {
         .await
         .expect("Mallory coordinates her organisation");
 
-    let status = status_of(&conductors[0], alice, &users[2]).await;
-    let suspended: bool = conductors[0]
-        .call(
-            &alice.zome("administration"),
-            "suspend_entity_indefinitely",
-            SuspendEntityIndefinitelyInput {
-                entity: ENTITY_USERS.to_string(),
-                entity_original_action_hash: users[2].clone(),
-                status_original_action_hash: status.action_address().clone(),
-                status_previous_action_hash: status.action_address().clone(),
-                reason: "Under review".to_string(),
-            },
-        )
-        .await;
-    assert!(suspended, "Alice suspends it");
+    suspend_entity(&conductors[0], alice, ENTITY_USERS, users[2].clone(), "Under review").await;
     await_consistency_s(15, [alice, bob, &mallory]).await.unwrap();
 
     const INVITATIONS_FOR_LINK: u8 = 9; // LinkTypes::InvitationsFor in administration_integrity

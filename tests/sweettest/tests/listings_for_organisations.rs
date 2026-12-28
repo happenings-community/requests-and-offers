@@ -683,28 +683,7 @@ async fn an_edit_by_a_suspended_author_is_not_shown() {
     w.sync().await;
 
     let mallory_user = user_of(&w.conductors[3], &w.mallory).await;
-    let status: Option<Record> = w.conductors[0]
-        .call(
-            &w.alice.zome("administration"),
-            "get_latest_status_record_for_entity",
-            json!({ "entity": ENTITY_USERS, "entity_original_action_hash": mallory_user }),
-        )
-        .await;
-    let status = status.expect("Mallory has a status").action_address().clone();
-    let suspended: bool = w.conductors[0]
-        .call(
-            &w.alice.zome("administration"),
-            "suspend_entity_indefinitely",
-            SuspendEntityIndefinitelyInput {
-                entity: ENTITY_USERS.to_string(),
-                entity_original_action_hash: mallory_user,
-                status_original_action_hash: status.clone(),
-                status_previous_action_hash: status,
-                reason: "Under review".to_string(),
-            },
-        )
-        .await;
-    assert!(suspended, "Alice suspends Mallory");
+    suspend_entity(&w.conductors[0], &w.alice, ENTITY_USERS, mallory_user, "Under review").await;
     w.sync().await;
 
     let mut edited = offer_of(&mine);

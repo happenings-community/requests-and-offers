@@ -172,6 +172,24 @@ fn entry_of<T: TryFrom<SerializedBytes, Error = SerializedBytesError>>(
     .ok_or(CommonError::EntryNotFound(what.to_string()).into())
 }
 
+/// Who may answer a proposal, by responding or countering: the member it was sent
+/// to, or, when it was sent to an organisation's listing, anyone standing for that
+/// listing (ruling 52), except the member whose interest it is about, who would be
+/// answering their own proposal. The grant to carry, if standing for the listing.
+fn answering_grant(agreement: &Agreement, me: &ActionHash) -> ExternResult<Option<ActionHash>> {
+  if *me == agreement.counterparty {
+    return Ok(None);
+  }
+  if &agreement.counterparty != listing_side_of(agreement) {
+    return Err(AdministrationError::Unauthorized.into());
+  }
+  let interest = entry_of::<Interest>(&record_at(agreement.interest.clone(), "interest")?, "interest")?;
+  if interest.user == *me {
+    return Err(CommonError::InvalidData("You proposed this: someone else answers for the listing".to_string()).into());
+  }
+  Ok(Some(my_listing_grant(&agreement.listing)?.ok_or(AdministrationError::Unauthorized)?))
+}
+
 /// A removed listing takes no new interest and no new proposal (ruling 51). Its
 /// latest revision is read from the zome that holds it; validation sees only the
 /// record a link or entry names, not which revision is latest, so this is the
@@ -578,15 +596,9 @@ pub fn counter_agreement(input: CounterAgreementInput) -> ExternResult<Record> {
   let countered_hash = root(input.agreement)?;
   let (_, countered) = agreement_at(&countered_hash)?;
   let me = my_accepted_user()?;
-  // The member it was sent to, or, when it was sent to an organisation's
-  // listing, anyone standing for that listing (ruling 52).
-  let listing_grant = if me == countered.counterparty {
-    None
-  } else if &countered.counterparty == listing_side_of(&countered) {
-    Some(my_listing_grant(&countered.listing)?.ok_or(AdministrationError::Unauthorized)?)
-  } else {
-    return Err(AdministrationError::Unauthorized.into());
-  };
+  let listing_grant = answering_grant(&countered, &me)?;
+  // A counter is a new proposal, which a removed listing does not take (ruling 51).
+  refuse_if_removed(&countered.listing, &countered.listing_type)?;
   if !links_from(countered_hash.clone(), LinkTypes::AgreementResponses)?.is_empty() {
     return Err(CommonError::InvalidData("this proposal already has a response".to_string()).into());
   }
@@ -659,18 +671,7 @@ pub fn respond_to_agreement(input: RespondInput) -> ExternResult<Record> {
   let agreement_hash = root(input.agreement)?;
   let (_, agreement) = agreement_at(&agreement_hash)?;
   let me = my_accepted_user()?;
-  let listing_grant = if me == agreement.counterparty {
-    None
-  } else if &agreement.counterparty == listing_side_of(&agreement) {
-    // Standing for the listing, but not to answer a proposal about one's own interest.
-    let interest = entry_of::<Interest>(&record_at(agreement.interest.clone(), "interest")?, "interest")?;
-    if interest.user == me {
-      return Err(CommonError::InvalidData("You proposed this: someone else answers for the listing".to_string()).into());
-    }
-    Some(my_listing_grant(&agreement.listing)?.ok_or(AdministrationError::Unauthorized)?)
-  } else {
-    return Err(AdministrationError::Unauthorized.into());
-  };
+  let listing_grant = answering_grant(&agreement, &me)?;
   if !links_from(agreement_hash.clone(), LinkTypes::AgreementResponses)?.is_empty() {
     return Err(CommonError::InvalidData("this agreement already has a response".to_string()).into());
   }

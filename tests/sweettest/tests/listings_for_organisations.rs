@@ -1133,13 +1133,13 @@ async fn an_active_list_links_the_original_never_a_revision() {
 /// Someone standing for an organisation's listing does not answer a proposal about
 /// their own interest. Mallory is made a coordinator of Bob's organisation, so she holds
 /// ManageListings for its listing; she registers interest in it and proposes to Bob.
-/// Answering her own proposal for the organisation is refused by the app, and past it,
-/// with her coordinator grant, by validation.
+/// Answering her own proposal for the organisation, by responding or by countering, is
+/// refused by the app, and past it, with her coordinator grant, by validation.
 ///
-/// **To make this go red:** drop the `interest.user == me` check from
-/// `respond_to_agreement` (the app's refusal is then validation's, with another
-/// text); or drop the `ResponseToOwnProposal` check from `validate_response` in
-/// `exchanges_integrity` (her forged answer is written).
+/// **To make this go red:** drop the `interest.user == *me` check from
+/// `answering_grant` in the exchanges coordinator (the app's refusals are then
+/// validation's, with another text); or drop the `ResponseToOwnProposal` check from
+/// `validate_response` in `exchanges_integrity` (her forged answer is written).
 #[tokio::test(flavor = "multi_thread")]
 async fn a_stand_in_does_not_answer_a_proposal_about_their_own_interest() {
     const RESPONSE: u8 = 2; // EntryTypes::Response
@@ -1173,6 +1173,25 @@ async fn a_stand_in_does_not_answer_a_proposal_about_their_own_interest() {
         "You proposed this: someone else answers for the listing",
         "the app, asked to answer one's own proposal for the organisation",
     );
+    let countering = reason(
+        w.conductors[3]
+            .call_fallible::<_, Record>(
+                &w.mallory.zome("exchanges"),
+                "counter_agreement",
+                json!({
+                    "agreement": agreement,
+                    "primary_quantity": { "value": "3", "unit": "h" },
+                    "reciprocal_quantity": null,
+                    "delivery_timeframe": { "Preset": "WithinTwoWeeks" }
+                }),
+            )
+            .await,
+    );
+    refused(
+        &countering,
+        "You proposed this: someone else answers for the listing",
+        "the app, asked to counter one's own proposal for the organisation",
+    );
 
     let coordinator = grant_for(&w.conductors[3], &w.mallory, "org_coordinator", Some(&w.org)).await;
     let forged = forge_entry(
@@ -1190,16 +1209,19 @@ async fn a_stand_in_does_not_answer_a_proposal_about_their_own_interest() {
     );
 }
 
-/// A removed listing takes no new interest and no new proposal. Carol registers
-/// interest in Bob's organisation listing; then Bob removes it. Alice's interest is
-/// refused, and so is Carol's proposal from the interest she already holds.
+/// A removed listing takes no new interest and no new proposal. Mallory proposes on
+/// Bob's organisation listing and Carol registers interest in it; then Bob removes it.
+/// A new interest is refused, Carol's proposal from the interest she already holds is
+/// refused, and so is Bob's counter to Mallory's proposal, since a counter is a new
+/// proposal.
 ///
 /// **To make this go red:** drop `refuse_if_removed` from `create_interest` (Alice's
-/// interest is written), or from `create_agreement` (Carol's proposal is written), in
-/// the exchanges coordinator.
+/// interest is written), from `create_agreement` (Carol's proposal is written), or from
+/// `counter_agreement` (Bob's counter is written), in the exchanges coordinator.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_removed_listing_takes_no_interest_and_no_proposal() {
     let w = world().await;
+    let mallorys = proposal_by(&w, 3, &w.mallory).await;
     let interest: Record = w.conductors[2]
         .call(&w.carol.zome("exchanges"), "create_interest", json!({ "listing": w.offer, "listing_type": "Offer" }))
         .await;
@@ -1230,4 +1252,20 @@ async fn a_removed_listing_takes_no_interest_and_no_proposal() {
             .await,
     );
     refused(&carols, "This listing has been removed", "a proposal on a removed listing");
+
+    let bobs_counter = reason(
+        w.conductors[1]
+            .call_fallible::<_, Record>(
+                &w.bob.zome("exchanges"),
+                "counter_agreement",
+                json!({
+                    "agreement": mallorys.action_address(),
+                    "primary_quantity": { "value": "3", "unit": "h" },
+                    "reciprocal_quantity": null,
+                    "delivery_timeframe": { "Preset": "WithinTwoWeeks" }
+                }),
+            )
+            .await,
+    );
+    refused(&bobs_counter, "This listing has been removed", "a counter on a removed listing");
 }

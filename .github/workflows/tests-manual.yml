@@ -126,7 +126,7 @@ jobs:
         # runner, 29 of them took 104 minutes (run 43538170814), and at 33 the leg
         # was cancelled at the limit with every case it had reached green (run
         # 43538115055). At 60 cases (stewarding's consent and lifecycle tests) two
-        # halves would reach the limit too, so it runs in thirds of about 18. The cases
+        # halves would reach the limit too, so it runs in thirds of about 19. The cases
         # are dealt out in turn, so the slices stay even as cases are added. A
         # target that grows past about 25 cases per leg needs the same treatment.
         include:

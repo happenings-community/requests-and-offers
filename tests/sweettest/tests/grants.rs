@@ -1690,6 +1690,95 @@ async fn coordinators_close_their_organisation_and_an_administrator_reopens_it()
     assert_eq!(status_type(&organisation_status(&conductors[1], bob, &bobs).await), "accepted", "an administrator reopens it");
 }
 
+/// Stewarding step 4's record rules hold past the app. Mallory, with a modified client,
+/// writes: an organisation with no name; a status that names no record; a first status
+/// on Bob's profile; and a revision of her own status that moves it to Bob's profile.
+/// Validation refuses each.
+///
+/// **To make this go red:** drop `NameEmpty` (users_organizations `organization.rs`), or
+/// `EntityMissing`, `PendingForAnothersEntity` or `EntityChanged` (administration
+/// integrity `status.rs`): that forgery is accepted.
+#[tokio::test(flavor = "multi_thread")]
+async fn organisation_and_status_records_are_checked_past_the_app() {
+    const STATUS: u8 = 0; // EntryTypes::Status in administration_integrity
+    const ORGANIZATION: u8 = 1; // EntryTypes::Organization in users_organizations_integrity
+    let (conductors, cells, mallory) = setup_agents_and_a_forger(2, true).await;
+    let (alice, bob) = (&cells[0], &cells[1]);
+    let users = everyone_accepted(&conductors, &[alice, bob, &mallory]).await;
+    let administration = zome_index(&conductors[2], &mallory, "administration_integrity").await;
+    let organisations = zome_index(&conductors[2], &mallory, "users_organizations_integrity").await;
+    let status = |entity: Option<ActionHash>| Status {
+        status_type: "pending".to_string(),
+        reason: None,
+        suspended_until: None,
+        grant: None,
+        entity,
+    };
+
+    let nameless = forge_entry(
+        &conductors[2],
+        &mallory,
+        organisations,
+        ORGANIZATION,
+        Organization {
+            name: "   ".to_string(),
+            description: "No name".to_string(),
+            also_known_as: None,
+            logo: None,
+            email: "nobody@example.org".to_string(),
+            urls: vec![],
+            location: "Nowhere".to_string(),
+            grant: None,
+        },
+    )
+    .await;
+    refused(&nameless, "An organisation needs a name", "an organisation with no name");
+
+    let unattached = forge_entry(&conductors[2], &mallory, administration, STATUS, status(None)).await;
+    refused(&unattached, "a status names the record it belongs to", "a status naming no record");
+
+    let on_bob = forge_entry(&conductors[2], &mallory, administration, STATUS, status(Some(users[1].clone()))).await;
+    refused(&on_bob, "an entity's first status is written by the entity's author", "a first status on Bob's profile");
+
+    let hers = status_of(&conductors[2], &mallory, &users[2]).await;
+    let moved = forge_update(&conductors[2], &mallory, hers.action_address(), status(Some(users[1].clone()))).await;
+    refused(&moved, "a status keeps the record it belongs to", "moving her status to Bob's profile");
+}
+
+/// An administrator who has suspended the only other administrator cannot then step
+/// down: a suspended administrator's grant does not count (ruling 59), so the roster
+/// the last-administrator check reads leaves them out. Alice invites Bob as an
+/// administrator, suspends his profile, then asks to be removed herself: refused.
+///
+/// **To make this go red:** drop the `holder_accepted` check from `live_administrators`
+/// (administration `grants.rs`): Bob is still on the roster and Alice leaves, so the
+/// network has no administrator who counts.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_administrator_who_suspended_the_other_cannot_then_step_down() {
+    let (conductors, cells, mallory) = setup_agents_and_a_forger(1, true).await;
+    let (alice, bob) = (&cells[0], &mallory);
+    let users = everyone_accepted(&conductors, &[alice, bob]).await;
+    invite_administrator((&conductors[0], alice), &users[1], (&conductors[1], bob), &[alice, bob]).await;
+
+    suspend_entity(&conductors[0], alice, ENTITY_USERS, users[1].clone(), "Under review").await;
+    await_consistency_s(15, [alice, bob]).await.unwrap();
+
+    let leaving = conductors[0]
+        .call_fallible::<_, bool>(
+            &alice.zome("administration"),
+            "remove_administrator",
+            serde_json::json!({
+                "entity": "network",
+                "entity_original_action_hash": users[0],
+                "agent_pubkeys": [alice.agent_pubkey()],
+            }),
+        )
+        .await;
+    let text = format!("{:?}", leaving.expect_err("the only administrator who counts stays"));
+    assert!(text.contains("Cannot remove last admin"), "{text}");
+    assert!(admin_grant_of(&conductors[0], alice, alice.agent_pubkey()).await.is_some(), "Alice still administers");
+}
+
 /// The first-administrator seat on a network with no key opens once, and stays shut
 /// even when no administrator counts. The app cannot get there, since the last
 /// administrator cannot be rejected or suspended, but a modified client can: Mallory,

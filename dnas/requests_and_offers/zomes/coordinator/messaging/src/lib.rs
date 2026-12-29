@@ -11,7 +11,7 @@ pub use message::*;
 mod roles;
 pub use roles::*;
 
-/// Input from this agent's own UI: tell `agents` that `hash` is waiting for them.
+/// Input to [`send_nudge`]: tell `agents` that `hash` is waiting for them.
 #[derive(Serialize, Deserialize, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct SendNudgeInput {

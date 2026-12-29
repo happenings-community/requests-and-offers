@@ -1390,3 +1390,30 @@ async fn a_message_one_byte_over_the_size_limit_is_refused() {
     let inbox = readable(conductors[1].call(&bob.zome("messaging"), "get_inbox", ()).await);
     assert!(inbox.is_empty(), "nothing was written; Bob has {inbox:?}");
 }
+
+/// No client can nudge an agent directly: `send_nudge` is not a zome function.
+///
+/// A nudge is a remote signal, outside the DHT and its validation, so whoever can send
+/// one chooses who receives it and what hash it names. Only `send_message` sends one,
+/// to the recipients of what it has just stored. Alice calls `send_nudge` by name, as a
+/// modified client would, with an input that would otherwise be accepted, and is
+/// refused before anything is sent.
+///
+/// **To make this go red:** put `#[hdk_extern]` back on `send_nudge` (messaging
+/// `lib.rs`): the call succeeds.
+#[tokio::test(flavor = "multi_thread")]
+async fn no_client_can_send_a_nudge_directly() {
+    let (conductors, alice, bob, _alice_user, bob_user) = two_accepted_members().await;
+    let outcome = conductors[0]
+        .call_fallible::<_, ()>(
+            &alice.zome("messaging"),
+            "send_nudge",
+            serde_json::json!({ "hash": bob_user, "agents": [bob.agent_pubkey()] }),
+        )
+        .await;
+    let refusal = format!("{:?}", outcome.expect_err("send_nudge must not be callable from a client"));
+    assert!(
+        refusal.contains("send_nudge"),
+        "refused because the function does not exist, naming it; got: {refusal}"
+    );
+}

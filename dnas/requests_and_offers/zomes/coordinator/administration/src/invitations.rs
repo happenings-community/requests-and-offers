@@ -116,7 +116,7 @@ fn inviting_grant(offer: &Offer) -> ExternResult<ActionHash> {
   let me = agent_info()?.agent_initial_pubkey;
   let found = match offer {
     Offer::Role { role, scope } => {
-      let role: Role = role.parse().map_err(|_| CommonError::InvalidData(format!("Unknown role: {role}")))?;
+      let role: Role = role.parse().map_err(|_| AdministrationError::UnknownRole(role.clone()))?;
       can_local(&me, &Ability::Grant(role), scope)?
     }
     Offer::Membership { organization } => {
@@ -423,9 +423,9 @@ pub fn get_my_invitations(_: ()) -> ExternResult<Vec<InvitationView>> {
 pub fn accept_invitation(invitation_hash: ActionHash) -> ExternResult<bool> {
   let now = sys_time()?;
   let invitation =
-    open_at(&invitation_hash, now)?.ok_or(CommonError::InvalidData("That invitation is no longer open".to_string()))?;
+    open_at(&invitation_hash, now)?.ok_or(AdministrationError::InvitationNotOpen)?;
   if taken_up(&invitation_hash)? {
-    return Err(CommonError::InvalidData("You have already taken up that invitation: returning needs a new one".to_string()).into());
+    return Err(AdministrationError::InvitationTakenUp.into());
   }
   let mine = my_device()?;
   if mine.user != invitation.invitee {
@@ -442,7 +442,7 @@ pub fn accept_invitation(invitation_hash: ActionHash) -> ExternResult<bool> {
   let me = agent_info()?.agent_initial_pubkey;
   match invitation.offer {
     Offer::Role { role, scope } => {
-      let role: Role = role.parse().map_err(|_| CommonError::InvalidData(format!("Unknown role: {role}")))?;
+      let role: Role = role.parse().map_err(|_| AdministrationError::UnknownRole(role.clone()))?;
       let grant = write_grant(
         role,
         me.clone(),
@@ -471,7 +471,7 @@ pub fn accept_invitation(invitation_hash: ActionHash) -> ExternResult<bool> {
           }
         }
         Role::OrgCoordinator => {
-          let organization = scope.ok_or(CommonError::InvalidData("a coordinator role names its organisation".to_string()))?;
+          let organization = scope.ok_or(AdministrationError::CoordinatorRoleNeedsOrganisation)?;
           let _: bool = external_local_call(
             "link_accepted_coordinator",
             "users_organizations",

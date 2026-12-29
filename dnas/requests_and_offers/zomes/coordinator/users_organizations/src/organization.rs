@@ -581,7 +581,7 @@ pub fn invite_coordinator_to_organization(input: OrganizationUserInput) -> Exter
 pub fn link_accepted_coordinator(input: AcceptedInput) -> ExternResult<bool> {
   let grant = input
     .grant
-    .ok_or(CommonError::InvalidData("an accepted coordinator role carries its grant".to_string()))?;
+    .ok_or(OrganizationsError::CoordinatorRoleWithoutGrant)?;
   let mine = get_my_device(())?;
   let pair = OrganizationUserInput {
     organization_original_action_hash: OriginalActionHash(input.organization.clone()),

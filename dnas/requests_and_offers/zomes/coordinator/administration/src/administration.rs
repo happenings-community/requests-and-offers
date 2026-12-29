@@ -1,7 +1,7 @@
 use administration_integrity::*;
 use hdk::prelude::*;
 use utils::{
-  errors::CommonError,
+  errors::{AdministrationError, CommonError},
   grants::{grant_tag, Ability, Authority, Role},
   EntityActionHash, EntityActionHashAgents, EntityAgent,
 };
@@ -54,12 +54,7 @@ pub fn add_administrator(input: EntityActionHashAgents) -> ExternResult<bool> {
     // validation enforces.
     let authority = authority_for(Role::Admin, &None, &agent_pubkey)?;
     if !matches!(authority, Authority::Progenitor { .. }) {
-      return Err(
-        CommonError::InvalidData(
-          "An administrator accepts the role from an invitation: invite them instead".to_string(),
-        )
-        .into(),
-      );
+      return Err(AdministrationError::AdminComesByInvitation.into());
     }
     let grant = write_grant(Role::Admin, agent_pubkey.clone(), None, authority)?;
     create_link(

@@ -110,6 +110,9 @@ pub enum OrganizationsError {
 
   #[error("Not a contact")]
   NotContact,
+
+  #[error("an accepted coordinator role carries its grant")]
+  CoordinatorRoleWithoutGrant,
 }
 
 #[derive(Debug, Error)]
@@ -125,6 +128,23 @@ pub enum AdministrationError {
 
   #[error("Unauthorized")]
   Unauthorized,
+
+  /// The same text as [`GrantValidationError::UnknownRole`]: this one is the app's,
+  /// before anything is written; that one is validation's.
+  #[error("Unknown role: {0}")]
+  UnknownRole(String),
+
+  #[error("That invitation is no longer open")]
+  InvitationNotOpen,
+
+  #[error("You have already taken up that invitation: returning needs a new one")]
+  InvitationTakenUp,
+
+  #[error("a coordinator role names its organisation")]
+  CoordinatorRoleNeedsOrganisation,
+
+  #[error("An administrator accepts the role from an invitation: invite them instead")]
+  AdminComesByInvitation,
 }
 
 #[derive(Debug, Error)]
@@ -1592,6 +1612,26 @@ mod validation_reason_tests {
       "an invitations link runs from the invited person to an invitation its inviter wrote",
     );
     reads(I::IndexTombstoneRefused, "an invitations link is never tombstoned; withdraw the invitation");
+  }
+
+  #[test]
+  fn invitation_refusals_keep_their_text() {
+    use AdministrationError as A;
+    reads(A::UnknownRole("owner".into()), "Unknown role: owner");
+    reads(A::InvitationNotOpen, "That invitation is no longer open");
+    reads(
+      A::InvitationTakenUp,
+      "You have already taken up that invitation: returning needs a new one",
+    );
+    reads(A::CoordinatorRoleNeedsOrganisation, "a coordinator role names its organisation");
+    reads(
+      A::AdminComesByInvitation,
+      "An administrator accepts the role from an invitation: invite them instead",
+    );
+    reads(
+      OrganizationsError::CoordinatorRoleWithoutGrant,
+      "an accepted coordinator role carries its grant",
+    );
   }
 
   #[test]

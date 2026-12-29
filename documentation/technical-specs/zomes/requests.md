@@ -129,7 +129,7 @@ The following link types are used to create relationships between requests and o
 
 - **RequestUpdates**: Links from the original request action to update actions (tracking chain).
 - **AllRequests**: Legacy link type (still present for backward compatibility).
-- **ActiveRequests**: Links from "requests.active" path to active request entries only.
+- **ActiveRequests**: Links from "requests.active" path to active request entries only. The target is the request's original record, never a revision (validation: "must be an original record, not a revision"), since readers take the latest revision from the original.
 - **ArchivedRequests**: Links from "requests.archived" path to archived request entries only.
 - **UserRequests**: Links from a user profile (Agent PubKey) to the requests created by that user.
 - **OrganizationRequests**: Links from an organization's ActionHash to requests associated with it.

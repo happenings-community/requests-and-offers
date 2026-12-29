@@ -117,7 +117,7 @@ The following link types are used to create relationships between offers and oth
 
 - **OfferUpdates**: Links from the original offer action to update actions (tracking chain).
 - **AllOffers**: Legacy link type (still present for backward compatibility).
-- **ActiveOffers**: Links from "offers.active" path to active offer entries only.
+- **ActiveOffers**: Links from "offers.active" path to active offer entries only. The target is the offer's original record, never a revision (validation: "must be an original record, not a revision"), since readers take the latest revision from the original.
 - **ArchivedOffers**: Links from "offers.archived" path to archived offer entries only.
 - **UserOffers**: Links from a user profile (Agent PubKey) to the offers created by that user.
 - **OrganizationOffers**: Links from an organization's ActionHash to offers associated with it.

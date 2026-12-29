@@ -331,14 +331,21 @@ pub struct ListingStatusOnly {
 /// Whether a listing's latest revision is removed, asked of the zome that holds
 /// it (`"offers"` or `"requests"`), for lists kept by other zomes (service types,
 /// mediums of exchange). A removed listing leaves every public list (ruling 51).
+///
+/// A latest revision that is missing or does not decode is an error, not "not
+/// removed": the lists leave out a listing whose state they cannot read.
 pub fn listing_is_removed(zome: &str, listing: ActionHash) -> ExternResult<bool> {
   let function = match zome {
     "offers" => "get_latest_offer_record",
     "requests" => "get_latest_request_record",
     other => return Err(crate::errors::CommonError::InvalidData(format!("no listings in {other}")).into()),
   };
-  let latest: Option<Record> = crate::external_local_call(function, zome, listing)?;
-  Ok(latest
-    .and_then(|r| r.entry().to_app_option::<ListingStatusOnly>().ok().flatten())
-    .is_some_and(|l| l.status == ListingStatus::Removed))
+  let latest: Option<Record> = crate::external_local_call(function, zome, listing.clone())?;
+  let record = latest.ok_or_else(|| crate::errors::CommonError::EntryNotFound(format!("listing {listing}")))?;
+  let state = record
+    .entry()
+    .to_app_option::<ListingStatusOnly>()
+    .map_err(crate::errors::CommonError::Serialize)?
+    .ok_or_else(|| crate::errors::CommonError::EntryNotFound(format!("listing {listing} has no entry")))?;
+  Ok(state.status == ListingStatus::Removed)
 }

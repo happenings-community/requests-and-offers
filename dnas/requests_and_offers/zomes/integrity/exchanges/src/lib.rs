@@ -737,15 +737,25 @@ fn validate_response(action: &TypedAction<CreateData>, response: &Response) -> E
     Ok(r) => r,
     Err(reason) => return invalid(reason),
   };
+  let interest = match create_record(&agreement.interest, "interest")? {
+    Ok(record) => record,
+    Err(reason) => return invalid(reason),
+  };
   match agent_for_user(&agreement.counterparty)? {
     Ok(agent) if agent == *author => {}
-    // Sent to the listing's side: anyone who stands for it may answer (ruling 52).
-    // Two of them answering within seconds is possible, since validation cannot
-    // see claims; the app asks for a claim first and readers take the first answer
-    // (ruling 67).
+    // Sent to the listing's side: anyone who stands for it may answer (ruling 52),
+    // except the member whose interest the proposal is about, who would be
+    // answering their own proposal. Two of them answering within seconds is
+    // possible, since validation cannot see claims; the app asks for a claim first
+    // and readers take the first answer (ruling 67).
     Ok(_)
       if &agreement.counterparty == listing_side_user(&agreement)
-        && stands_for_listing(author, &listing, &response.listing_grant)? => {}
+        && stands_for_listing(author, &listing, &response.listing_grant)? =>
+    {
+      if author_of(&interest) == *author {
+        return invalid(ExchangeValidationError::ResponseToOwnProposal);
+      }
+    }
     Ok(_) => return invalid(ExchangeValidationError::ResponseByNonCounterparty),
     Err(reason) => return invalid(reason),
   }
@@ -753,10 +763,6 @@ fn validate_response(action: &TypedAction<CreateData>, response: &Response) -> E
   // before any response to an agreement naming it can be, and bounds the read
   // below. Someone answering for an organisation's listing wrote neither, so
   // their whole chain is read: a cost paid only in that case.
-  let interest = match create_record(&agreement.interest, "interest")? {
-    Ok(record) => record,
-    Err(reason) => return invalid(reason),
-  };
   let own_record = if author_of(&listing) == *author {
     Some(agreement.listing.clone())
   } else if author_of(&interest) == *author {

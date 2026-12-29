@@ -120,7 +120,7 @@ pub enum LinkTypes {
 
 The application uses separate DHT paths for active and archived requests to optimize query performance:
 
-- **ActiveRequests**: `Path("requests.active")` → Request (for visible/active requests)
+- **ActiveRequests**: `Path("requests.active")` → Request (for visible/active requests); the request's original record, never a revision
 - **ArchivedRequests**: `Path("requests.archived")` → Request (for archived requests)
 
 **Benefits**:
@@ -205,7 +205,7 @@ pub enum LinkTypes {
 
 The application uses separate DHT paths for active and archived items to optimize query performance:
 
-- **ActiveOffers**: `Path("offers.active")` → Offer (for visible/active offers)
+- **ActiveOffers**: `Path("offers.active")` → Offer (for visible/active offers); the offer's original record, never a revision
 - **ArchivedOffers**: `Path("offers.archived")` → Offer (for archived offers)
 
 **Benefits**:

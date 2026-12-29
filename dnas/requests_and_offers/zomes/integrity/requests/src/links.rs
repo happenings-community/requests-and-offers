@@ -27,13 +27,14 @@ fn spec(link_type: &LinkTypes) -> Option<Spec> {
       tombstone: Tombstone::Never,
     },
     LinkTypes::AllRequests => return None,
-    // Written once, by the creator, at creation, and never rewritten: readers
-    // take the latest revision's status. Never tombstoned: a listing is removed,
+    // Written once, by the creator, at creation, and never rewritten, so it names
+    // the original: readers take the latest revision's status from there, and from
+    // a revision they would find none. Never tombstoned: a listing is removed,
     // never deleted (stewarding step 3), and archiving moves its status.
     LinkTypes::ActiveRequests => Spec {
       name: "ActiveRequests",
       base: End::Path(ACTIVE),
-      target: End::Record(&[REQUEST]),
+      target: End::Original(&[REQUEST]),
       writer: Writer::AuthorOfTarget,
       tombstone: Tombstone::Never,
     },

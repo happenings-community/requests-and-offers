@@ -172,6 +172,21 @@ fn entry_of<T: TryFrom<SerializedBytes, Error = SerializedBytesError>>(
     .ok_or(CommonError::EntryNotFound(what.to_string()).into())
 }
 
+/// A removed listing takes no new interest and no new proposal (ruling 51). Its
+/// latest revision is read from the zome that holds it; validation sees only the
+/// record a link or entry names, not which revision is latest, so this is the
+/// coordinator's rule.
+fn refuse_if_removed(listing: &ActionHash, kind: &ListingType) -> ExternResult<()> {
+  let zome = match kind {
+    ListingType::Offer => "offers",
+    ListingType::Request => "requests",
+  };
+  if utils::listing_authority::listing_is_removed(zome, listing.clone())? {
+    return Err(CommonError::InvalidData("This listing has been removed".to_string()).into());
+  }
+  Ok(())
+}
+
 fn record_at(hash: ActionHash, what: &str) -> ExternResult<Record> {
   get(hash, GetOptions::default())?.ok_or(CommonError::RecordNotFound(what.to_string()).into())
 }
@@ -396,6 +411,7 @@ fn assemble(agreement_record: Record) -> ExternResult<Exchange> {
 pub fn create_interest(input: CreateInterestInput) -> ExternResult<Record> {
   let me = my_accepted_user()?;
   let listing = root(input.listing)?;
+  refuse_if_removed(&listing, &input.listing_type)?;
   let listing_record = must_get_valid_record(listing.clone())?;
   if listing_record.action().author() == &my_pubkey()? {
     return Err(CommonError::InvalidData("a member cannot register interest in their own listing".to_string()).into());
@@ -482,6 +498,7 @@ pub fn create_agreement(input: CreateAgreementInput) -> ExternResult<Record> {
   if interest_entry.listing != listing {
     return Err(CommonError::InvalidData("interest is for a different listing".to_string()).into());
   }
+  refuse_if_removed(&listing, &interest_entry.listing_type)?;
   let interest_author = interest_record.action().author().clone();
 
   // The caller writes for the interest's side, or for the listing's: as its
@@ -645,6 +662,11 @@ pub fn respond_to_agreement(input: RespondInput) -> ExternResult<Record> {
   let listing_grant = if me == agreement.counterparty {
     None
   } else if &agreement.counterparty == listing_side_of(&agreement) {
+    // Standing for the listing, but not to answer a proposal about one's own interest.
+    let interest = entry_of::<Interest>(&record_at(agreement.interest.clone(), "interest")?, "interest")?;
+    if interest.user == me {
+      return Err(CommonError::InvalidData("You proposed this: someone else answers for the listing".to_string()).into());
+    }
     Some(my_listing_grant(&agreement.listing)?.ok_or(AdministrationError::Unauthorized)?)
   } else {
     return Err(AdministrationError::Unauthorized.into());

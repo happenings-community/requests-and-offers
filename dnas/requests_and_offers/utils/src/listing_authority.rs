@@ -340,13 +340,19 @@ struct RevisionCredit {
 /// carrying a grant: its author held that grant, in standing, then. One without: its
 /// creator's own edit, which counts if they, and an organisation's listing's
 /// organisation, were accepted then.
+///
+/// A revision this node cannot read yet (linked, but its record not arrived) is an
+/// error, not "did not count": counting it out would fall back to an older revision,
+/// so a removal still on its way would read as the listing active again. The lists
+/// leave such a listing out, and a call on it is refused, until the record arrives.
 fn revision_counts(creator: Option<&AgentPubKey>, revision: &ActionHash) -> ExternResult<bool> {
-  let Some(record) = get(revision.clone(), GetOptions::default())? else {
-    return Ok(false);
-  };
-  let Ok(Some(credit)) = record.entry().to_app_option::<RevisionCredit>() else {
-    return Ok(false);
-  };
+  let record = get(revision.clone(), GetOptions::default())?
+    .ok_or_else(|| crate::errors::CommonError::RecordNotFound(format!("listing revision {revision}")))?;
+  let credit = record
+    .entry()
+    .to_app_option::<RevisionCredit>()
+    .map_err(crate::errors::CommonError::Serialize)?
+    .ok_or_else(|| crate::errors::CommonError::EntryNotFound(format!("listing revision {revision} has no entry")))?;
   let author = record.action().author();
   let at = record.action().timestamp();
   match credit.grant {

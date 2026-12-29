@@ -1720,6 +1720,7 @@ mod validation_reason_tests {
       "You have already taken up that invitation: returning needs a new one",
     );
     reads(A::CoordinatorRoleNeedsOrganisation, "a coordinator role names its organisation");
+    reads(A::AdminLeavesByRemoval, "An administrator leaves only by remove_administrator");
     reads(
       A::AdminComesByInvitation,
       "An administrator accepts the role from an invitation: invite them instead",

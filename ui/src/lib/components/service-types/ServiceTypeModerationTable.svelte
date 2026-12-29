@@ -131,7 +131,7 @@
                         onclick={() =>
                           st.original_action_hash && handleDelete(st.original_action_hash)}
                       >
-                        Delete
+                        Retire
                       </button>
                     </div>
                   {/if}
@@ -151,7 +151,7 @@
                         onclick={() =>
                           st.original_action_hash && handleDelete(st.original_action_hash)}
                       >
-                        Delete
+                        Retire
                       </button>
                     </div>
                   {/if}

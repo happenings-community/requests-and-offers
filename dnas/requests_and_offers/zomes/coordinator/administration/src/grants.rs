@@ -530,11 +530,30 @@ pub struct RevokeRoleInput {
   pub reason: String,
 }
 
-/// Withdraws a grant. The caller needs a grant that could have given the role
-/// (`may_grant`); the revocation names it. The grant stands as a record and
-/// `can` stops returning it.
+/// Withdraws a grant: steward, moderator, coordinator or member. The caller needs a
+/// grant that could have given the role (`may_grant`); the revocation names it. The
+/// grant stands as a record and `can` stops returning it.
+///
+/// Not an administrator's network grant: an administrator leaves only by
+/// `remove_administrator`, which takes them off the roster and revokes their grant
+/// together. Revoking the grant alone left the roster listing someone with no grant,
+/// a state the app never needs and three readers had to defend against.
 #[hdk_extern]
 pub fn revoke_role(input: RevokeRoleInput) -> ExternResult<ActionHash> {
+  let grant = grant_at(&input.grant)?;
+  if is_network_admin_grant(&grant) {
+    return Err(AdministrationError::AdminLeavesByRemoval.into());
+  }
+  revoke_grant(input)
+}
+
+fn is_network_admin_grant(grant: &RoleGrant) -> bool {
+  grant.parsed_role() == Ok(Role::Admin) && grant.scope.is_none()
+}
+
+/// Withdraws a grant, any role. The callers inside this zome have already checked
+/// the rest of what their act needs: `remove_administrator` the roster.
+fn revoke_grant(input: RevokeRoleInput) -> ExternResult<ActionHash> {
   if is_revoked(&input.grant)? {
     return Err(CommonError::InvalidData("that grant is already revoked".to_string()).into());
   }
@@ -572,7 +591,7 @@ pub fn revoke_all(
   let mut revoked = 0;
   for (hash, grant) in live_grants_of(holder)? {
     if grant.parsed_role() == Ok(role) && &grant.scope == scope {
-      revoke_role(RevokeRoleInput {
+      revoke_grant(RevokeRoleInput {
         grant: hash,
         reason: reason.to_string(),
       })?;
@@ -584,8 +603,12 @@ pub fn revoke_all(
 
 /// Withdraws every live grant of one role an agent holds in a scope, for another
 /// zome: an organisation removing a coordinator. Returns how many were revoked.
+/// Never an administrator's network grants, as for `revoke_role`.
 #[hdk_extern]
 pub fn revoke_roles_of(input: RevokeRolesOfInput) -> ExternResult<usize> {
+  if input.role == Role::Admin && input.scope.is_none() {
+    return Err(AdministrationError::AdminLeavesByRemoval.into());
+  }
   revoke_all(&input.holder, input.role, &input.scope, &input.reason)
 }
 

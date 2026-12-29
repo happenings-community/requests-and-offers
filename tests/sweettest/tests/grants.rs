@@ -458,6 +458,40 @@ async fn forge_link(
     )
 }
 
+/// A `RoleRevocation`, as the integrity zome reads it.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+struct ForgedRevocation {
+    grant: ActionHash,
+    authority: ActionHash,
+    reason: String,
+}
+holochain_serialized_bytes::holochain_serial!(ForgedRevocation);
+
+/// Mallory, an administrator with a modified client, revokes her own admin grant past
+/// the app: the revocation, on her grant as its own authority (validation allows an
+/// administrator to revoke an admin grant), and its link from the grant. The roster,
+/// which only `remove_administrator` changes, still lists her.
+async fn she_revokes_her_admin_grant_past_the_app(
+    conductor: &SweetConductor,
+    mallory: &SweetCell,
+    grant: &ActionHash,
+) {
+    const ROLE_REVOCATION: u8 = 2; // utils::grants::ROLE_REVOCATION_ENTRY_INDEX
+    let administration = zome_index(conductor, mallory, "administration_integrity").await;
+    let revocation = forge_entry(
+        conductor,
+        mallory,
+        administration,
+        ROLE_REVOCATION,
+        ForgedRevocation { grant: grant.clone(), authority: grant.clone(), reason: "past the app".to_string() },
+    )
+    .await
+    .expect("validation lets an administrator revoke an admin grant");
+    forge_link(conductor, mallory, grant.clone().into(), revocation.into(), administration, GRANT_REVOCATIONS_LINK, vec![])
+        .await
+        .expect("and link it from the grant");
+}
+
 /// The app's one permission question, as any honest node asks it: the grant
 /// that lets `agent` administer the network, or none.
 async fn admin_grant_of(
@@ -3239,17 +3273,16 @@ async fn a_grant_index_link_is_the_granters_record_of_a_real_grant() {
 
 /// The network is never left with no administrator, counted from the grants.
 ///
-/// `revoke_role` is a public call and ends a role without touching the roster
-/// links, so after it the roster still lists two administrators where the
-/// grants say one. The guard used to count roster links, and so let the one
-/// administrator who was left be removed (found on the home server run of
-/// 12 November). Both doors are tried: `remove_administrator`, and
-/// `revoke_role` on the last live admin grant.
+/// Mallory, the second administrator, revokes her own admin grant past the app, so the
+/// roster still lists two administrators where the grants say one. The guard used to
+/// count roster links, and so let the one administrator who was left be removed (found
+/// on the home server run of 12 November). Removing Alice is refused; and `revoke_role`
+/// and `revoke_roles_of`, which once revoked an admin grant alone, refuse any admin
+/// grant: an administrator leaves only by `remove_administrator`.
 ///
-/// **To make this go red:** drop the guard from `revoke_role`: the second
-/// door opens and the last grant is revoked. The removal assertion needs both
-/// guards gone, because `remove_administrator` asks the same rule first,
-/// before anything is written, and then revokes through `revoke_role`.
+/// **To make this go red:** drop `AdminLeavesByRemoval` from `revoke_role`
+/// (administration `grants.rs`): the call reaches the last-administrator guard and is
+/// refused for another reason.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_last_administrator_is_counted_from_the_grants() {
     let (conductors, cells, mallory) = setup_agents_and_a_forger(1, true).await;
@@ -3266,14 +3299,8 @@ async fn the_last_administrator_is_counted_from_the_grants() {
         .await
         .expect("Alice administers the network");
 
-    // The honest revocation, by the public call: the roster is not touched.
-    let _: ActionHash = conductors[0]
-        .call(
-            &alice.zome("administration"),
-            "revoke_role",
-            serde_json::json!({ "grant": her_grant, "reason": "testing the last-administrator count" }),
-        )
-        .await;
+    // Past the app: the roster is not touched.
+    she_revokes_her_admin_grant_past_the_app(&conductors[1], &mallory, &her_grant).await;
     await_consistency_s(15, [alice, &mallory]).await.unwrap();
     assert_eq!(
         admin_grant_of(&conductors[0], alice, &her).await,
@@ -3313,8 +3340,23 @@ async fn the_last_administrator_is_counted_from_the_grants() {
     );
     refused(
         &revocation,
-        "Cannot remove last admin",
-        "revoking the last live admin grant",
+        "An administrator leaves only by remove_administrator",
+        "revoking an admin grant with revoke_role",
+    );
+    let all_of_them = reason(
+        conductors[0]
+            .call_fallible::<_, usize>(
+                &alice.zome("administration"),
+                "revoke_roles_of",
+                serde_json::json!({ "holder": me, "role": "Admin", "scope": null, "reason": "and the third" }),
+            )
+            .await
+            .map(|_| my_grant.clone()),
+    );
+    refused(
+        &all_of_them,
+        "An administrator leaves only by remove_administrator",
+        "revoking admin grants with revoke_roles_of",
     );
 
     assert!(
@@ -3510,30 +3552,25 @@ async fn an_administrator_whose_roster_link_is_gone_can_still_be_removed() {
     );
 }
 
-/// An administrator revoked by `revoke_role` can be made one again.
+/// An administrator whose grant was revoked past the app can be made one again.
 ///
-/// `revoke_role` ends the role and leaves the roster link, so the roster
-/// still lists the entity. `add_administrator` used to return early on the
+/// Mallory revokes her own admin grant with a modified client, which leaves her roster
+/// link, so the roster still lists her (`revoke_role` once did the same through the
+/// app; it now refuses admin grants). `add_administrator` used to return early on the
 /// roster's word and write nothing, leaving a listed administrator with no
 /// grant and no way to give them one through the app.
 ///
 /// **To make it go red:** have `add_administrator` return `true` when
 /// `check_if_entity_is_administrator` says the entity is listed.
 #[tokio::test(flavor = "multi_thread")]
-async fn an_administrator_revoked_by_revoke_role_can_be_added_again() {
+async fn an_administrator_revoked_past_the_app_can_be_added_again() {
     let (conductors, cells, mallory) = setup_agents_and_a_forger(1, true).await;
     let alice = &cells[0];
     let users = everyone_accepted(&conductors, &[alice, &mallory]).await;
     let her = mallory.agent_pubkey().clone();
     let first_grant = made_administrator(&conductors, alice, &mallory, &users[1]).await;
 
-    let _: ActionHash = conductors[0]
-        .call(
-            &alice.zome("administration"),
-            "revoke_role",
-            serde_json::json!({ "grant": first_grant, "reason": "testing a second appointment" }),
-        )
-        .await;
+    she_revokes_her_admin_grant_past_the_app(&conductors[1], &mallory, &first_grant).await;
     await_consistency_s(15, [alice, &mallory]).await.unwrap();
     assert_eq!(
         admin_grant_of(&conductors[0], alice, &her).await,

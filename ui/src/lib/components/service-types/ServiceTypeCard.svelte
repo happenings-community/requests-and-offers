@@ -69,10 +69,10 @@
           {/if}
           {#if onDelete}
             <button
-              aria-label="Delete service type"
+              aria-label="Retire service type"
               class="variant-ghost-error btn btn-sm"
               onclick={onDelete}
-              title="Delete service type"
+              title="Retire service type"
             >
               <svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                 <path

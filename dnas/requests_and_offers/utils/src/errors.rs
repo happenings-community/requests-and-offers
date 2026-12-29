@@ -151,6 +151,9 @@ pub enum AdministrationError {
 
   #[error("An invitation from this grant would be too many invitations from the start of the network to count: invite from a grant nearer to it")]
   InvitationTooDeep,
+
+  #[error("An administrator leaves only by remove_administrator")]
+  AdminLeavesByRemoval,
 }
 
 #[derive(Debug, Error)]

@@ -1037,3 +1037,197 @@ async fn only_a_party_or_a_stand_in_completes_reviews_or_cancels() {
     .await;
     refused(&cancellation, "only a party to the agreement writes a cancellation", "a cancellation by someone not standing for the listing");
 }
+
+/// A proposal by `cell` (on conductor `i`) on Bob's organisation listing, from an
+/// interest it registers first. Returns the proposal.
+async fn proposal_by(w: &World, i: usize, cell: &SweetCell) -> Record {
+    let interest: Record = w.conductors[i]
+        .call(&cell.zome("exchanges"), "create_interest", json!({ "listing": w.offer, "listing_type": "Offer" }))
+        .await;
+    w.sync().await;
+    let agreement: Record = w.conductors[i]
+        .call(&cell.zome("exchanges"), "create_agreement", proposal_input(w, interest.action_address()))
+        .await;
+    w.sync().await;
+    agreement
+}
+
+fn proposal_input(w: &World, interest: &ActionHash) -> serde_json::Value {
+    json!({
+        "listing": w.offer,
+        "listing_type": "Offer",
+        "interest": interest,
+        "primary": { "direction": "Provide", "resource_conforms_to": "Web design", "resource_kind": "Service", "quantity": { "value": "2", "unit": "h" } },
+        "reciprocal": { "direction": "Receive", "resource_conforms_to": "", "resource_kind": "Gift", "quantity": null },
+        "medium": "Free/Pay it Forward",
+        "medium_hash": w.fpf,
+        "terms": "Two hours, agreed by phone.",
+        "delivery_timeframe": { "Preset": "WithinTwoWeeks" }
+    })
+}
+
+/// An active list links each listing's original record, never a revision. Readers take
+/// the latest revision from the original; from a revision they find no update links, so
+/// a list link naming an earlier active revision would bring a removed listing back
+/// into the public list. Mallory, with a modified client, links the active list to a
+/// revision of her own offer and of her own request: both are refused. Her link to the
+/// original, written by the app when she posted, stands.
+///
+/// **To make this go red:** in `offers_integrity`'s link specs, let `ActiveOffers`
+/// name any record again (`End::Original` back to `End::Record`): the offer link is
+/// written. The same for `ActiveRequests` in `requests_integrity`.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_active_list_links_the_original_never_a_revision() {
+    const ACTIVE_OFFERS: u8 = 2; // LinkTypes::ActiveOffers in offers_integrity
+    const ACTIVE_REQUESTS: u8 = 2; // LinkTypes::ActiveRequests in requests_integrity
+    let w = world().await;
+    let (_, offer_revision) = mallorys_edited_offer(&w).await;
+
+    let mine: Record = w.conductors[3]
+        .call(&w.mallory.zome("requests"), "create_request", sample_request("Mallory's need", w.service_type.clone(), w.fpf.clone()))
+        .await;
+    let request_root = mine.action_address().clone();
+    w.sync().await;
+    let edited = sample_request("Mallory's need, edited", w.service_type.clone(), w.fpf.clone()).request;
+    let request_revision: Record = w.conductors[3]
+        .call(
+            &w.mallory.zome("requests"),
+            "update_request",
+            json!({
+                "original_action_hash": request_root,
+                "previous_action_hash": request_root,
+                "updated_request": edited,
+                "service_type_hash": w.service_type,
+                "medium_of_exchange_hashes": [w.fpf],
+            }),
+        )
+        .await;
+    let request_revision = request_revision.action_address().clone();
+    w.sync().await;
+
+    for (zome, path, link_type, revision, what) in [
+        ("offers_integrity", "offers.active", ACTIVE_OFFERS, offer_revision, "an active-offers link to a revision"),
+        ("requests_integrity", "requests.active", ACTIVE_REQUESTS, request_revision, "an active-requests link to a revision"),
+    ] {
+        let base: EntryHash = w.conductors[3].call(&w.mallory.zome("forge"), "forge_path_hash", path.to_string()).await;
+        let index = zome_index(&w.conductors[3], &w.mallory, zome).await;
+        let forged = reason(
+            w.conductors[3]
+                .call_fallible::<_, ActionHash>(
+                    &w.mallory.zome("forge"),
+                    "forge_link",
+                    json!({
+                        "base": AnyLinkableHash::from(base),
+                        "target": AnyLinkableHash::from(revision),
+                        "zome_index": index,
+                        "link_type": link_type,
+                        "tag": Vec::<u8>::new(),
+                    }),
+                )
+                .await,
+        );
+        refused(&forged, "must be an original record, not a revision", what);
+    }
+}
+
+/// Someone standing for an organisation's listing does not answer a proposal about
+/// their own interest. Mallory is made a coordinator of Bob's organisation, so she holds
+/// ManageListings for its listing; she registers interest in it and proposes to Bob.
+/// Answering her own proposal for the organisation is refused by the app, and past it,
+/// with her coordinator grant, by validation.
+///
+/// **To make this go red:** drop the `interest.user == me` check from
+/// `respond_to_agreement` (the app's refusal is then validation's, with another
+/// text); or drop the `ResponseToOwnProposal` check from `validate_response` in
+/// `exchanges_integrity` (her forged answer is written).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_stand_in_does_not_answer_a_proposal_about_their_own_interest() {
+    const RESPONSE: u8 = 2; // EntryTypes::Response
+    let w = world().await;
+    let mallory_user = user_of(&w.conductors[3], &w.mallory).await;
+    invite_and_accept(
+        (&w.conductors[1], &w.bob),
+        "users_organizations",
+        "invite_coordinator_to_organization",
+        json!({ "organization_original_action_hash": w.org, "user_original_action_hash": mallory_user }),
+        (&w.conductors[3], &w.mallory),
+        &[&w.alice, &w.bob, &w.carol, &w.mallory],
+    )
+    .await;
+    w.sync().await;
+
+    let proposal = proposal_by(&w, 3, &w.mallory).await;
+    let agreement = proposal.action_address().clone();
+
+    let through_the_app = reason(
+        w.conductors[3]
+            .call_fallible::<_, Record>(
+                &w.mallory.zome("exchanges"),
+                "respond_to_agreement",
+                json!({ "agreement": agreement, "accepted": true, "note": "Yes, for Bob's" }),
+            )
+            .await,
+    );
+    refused(
+        &through_the_app,
+        "You proposed this: someone else answers for the listing",
+        "the app, asked to answer one's own proposal for the organisation",
+    );
+
+    let coordinator = grant_for(&w.conductors[3], &w.mallory, "org_coordinator", Some(&w.org)).await;
+    let forged = forge_entry(
+        &w.conductors[3],
+        &w.mallory,
+        "exchanges_integrity",
+        RESPONSE,
+        ForgedResponse { agreement, accepted: true, note: "Yes, for Bob's".into(), listing_grant: Some(coordinator) },
+    )
+    .await;
+    refused(
+        &forged,
+        "a member does not answer a proposal about their own interest",
+        "an answer to one's own proposal, past the app, on a coordinator grant",
+    );
+}
+
+/// A removed listing takes no new interest and no new proposal. Carol registers
+/// interest in Bob's organisation listing; then Bob removes it. Alice's interest is
+/// refused, and so is Carol's proposal from the interest she already holds.
+///
+/// **To make this go red:** drop `refuse_if_removed` from `create_interest` (Alice's
+/// interest is written), or from `create_agreement` (Carol's proposal is written), in
+/// the exchanges coordinator.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_removed_listing_takes_no_interest_and_no_proposal() {
+    let w = world().await;
+    let interest: Record = w.conductors[2]
+        .call(&w.carol.zome("exchanges"), "create_interest", json!({ "listing": w.offer, "listing_type": "Offer" }))
+        .await;
+    w.sync().await;
+    let _: Record = w.conductors[1]
+        .call(&w.bob.zome("offers"), "remove_offer", json!({ "original_action_hash": w.offer, "reason": null }))
+        .await;
+    w.sync().await;
+
+    let alices = reason(
+        w.conductors[0]
+            .call_fallible::<_, Record>(
+                &w.alice.zome("exchanges"),
+                "create_interest",
+                json!({ "listing": w.offer, "listing_type": "Offer" }),
+            )
+            .await,
+    );
+    refused(&alices, "This listing has been removed", "interest in a removed listing");
+
+    let carols = reason(
+        w.conductors[2]
+            .call_fallible::<_, Record>(
+                &w.carol.zome("exchanges"),
+                "create_agreement",
+                proposal_input(&w, interest.action_address()),
+            )
+            .await,
+    );
+    refused(&carols, "This listing has been removed", "a proposal on a removed listing");
+}

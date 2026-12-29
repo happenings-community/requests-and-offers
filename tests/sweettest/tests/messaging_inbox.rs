@@ -1174,8 +1174,8 @@ async fn a_receipt_arrives_as_read_up_to_from_its_sender() {
         )
         .await;
 
-    // The same deadline as the nudge cases in `messaging.rs` (`SIGNAL_DEADLINE`), for
-    // the same reason: it is what the hosted runner has been measured to need.
+    // 240 seconds: what the hosted runner was measured to need for an unprimed recipient's
+    // first signal (the first zome call on a cell costs about twenty seconds, more there).
     let received = tokio::time::timeout(std::time::Duration::from_secs(240), async {
         loop {
             match bob_signals.recv().await.expect("Bob's signal channel closed") {

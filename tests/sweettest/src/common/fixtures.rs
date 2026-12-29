@@ -93,36 +93,6 @@ pub struct UpdateEntityStatusInput {
     pub new_status: StatusInput,
 }
 
-/// Input for `suspend_entity_temporarily` zome call.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct SuspendEntityTemporarilyInput {
-    pub entity: String,
-    pub entity_original_action_hash: ActionHash,
-    pub status_original_action_hash: ActionHash,
-    pub status_previous_action_hash: ActionHash,
-    pub reason: String,
-    pub duration_in_days: u32,
-}
-
-/// Input for `suspend_entity_indefinitely` / `unsuspend_entity` etc.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct SuspendEntityIndefinitelyInput {
-    pub entity: String,
-    pub entity_original_action_hash: ActionHash,
-    pub status_original_action_hash: ActionHash,
-    pub status_previous_action_hash: ActionHash,
-    pub reason: String,
-}
-
-/// Input for `unsuspend_entity` / `unsuspend_entity_if_time_passed`.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct UnsuspendEntityInput {
-    pub entity: String,
-    pub entity_original_action_hash: ActionHash,
-    pub status_original_action_hash: ActionHash,
-    pub status_previous_action_hash: ActionHash,
-}
-
 /// Status input for `update_entity_status`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct StatusInput {

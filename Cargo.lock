@@ -28,7 +28,6 @@ name = "administration"
 version = "0.0.1"
 dependencies = [
  "administration_integrity",
- "chrono",
  "hdk",
  "serde",
  "utils",

@@ -11,7 +11,7 @@
 //! Status zome functions covered here:
 //!   suggest_service_type, get_pending_service_types, get_approved_service_types,
 //!   get_rejected_service_types, approve_service_type, reject_service_type,
-//!   reject_approved_service_type, is_service_type_approved
+//!   delete_service_type, is_service_type_approved
 
 use holochain::prelude::*;
 use holochain::sweettest::*;
@@ -307,17 +307,19 @@ async fn admin_can_reject_pending_service_type() {
     assert!(!is_approved);
 }
 
-/// Admin rejects an already-approved service type.
-/// Translated from `admin-moderation.test.ts / Admin can reject an already approved service type`.
+/// Admin takes an approved service type out of use, as the admin page does: its button
+/// calls `delete_service_type`. (Translated from `admin-moderation.test.ts / Admin can
+/// reject an already approved service type`, which used `reject_approved_service_type`,
+/// a second route the interface never called; it is gone.)
 #[tokio::test(flavor = "multi_thread")]
-async fn admin_can_reject_approved_service_type() {
+async fn admin_can_take_an_approved_service_type_out_of_use() {
     let (conductors, alice, bob, _alice_user_hash, bob_user_hash) = setup().await;
 
     accept_entity(&conductors[0], &alice, ENTITY_USERS, bob_user_hash).await;
     await_consistency_s(15, [&alice, &bob]).await.unwrap();
 
     let suggestion: Record = conductors[1]
-        .call(&bob.zome("service_types"), "suggest_service_type", sample_service_type("Approve Then Reject"))
+        .call(&bob.zome("service_types"), "suggest_service_type", sample_service_type("Approve Then Retire"))
         .await;
     let hash = suggestion.signed_action.hashed.hash.clone();
 
@@ -334,16 +336,11 @@ async fn admin_can_reject_approved_service_type() {
         .await;
     assert!(is_approved_before);
 
-    // Then reject the approved one.
-    let _: () = conductors[0]
-        .call(&alice.zome("service_types"), "reject_approved_service_type", hash.clone())
+    // Then take the approved one out of use.
+    let _: ActionHash = conductors[0]
+        .call(&alice.zome("service_types"), "delete_service_type", hash.clone())
         .await;
     await_consistency_s(15, [&alice, &bob]).await.unwrap();
-
-    let rejected: Vec<Record> = conductors[0]
-        .call(&alice.zome("service_types"), "get_rejected_service_types", ())
-        .await;
-    assert!(rejected.iter().any(|r| r.signed_action.hashed.hash == hash));
 
     let approved: Vec<Record> = conductors[0]
         .call(&alice.zome("service_types"), "get_approved_service_types", ())
@@ -512,7 +509,8 @@ async fn regular_user_cannot_call_create_service_type_directly() {
 
 // ── Edge cases ────────────────────────────────────────────────────────────────
 
-/// A service type can only be in one status list at a time (pending → approved → rejected).
+/// A service type is in one status list at a time (pending, then approved), and in none
+/// once taken out of use.
 /// Translated from `edge-cases.test.ts / Service type cannot be in multiple status lists simultaneously`.
 #[tokio::test(flavor = "multi_thread")]
 async fn service_type_state_exclusivity() {
@@ -549,15 +547,15 @@ async fn service_type_state_exclusivity() {
     assert!(in_approved(&a), "Should be in approved");
     assert!(!in_rejected(&r), "Should not be in rejected");
 
-    // After rejection — rejected only.
-    let _: () = conductors[0].call(&alice.zome("service_types"), "reject_approved_service_type", hash.clone()).await;
+    // Taken out of use, as the admin page does it: in no list.
+    let _: ActionHash = conductors[0].call(&alice.zome("service_types"), "delete_service_type", hash.clone()).await;
     await_consistency_s(15, [&alice, &bob]).await.unwrap();
     let p: Vec<Record> = conductors[0].call(&alice.zome("service_types"), "get_pending_service_types", ()).await;
     let a: Vec<Record> = conductors[0].call(&alice.zome("service_types"), "get_approved_service_types", ()).await;
     let r: Vec<Record> = conductors[0].call(&alice.zome("service_types"), "get_rejected_service_types", ()).await;
-    assert!(!in_pending(&p), "Should not be in pending after rejection");
-    assert!(!in_approved(&a), "Should not be in approved after rejection");
-    assert!(in_rejected(&r), "Should be in rejected");
+    assert!(!in_pending(&p), "Should not be in pending once out of use");
+    assert!(!in_approved(&a), "Should not be in approved once out of use");
+    assert!(!in_rejected(&r), "Should not be in rejected once out of use");
 }
 
 /// Approving an already-approved service type fails gracefully.

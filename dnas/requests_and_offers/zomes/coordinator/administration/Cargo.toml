@@ -12,4 +12,3 @@ utils = { workspace = true }
 hdk = { workspace = true }
 serde = { workspace = true }
 administration_integrity = { workspace = true }
-chrono = { workspace = true }

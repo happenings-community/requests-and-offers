@@ -145,7 +145,9 @@ pub fn init(_: ()) -> ExternResult<InitCallbackResult> {
 ///
 /// So a nudge reaches a recipient only if they are online *and* already
 /// discovered by this agent, and neither condition is reported back.
-#[hdk_extern]
+///
+/// Not a zome function: `send_message` calls it for the recipients of what it
+/// stored, so no client can nudge arbitrary agents with arbitrary hashes.
 pub fn send_nudge(input: SendNudgeInput) -> ExternResult<()> {
     send_remote_signal(RemotePayload::Nudge { hash: input.hash }, input.agents)
 }

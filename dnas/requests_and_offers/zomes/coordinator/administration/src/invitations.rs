@@ -33,6 +33,59 @@ pub struct InvitationView {
   pub invitation: Invitation,
   pub inviter: AgentPubKey,
   pub at: Timestamp,
+  /// The name of the organisation the invitation is into (membership, or a role scoped
+  /// to it), so two invitations from different organisations read differently.
+  #[serde(default)]
+  pub organization_name: Option<String>,
+}
+
+/// Only the name of an organisation, read from its latest revision.
+#[derive(Deserialize, Debug)]
+struct NamedOrganization {
+  name: String,
+}
+
+/// The organisation an offer is into, if any.
+fn offer_organization(offer: &Offer) -> Option<ActionHash> {
+  match offer {
+    Offer::Membership { organization } => Some(organization.clone()),
+    Offer::Role { scope, .. } => scope.clone(),
+  }
+}
+
+fn organization_name(organization: &ActionHash) -> ExternResult<Option<String>> {
+  let record: Option<Record> =
+    external_local_call("get_latest_organization_record", "users_organizations", organization.clone())?;
+  Ok(
+    record
+      .and_then(|record| match record.entry().as_option() {
+        Some(Entry::App(bytes)) => decode::<_, NamedOrganization>(bytes.bytes()).ok(),
+        _ => None,
+      })
+      .map(|organization| organization.name),
+  )
+}
+
+/// Whether this device has already taken up an invitation: a grant it wrote from it,
+/// revoked since or not, or a member link it wrote carrying it, removed since or not.
+/// An invitation is spent once taken up (Sam, 29 December, on #697): someone removed
+/// from an organisation, or from a role, returns only by a new invitation.
+fn taken_up(invitation: &ActionHash) -> ExternResult<bool> {
+  let prefix = invitation.get_raw_39();
+  for record in query(ChainQueryFilter::new().include_entries(true))? {
+    match &record.action().data {
+      ActionData::CreateLink(link) if link.tag.0.starts_with(prefix) => return Ok(true),
+      ActionData::Create(_) => {
+        if let Ok(Some(grant)) = record.entry().to_app_option::<RoleGrant>() {
+          if matches!(&grant.authority, Authority::Invitation { invitation: taken, .. } if taken == invitation) {
+            return Ok(true);
+          }
+        }
+      }
+      _ => {}
+    }
+  }
+  Ok(false)
 }
 
 /// The caller's User record and the `UserAgents` link that proves this device
@@ -319,14 +372,6 @@ fn held_by_the_creator(grant: &RoleGrant) -> ExternResult<bool> {
 #[hdk_extern]
 pub fn get_my_invitations(_: ()) -> ExternResult<Vec<InvitationView>> {
   let mine = my_device()?;
-  let me = agent_info()?.agent_initial_pubkey;
-  let accepted: Vec<ActionHash> = crate::grants::held_grants_of(&me)?
-    .into_iter()
-    .filter_map(|(_, grant)| match grant.authority {
-      Authority::Invitation { invitation, .. } => Some(invitation),
-      _ => None,
-    })
-    .collect();
   let now = sys_time()?;
   let mut open = Vec::new();
   for link in get_links(
@@ -341,7 +386,7 @@ pub fn get_my_invitations(_: ()) -> ExternResult<Vec<InvitationView>> {
     let Some(hash) = link.target.into_action_hash() else {
       continue;
     };
-    if accepted.contains(&hash) {
+    if taken_up(&hash)? {
       continue;
     }
     let Some(invitation) = open_at(&hash, now)? else {
@@ -357,11 +402,16 @@ pub fn get_my_invitations(_: ()) -> ExternResult<Vec<InvitationView>> {
         continue;
       }
     }
+    let organization_name = match offer_organization(&invitation.offer) {
+      Some(organization) => organization_name(&organization)?,
+      None => None,
+    };
     open.push(InvitationView {
       hash,
       invitation,
       inviter: link.author,
       at: link.timestamp,
+      organization_name,
     });
   }
   Ok(open)
@@ -374,6 +424,9 @@ pub fn accept_invitation(invitation_hash: ActionHash) -> ExternResult<bool> {
   let now = sys_time()?;
   let invitation =
     open_at(&invitation_hash, now)?.ok_or(CommonError::InvalidData("That invitation is no longer open".to_string()))?;
+  if taken_up(&invitation_hash)? {
+    return Err(CommonError::InvalidData("You have already taken up that invitation: returning needs a new one".to_string()).into());
+  }
   let mine = my_device()?;
   if mine.user != invitation.invitee {
     return Err(AdministrationError::Unauthorized.into());

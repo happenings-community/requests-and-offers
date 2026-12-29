@@ -27,14 +27,16 @@ const withService = <A>(
 /** What an invitation offers, in words. */
 export function describeInvitation(view: InvitationView): string {
   const offer = view.invitation.offer;
-  if ('Membership' in offer) return 'Become a member of an organisation';
+  // Two invitations from different organisations must read differently.
+  const organisation = view.organization_name ? view.organization_name : 'an organisation';
+  if ('Membership' in offer) return `Become a member of ${organisation}`;
   switch (offer.Role.role) {
     case 'admin':
       return 'Become an administrator of this network';
     case 'steward':
       return 'Become a steward of this network';
     case 'org_coordinator':
-      return 'Become a coordinator of an organisation';
+      return `Become a coordinator of ${organisation}`;
     default:
       return `Take up the ${offer.Role.role} role`;
   }

@@ -35,6 +35,8 @@ export type InvitationView = {
   invitation: Invitation;
   inviter: AgentPubKey;
   at: number;
+  /** The organisation the invitation is into, by name, when it is into one. */
+  organization_name?: string | null;
 };
 
 // ============================================================================

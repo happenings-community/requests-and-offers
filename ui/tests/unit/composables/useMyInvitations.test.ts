@@ -24,6 +24,24 @@ describe('describeInvitation', () => {
   });
 });
 
+describe('describeInvitation with organisations', () => {
+  it('names the organisation, so two invitations from different ones read differently', () => {
+    const into = (name: string, offer: InvitationView['invitation']['offer']) => ({
+      ...view(offer),
+      organization_name: name
+    });
+    const garden = into('Garden Share', { Membership: { organization: hash } });
+    const tools = into('Tool Library', {
+      Membership: { organization: new Uint8Array(39).fill(9) }
+    });
+    expect(describeInvitation(garden)).toBe('Become a member of Garden Share');
+    expect(describeInvitation(tools)).toBe('Become a member of Tool Library');
+    expect(
+      describeInvitation(into('Tool Library', { Role: { role: 'org_coordinator', scope: hash } }))
+    ).toBe('Become a coordinator of Tool Library');
+  });
+});
+
 describe('unannounced', () => {
   it('leaves out invitations already announced, in their order', async () => {
     const { unannounced } = await import(

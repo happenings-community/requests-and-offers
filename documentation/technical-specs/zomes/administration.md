@@ -119,6 +119,8 @@ Roles and memberships are given by consent (stewarding step 2). Someone who coul
 
 **Accepting.** The accepted grant carries `Authority::Invitation { invitation, device }`, where `device` is the `UserAgents` link from the invited person's User record to the accepting key.
 
+**An invitation is spent once taken up.** Someone removed from an organisation, or from a role, returns only by a new invitation. The app neither lists nor accepts an invitation this device has already taken up, whether the grant or member link it wrote has been revoked or removed since. Validation already refuses a second grant from one invitation on the same chain; for membership the reader counts only the first member link carrying an invitation, so a second one written past the app counts no one.
+
 ##### `invite`
 
 ```rust
@@ -135,7 +137,7 @@ pub fn invite(input: InviteInput) -> ExternResult<ActionHash>
 pub fn get_my_invitations(_: ()) -> ExternResult<Vec<InvitationView>>
 ```
 
-- The invitations made to the caller that are still open and that this device has not accepted, each as `{ hash, invitation, inviter, at }`
+- The invitations made to the caller that are still open and that this device has not taken up, each as `{ hash, invitation, inviter, at, organization_name }`. `organization_name` names the organisation a membership, or a role scoped to one, is into, so two invitations from different organisations read differently
 
 ##### `accept_invitation`
 
@@ -144,7 +146,7 @@ pub fn accept_invitation(invitation_hash: ActionHash) -> ExternResult<bool>
 ```
 
 - Takes up an invitation made to the caller: writes their own grant from it, with the links that go with the role, or their membership link (through `users_organizations`' `accept_membership` or `link_accepted_coordinator`)
-- Needs the invitation still open and made to the caller, and the caller accepted now (not pending, suspended or rejected)
+- Needs the invitation still open, made to the caller and not already taken up on this device ("You have already taken up that invitation: returning needs a new one"), and the caller accepted now (not pending, suspended or rejected)
 
 ##### `withdraw_invitation`
 

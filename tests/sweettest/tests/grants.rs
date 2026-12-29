@@ -4630,6 +4630,28 @@ async fn a_withdrawn_invitation_confers_nothing() {
     )
     .await
     .expect("validation cannot see the withdrawal, so the acceptance is written");
+    // Indexed as an acceptance through the app indexes it, so every reader can find it:
+    // her grants, the grants of the role, and the administrators roster.
+    const AGENT_ADMINISTRATORS_LINK: u8 = 1; // LinkTypes::AgentAdministrators
+    const AGENT_GRANTS_LINK: u8 = 6; // LinkTypes::AgentGrants
+    const ALL_GRANTS_LINK: u8 = 7; // LinkTypes::AllGrants
+    const ALL_ADMINISTRATORS_LINK: u8 = 0; // LinkTypes::AllAdministrators
+    let seed_tag = seed.get_raw_39().to_vec();
+    let admin_grants: EntryHash =
+        conductors[1].call(&mallory.zome("forge"), "forge_path_hash", "grants.admin".to_string()).await;
+    let roster: EntryHash =
+        conductors[1].call(&mallory.zome("forge"), "forge_path_hash", "network.administrators".to_string()).await;
+    let (admin_grants, roster) = (AnyLinkableHash::from(admin_grants), AnyLinkableHash::from(roster));
+    for (base, target, link_type, what) in [
+        (AnyLinkableHash::from(me.clone()), AnyLinkableHash::from(seed.clone()), AGENT_GRANTS_LINK, "her grants"),
+        (admin_grants, AnyLinkableHash::from(seed.clone()), ALL_GRANTS_LINK, "the role's grants"),
+        (AnyLinkableHash::from(me.clone()), roster.clone(), AGENT_ADMINISTRATORS_LINK, "her roster link"),
+        (roster, AnyLinkableHash::from(users[1].clone()), ALL_ADMINISTRATORS_LINK, "the roster"),
+    ] {
+        forge_link(&conductors[1], &mallory, base, target, administration, link_type, seed_tag.clone())
+            .await
+            .unwrap_or_else(|e| panic!("the withdrawn acceptance is indexed in {what}: {e:?}"));
+    }
     let mut tag = into_org.get_raw_39().to_vec();
     tag.extend_from_slice(hers.device.get_raw_39());
     forge_link(
@@ -4729,6 +4751,105 @@ async fn a_withdrawn_invitation_confers_nothing() {
         members.iter().all(|link| link.target != AnyLinkableHash::from(users[1].clone())),
         "a member link accepted from a withdrawn invitation, or carrying a coordinator grant from one, counts no one: {members:?}"
     );
+
+    // The control: an open invitation, accepted through the app, does count, by both
+    // the permission and the roster, so the checks above can see a grant that counts.
+    invite_administrator((&conductors[0], alice), &users[1], (&conductors[1], &mallory), &both).await;
+    let administers: bool = conductors[0]
+        .call(
+            &alice.zome("administration"),
+            "check_if_agent_is_administrator",
+            serde_json::json!({ "entity": "network", "agent_pubkey": me }),
+        )
+        .await;
+    assert!(administers, "an admin grant accepted from an open invitation counts");
+    let administrators: Vec<AgentPubKey> = conductors[0]
+        .call(&alice.zome("administration"), "get_live_administrator_agents", ())
+        .await;
+    assert!(administrators.contains(&me), "and the roster counts her: {administrators:?}");
+}
+
+/// An invitation is spent once taken up (Sam, 29 December, on #697): someone removed
+/// from an organisation returns only by a new invitation. Alice invites Mallory into her
+/// organisation and Mallory accepts; Alice removes her. The old invitation is no longer
+/// in Mallory's list, the app refuses it, and a second member link she writes from it
+/// past the app counts for nothing. A new invitation brings her back.
+///
+/// **To make this go red:** drop `taken_up` from `get_my_invitations` or
+/// `accept_invitation` (administration `invitations.rs`), or `first_to_take_up` from
+/// the member reader (users_organizations `organization.rs`).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_removed_member_returns_only_by_a_new_invitation() {
+    let (conductors, cells, mallory) = setup_agents_and_a_forger(1, true).await;
+    let alice = &cells[0];
+    let both = [alice, &mallory];
+    let users = everyone_accepted(&conductors, &both).await;
+    let users_organizations = zome_index(&conductors[1], &mallory, "users_organizations_integrity").await;
+    let hers: MyDevice = conductors[1].call(&mallory.zome("users_organizations"), "get_my_device", ()).await;
+    let org: Record = conductors[0]
+        .call(&alice.zome("users_organizations"), "create_organization", sample_organization("Alice's"))
+        .await;
+    let org = org.action_address().clone();
+    await_consistency_s(15, both).await.unwrap();
+    accept_entity(&conductors[0], alice, ENTITY_ORGANIZATIONS, org.clone()).await;
+    await_consistency_s(15, both).await.unwrap();
+
+    let first = invite_and_accept(
+        (&conductors[0], alice),
+        "users_organizations",
+        "invite_member_to_organization",
+        pair(&org, &users[1]),
+        (&conductors[1], &mallory),
+        &both,
+    )
+    .await;
+    assert!(is_member(&conductors[0], alice, &org, &users[1]).await, "Mallory joins");
+    let _: ActionHash = conductors[0]
+        .call(&alice.zome("users_organizations"), "remove_organization_member", pair(&org, &users[1]))
+        .await;
+    await_consistency_s(15, both).await.unwrap();
+    assert!(!is_member(&conductors[0], alice, &org, &users[1]).await, "Alice removes her");
+
+    let listed: Vec<OpenInvitation> =
+        conductors[1].call(&mallory.zome("administration"), "get_my_invitations", ()).await;
+    assert!(listed.iter().all(|i| i.hash != first), "the spent invitation is not offered again");
+    let again = reason(
+        conductors[1]
+            .call_fallible::<_, bool>(&mallory.zome("administration"), "accept_invitation", first.clone())
+            .await,
+    );
+    assert!(
+        again.as_ref().is_err_and(|e| e.contains("You have already taken up that invitation")),
+        "the app refuses a spent invitation: {again:?}"
+    );
+
+    // Past the app: a second member link from the same invitation, from her own device.
+    let mut tag = first.get_raw_39().to_vec();
+    tag.extend_from_slice(hers.device.get_raw_39());
+    forge_link(
+        &conductors[1],
+        &mallory,
+        org.clone().into(),
+        users[1].clone().into(),
+        users_organizations,
+        ORGANIZATION_MEMBERS_LINK,
+        tag,
+    )
+    .await
+    .expect("validation cannot see the removal, so the link is written");
+    await_consistency_s(15, both).await.unwrap();
+    assert!(!is_member(&conductors[0], alice, &org, &users[1]).await, "a spent invitation counts no one again");
+
+    invite_and_accept(
+        (&conductors[0], alice),
+        "users_organizations",
+        "invite_member_to_organization",
+        pair(&org, &users[1]),
+        (&conductors[1], &mallory),
+        &both,
+    )
+    .await;
+    assert!(is_member(&conductors[0], alice, &org, &users[1]).await, "a new invitation brings her back");
 }
 
 /// Whether an organisation counts a user among its members.

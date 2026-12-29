@@ -356,9 +356,20 @@ pub fn get_organization_members_links(
   // from any other moment, so the read side decides, as for coordinators:
   // - the organisation's creator, whose link an approval writes;
   // - a link the member wrote themselves: from an invitation (counted if it was still
-  //   open when they accepted), or on accepting a coordinator invitation.
+  //   open when they accepted, and if it is the first link to take that invitation up,
+  //   removed since or not: an invitation is spent once taken up), or on accepting a
+  //   coordinator invitation.
   // A link someone else wrote for anyone but the creator shows no one.
   let creator = creator_user(&organization_original_action_hash)?;
+  let every_link = get_links(
+    LinkQuery::new(
+      organization_original_action_hash.clone(),
+      LinkTypes::OrganizationMembers
+        .try_into_filter()
+        .map_err(|e| CommonError::LinkError(e.to_string()))?,
+    ),
+    GetStrategy::Network,
+  )?;
   let mut counted = Vec::new();
   for link in current_links(organization_original_action_hash.clone(), LinkTypes::OrganizationMembers)? {
     let Some(member) = link.target.clone().into_action_hash() else {
@@ -376,7 +387,8 @@ pub fn get_organization_members_links(
       continue;
     }
     let consented = if let Ok((invitation, _)) = invitation_from_tag(&link.tag) {
-      utils::external_local_call::<_, bool>(
+      first_to_take_up(&every_link, &invitation, &link)
+        && utils::external_local_call::<_, bool>(
         "invitation_was_open",
         "administration",
         InvitationOpenInput {
@@ -411,6 +423,18 @@ pub fn get_organization_members_links(
     }
   }
   Ok(counted)
+}
+
+/// Whether `link` is the earliest member link carrying `invitation`, among every member
+/// link of the organisation, removed or not. Only the invitee can write one (validation
+/// checks the device proof), so a later one is the same person taking it up again.
+fn first_to_take_up(every_link: &[Link], invitation: &ActionHash, link: &Link) -> bool {
+  let prefix = invitation.get_raw_39();
+  every_link
+    .iter()
+    .filter(|other| other.tag.0.starts_with(prefix))
+    .min_by_key(|other| (other.timestamp, other.create_link_hash.clone()))
+    .is_some_and(|first| first.create_link_hash == link.create_link_hash)
 }
 
 /// The User record of the person who created an organisation, if it can be read.

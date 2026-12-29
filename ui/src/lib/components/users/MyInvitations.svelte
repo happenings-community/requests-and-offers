@@ -15,7 +15,8 @@
       accepted
         ? { message: 'Invitation accepted', background: 'variant-filled-success' }
         : {
-            message: 'That invitation could not be accepted. It may have been withdrawn.',
+            message:
+              'That invitation could not be accepted. It may have been withdrawn, or already taken up.',
             background: 'variant-filled-error'
           }
     );

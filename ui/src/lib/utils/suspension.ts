@@ -40,3 +40,20 @@ export function decodedSuspensionEnd(value: unknown): number | undefined {
   if (typeof value === 'bigint') return Number(value);
   return undefined;
 }
+
+/**
+ * Whether a status is a suspension in force at `nowMs`: indefinite, or temporary with
+ * its end still ahead. A suspended person keeps their roles on record, but their
+ * grants do not count until they are reinstated (ruling 59); a temporary suspension
+ * whose end has passed counts again, as the zomes read it.
+ */
+export function suspendedNow(
+  status: { status_type: string; suspended_until?: number | null } | undefined,
+  nowMs: number = Date.now()
+): boolean {
+  if (!status) return false;
+  if (status.status_type === 'suspended indefinitely') return true;
+  if (status.status_type !== 'suspended temporarily') return false;
+  const end = suspensionEndDate(status.suspended_until);
+  return !end || end.getTime() > nowMs;
+}

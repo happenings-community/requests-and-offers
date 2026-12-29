@@ -3,6 +3,7 @@ import {
   decodedSuspensionEnd,
   remainingMs,
   suspensionEnd,
+  suspendedNow,
   suspensionEndDate
 } from '$lib/utils/suspension';
 
@@ -56,5 +57,29 @@ describe('decodedSuspensionEnd', () => {
   it('reads text as no end at all', () => {
     expect(decodedSuspensionEnd('2026-11-25T23:00:00.000Z')).toBeUndefined();
     expect(decodedSuspensionEnd(null)).toBeUndefined();
+  });
+});
+
+describe('suspendedNow', () => {
+  const now = Date.UTC(2027, 0, 10);
+  it('is true for an indefinite suspension', () => {
+    expect(suspendedNow({ status_type: 'suspended indefinitely' }, now)).toBe(true);
+  });
+  it('is true for a temporary suspension until its end, and false after', () => {
+    const end = suspensionEnd(3, now);
+    expect(suspendedNow({ status_type: 'suspended temporarily', suspended_until: end }, now)).toBe(
+      true
+    );
+    expect(
+      suspendedNow(
+        { status_type: 'suspended temporarily', suspended_until: end },
+        now + 4 * 86_400_000
+      )
+    ).toBe(false);
+  });
+  it('is false for any other status, or none', () => {
+    expect(suspendedNow({ status_type: 'accepted' }, now)).toBe(false);
+    expect(suspendedNow({ status_type: 'rejected' }, now)).toBe(false);
+    expect(suspendedNow(undefined, now)).toBe(false);
   });
 });

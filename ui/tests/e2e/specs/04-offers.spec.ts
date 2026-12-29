@@ -281,12 +281,14 @@ test.describe.serial('04 — offers: full lifecycle through the UI', () => {
 
     await page.getByRole('button', { name: 'Remove', exact: true }).first().click();
     await expect(page.locator('text=Remove this offer?').first()).toBeVisible({ timeout: 10_000 });
-    // The reason is optional for your own listing.
+    // The reason is optional for your own listing; given here, it is kept and shown.
+    await page.getByLabel('Reason (optional)').fill('No longer offered');
     await page.getByRole('button', { name: 'Submit', exact: true }).click();
 
     await expect(page.locator(`text=${OFFER_TITLE}`)).toBeHidden({ timeout: 15_000 });
     await page.getByRole('button', { name: /Removed/ }).click();
     await expect(page.locator(`text=${OFFER_TITLE}`).first()).toBeVisible({ timeout: 15_000 });
     await expect(page.getByTestId('removed-badge').first()).toBeVisible();
+    await expect(page.getByText('Reason: No longer offered').first()).toBeVisible();
   });
 });

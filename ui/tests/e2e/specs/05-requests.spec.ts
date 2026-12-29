@@ -203,9 +203,22 @@ test.describe.serial('05 — requests: full lifecycle through the UI', () => {
     await expect(page.locator('text=Remove this request?').first()).toBeVisible({
       timeout: 10_000
     });
+    await page.getByLabel('Reason (optional)').fill('Found someone');
     await page.getByRole('button', { name: 'Submit', exact: true }).click();
 
     await expect(page).toHaveURL(/\/requests(\?|$)/, { timeout: 15_000 });
     await expect(page.locator(`text=${REQUEST_TITLE}`)).toBeHidden({ timeout: 15_000 });
+
+    // Kept, not deleted: My Listings shows it under Removed, with the reason.
+    await gotoApp(page, '/my-listings');
+    await expect(page.getByRole('heading', { name: 'My Listings' })).toBeVisible({
+      timeout: 15_000
+    });
+    await page.getByRole('button', { name: /Removed/ }).click();
+    await expect(page.locator(`text=${REQUEST_TITLE_EDITED}`).first()).toBeVisible({
+      timeout: 15_000
+    });
+    await expect(page.getByTestId('removed-badge').first()).toBeVisible();
+    await expect(page.getByText('Reason: Found someone').first()).toBeVisible();
   });
 });

@@ -38,9 +38,25 @@ fn current_links(organization: ActionHash, link_type: LinkTypes) -> ExternResult
   Ok(links.into_iter().filter(|link| !removed.contains(&link.create_link_hash)).collect())
 }
 
-/// The member, coordinator and contact links of an organisation that a removal names.
-/// An `OrganizationRemovals` link validates only when its removal does, so every
-/// removal reached here is valid.
+/// Whether a removal counts: a leaving (validation checked its device proof), or one
+/// on a grant that still stood when the removal was written. Validation sees only that
+/// the grant covered the act, not a revocation or whether it was consented to, so a
+/// former coordinator's removal on their revoked grant is valid and ends nothing
+/// (Soushi, 30 December, on #697: readers ask whether a grant stood, everywhere).
+fn removal_counts(removal: &Removal, written_at: Timestamp) -> ExternResult<bool> {
+  match &removal.grant {
+    None => Ok(true),
+    Some(grant) => utils::external_local_call::<_, bool>(
+      "grant_stood_when_linked",
+      "administration",
+      GrantAtInput { grant: grant.clone(), at: written_at },
+    ),
+  }
+}
+
+/// The member, coordinator and contact links of an organisation that a counted removal
+/// names. An `OrganizationRemovals` link validates only when its removal does, so every
+/// removal reached here is valid; [`removal_counts`] decides whether it ends anything.
 fn removed_links(organization: ActionHash) -> ExternResult<std::collections::HashSet<ActionHash>> {
   let filter = LinkTypes::OrganizationRemovals
     .try_into_filter()
@@ -52,7 +68,9 @@ fn removed_links(organization: ActionHash) -> ExternResult<std::collections::Has
     };
     if let Some(record) = get(hash, GetOptions::default())? {
       if let Ok(Some(removal)) = record.entry().to_app_option::<Removal>() {
-        removed.insert(removal.link);
+        if removal_counts(&removal, record.action().timestamp())? {
+          removed.insert(removal.link);
+        }
       }
     }
   }
@@ -100,6 +118,9 @@ fn membership_ended(organization: &ActionHash, member: &ActionHash, since: Times
     let Ok(Some(removal)) = record.entry().to_app_option::<Removal>() else {
       continue;
     };
+    if !removal_counts(&removal, at)? {
+      continue;
+    }
     let Some(removed) = get(removal.link, GetOptions::default())? else {
       continue;
     };
@@ -794,7 +815,23 @@ pub fn is_organization_coordinator(input: OrganizationUserInput) -> ExternResult
 pub fn get_organization_contacts_links(
   organization_original_action_hash: ActionHash,
 ) -> ExternResult<Vec<Link>> {
-  current_links(organization_original_action_hash, LinkTypes::OrganizationContacts)
+  // A contact link counts only on a ManageOrganisation grant that stood when it was
+  // written: validation cannot see a revocation, so a former coordinator can write
+  // one on their revoked grant, and it names no one.
+  let mut counted = Vec::new();
+  for link in current_links(organization_original_action_hash, LinkTypes::OrganizationContacts)? {
+    let Ok(grant) = contact_tag_parts(&link.tag).0 else {
+      continue;
+    };
+    if utils::external_local_call::<_, bool>(
+      "grant_stood_when_linked",
+      "administration",
+      GrantAtInput { grant, at: link.timestamp },
+    )? {
+      counted.push(link);
+    }
+  }
+  Ok(counted)
 }
 
 #[hdk_extern]
@@ -1088,6 +1125,10 @@ pub fn remove_organization_coordinator(input: OrganizationUserInput) -> ExternRe
     })
     .ok_or(CommonError::LinkNotFound("coordinator".to_string()))?;
 
+  // The removal first: it counts only on a grant that stood when it was written, and
+  // a coordinator leaving removes themselves on their own grant, which goes next.
+  remove_link(&input.organization_original_action_hash.0, &link, grant, None)?;
+
   // Their coordinator grants go with the link; what they did as coordinator stands.
   for agent in get_user_agents(input.user_original_action_hash.0.clone())? {
     revoke_roles_of(RevokeRolesOfInput {
@@ -1097,8 +1138,6 @@ pub fn remove_organization_coordinator(input: OrganizationUserInput) -> ExternRe
       reason: "removed as coordinator".to_string(),
     })?;
   }
-
-  remove_link(&input.organization_original_action_hash.0, &link, grant, None)?;
 
   Ok(true)
 }

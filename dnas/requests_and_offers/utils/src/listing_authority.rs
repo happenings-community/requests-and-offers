@@ -175,6 +175,16 @@ pub fn check_listing_authority(
     }),
   };
 
+  // A creator's change carries no grant, or their moderation grant, which an
+  // administrator or steward who posted carries while the organisation is out (Sam,
+  // 30 December). Any other grant would make the change count on the read side, where
+  // a grant is asked only whether it stood, not what it covers.
+  if is_creator && new.grant.is_some() {
+    if let Err(reason) = check_act(&new.grant, author, &Ability::ModerateListings, &None)? {
+      return refuse(ListingValidationError::CreatorGrantNotModeration(reason.to_string()));
+    }
+  }
+
   // A removed listing: restore it, or nothing.
   if before.status == ListingStatus::Removed {
     if new.status != ListingStatus::Active || !replaced.same_content {

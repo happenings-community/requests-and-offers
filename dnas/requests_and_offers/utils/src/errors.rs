@@ -1276,6 +1276,9 @@ pub enum ListingValidationError {
 
   #[error("A listing may be linked only to the organisation its entry names")]
   LinkedToAnotherOrganisation,
+
+  #[error("A listing's creator changes it with no grant, or with their moderation grant: {0}")]
+  CreatorGrantNotModeration(String),
 }
 
 /// Every validation reason keeps the exact text it had when each zome built
@@ -2276,6 +2279,10 @@ mod validation_reason_tests {
       "A listing a moderator removed is restored only by a moderator: a member grant does not cover it",
     );
     reads(L::LinkedToAnotherOrganisation, "A listing may be linked only to the organisation its entry names");
+    reads(
+      L::CreatorGrantNotModeration(why()),
+      "A listing's creator changes it with no grant, or with their moderation grant: a member grant does not cover it",
+    );
   }
 
   #[test]

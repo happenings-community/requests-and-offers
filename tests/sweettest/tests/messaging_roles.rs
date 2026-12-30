@@ -1497,42 +1497,6 @@ async fn a_roster_emptied_by_a_member_still_reaches_the_administrators() {
 
 // -- the third door: a member put on the roster by a modified client --
 
-/// `RoleGrant`'s entry index in `administration_integrity`, as in `grants.rs`.
-const ROLE_GRANT: u8 = 1;
-
-/// The index of an integrity zome, read from the DNA, so a forged write lands in the
-/// zome it is aimed at.
-async fn zome_index(conductor: &SweetConductor, mallory: &SweetCell, name: &str) -> u8 {
-    let names: Vec<String> = conductor
-        .call(&mallory.zome("forge"), "integrity_zome_names", ())
-        .await;
-    names
-        .iter()
-        .position(|n| n == name)
-        .unwrap_or_else(|| panic!("{name} is not an integrity zome; got {names:?}")) as u8
-}
-
-/// Mallory writes an entry of the given type with the bytes as given.
-async fn forge_entry<E: TryInto<SerializedBytes>>(
-    conductor: &SweetConductor,
-    mallory: &SweetCell,
-    zome_index: u8,
-    entry_index: u8,
-    entry: E,
-) -> ActionHash
-where
-    E::Error: std::fmt::Debug,
-{
-    let bytes: SerializedBytes = entry.try_into().expect("the entry should serialize");
-    conductor
-        .call(
-            &mallory.zome("forge"),
-            "forge_entry",
-            serde_json::json!({ "zome_index": zome_index, "entry_index": entry_index, "entry": bytes }),
-        )
-        .await
-}
-
 /// A member put on the roster by a modified client is sent no case.
 ///
 /// A roster link is valid when its tag carries an admin grant its author wrote

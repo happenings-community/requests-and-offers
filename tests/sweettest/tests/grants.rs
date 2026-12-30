@@ -5130,8 +5130,9 @@ async fn the_last_member_leaves_and_the_organisation_stays() {
 /// invitation before it sees her membership. A Sweettest here has one device per
 /// person, so Mallory stands in with a modified client: a member who accepts a
 /// coordinator invitation through the app, then writes a member link on her coordinator
-/// grant, as a device that did not yet see her membership would. Both links count. Alice removes her as coordinator, then as member, through the app,
-/// and she is no longer a member.
+/// grant, as a device that did not yet see her membership would. Both links count.
+/// Alice removes her as coordinator, then as member, through the app, and she is no
+/// longer a member.
 ///
 /// **To make this go red:** in users_organizations `organization.rs`, have
 /// `remove_organization_member` remove only the first of the person's links: the

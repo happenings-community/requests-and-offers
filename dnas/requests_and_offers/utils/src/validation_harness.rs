@@ -224,8 +224,6 @@ pub fn created_cap_grant() -> Record {
   )
 }
 
-/// The two ops of a delete of `original`, as `(CreateRecord, Delete)`: the record op, and
-/// the op the original's authorities receive.
 /// As [`delete_ops`], written by `by` rather than the original's author: for rules
 /// that turn on who deletes.
 pub fn delete_ops_by(original: &Record, by: AgentPubKey) -> (Op, Op) {
@@ -246,6 +244,8 @@ pub fn delete_ops_by(original: &Record, by: AgentPubKey) -> (Op, Op) {
   (record_op, Op::Delete(Delete { delete: signed }))
 }
 
+/// The two ops of a delete of `original`, as `(CreateRecord, Delete)`: the record op, and
+/// the op the original's authorities receive.
 pub fn delete_ops(original: &Record) -> (Op, Op) {
   let delete = DeleteData {
     deletes_address: original.action_address().clone(),

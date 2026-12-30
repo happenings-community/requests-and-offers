@@ -1648,6 +1648,127 @@ async fn while_an_organisation_is_suspended_its_listings_can_only_be_removed() {
     assert_eq!(status_of(&w, &second).await.status, "Removed", "still removed after reinstatement");
 }
 
+/// While an organisation is suspended, administrators and stewards act as usual, its
+/// posters and coordinators only remove, and nothing new is agreed on its listings
+/// (Sam, 30 December). All through the app:
+/// - Alice, an administrator, archives the offer she posted for the organisation, and
+///   it reads archived then and after reinstatement; she also edits Bob's;
+/// - Bob, the poster, cannot archive his offer, nor edit or archive his request;
+/// - Carol cannot propose on Bob's offer from the interest she holds, and Bob cannot
+///   accept Mallory's open proposal;
+/// - Carol cannot name her own offer for the organisation as the return in a proposal
+///   on Alice's personal offer.
+///
+/// **To make this go red:** have `creator_grant_while_out` (`utils/src/listing_authority.rs`)
+/// return no grant (Alice's archive does not count); drop `refuse_while_organisation_out`
+/// from `archive_offer`, `update_request` or `archive_request`; or drop the
+/// `revision_shown_publicly` check on the return's offer from `create_agreement`.
+#[tokio::test(flavor = "multi_thread")]
+async fn administrators_act_as_usual_and_nothing_new_is_agreed_while_suspended() {
+    let w = world().await;
+    let mut alices_for_the_org = sample_offer("Alice's, for Bob's", w.service_type.clone(), w.fpf.clone());
+    alices_for_the_org.organization = Some(w.org.clone());
+    let alices_for_the_org: Record = w.conductors[0].call(&w.alice.zome("offers"), "create_offer", alices_for_the_org).await;
+    let alices_for_the_org = alices_for_the_org.action_address().clone();
+    let alices_own: Record = w.conductors[0]
+        .call(&w.alice.zome("offers"), "create_offer", sample_offer("Alice's own", w.service_type.clone(), w.fpf.clone()))
+        .await;
+    let alices_own = alices_own.action_address().clone();
+    let mut carols_for_the_org = sample_offer("Carol's, for Bob's", w.service_type.clone(), w.fpf.clone());
+    carols_for_the_org.organization = Some(w.org.clone());
+    let carols_for_the_org: Record = w.conductors[2].call(&w.carol.zome("offers"), "create_offer", carols_for_the_org).await;
+    let carols_for_the_org = carols_for_the_org.action_address().clone();
+    let mut bobs_request = sample_request("Bob's need, for Bob's", w.service_type.clone(), w.fpf.clone());
+    bobs_request.organization = Some(w.org.clone());
+    let bobs_request: Record = w.conductors[1].call(&w.bob.zome("requests"), "create_request", bobs_request).await;
+    let bobs_request = bobs_request.action_address().clone();
+    w.sync().await;
+    let mallorys = proposal_by(&w, 3, &w.mallory).await;
+    let in_bobs: Record = w.conductors[2]
+        .call(&w.carol.zome("exchanges"), "create_interest", json!({ "listing": w.offer, "listing_type": "Offer" }))
+        .await;
+    let in_alices: Record = w.conductors[2]
+        .call(&w.carol.zome("exchanges"), "create_interest", json!({ "listing": alices_own, "listing_type": "Offer" }))
+        .await;
+    w.sync().await;
+    suspend_the_organisation(&w).await;
+
+    // Administrators act as usual.
+    let archived: bool = w.conductors[0].call(&w.alice.zome("offers"), "archive_offer", alices_for_the_org.clone()).await;
+    assert!(archived, "Alice archives the offer she posted");
+    let _: Record = w.conductors[0]
+        .call(
+            &w.alice.zome("offers"),
+            "update_offer",
+            json!({
+                "original_action_hash": w.offer,
+                "previous_action_hash": w.offer,
+                "updated_offer": sample_offer("Edited by an administrator", w.service_type.clone(), w.fpf.clone()).offer,
+                "service_type_hash": w.service_type,
+                "medium_of_exchange_hashes": [w.fpf],
+            }),
+        )
+        .await;
+    w.sync().await;
+    assert_eq!(status_of(&w, &alices_for_the_org).await.status, "Archived", "her archive counts while the organisation is suspended");
+
+    // Its poster only removes, offers and requests alike.
+    let bobs_archive = reason(
+        w.conductors[1].call_fallible::<_, bool>(&w.bob.zome("offers"), "archive_offer", w.offer.clone()).await,
+    );
+    refused(&bobs_archive, PAUSED, "the poster's archive while the organisation is suspended");
+    let bobs_edit = reason(
+        w.conductors[1]
+            .call_fallible::<_, Record>(
+                &w.bob.zome("requests"),
+                "update_request",
+                json!({
+                    "original_action_hash": bobs_request,
+                    "previous_action_hash": bobs_request,
+                    "updated_request": sample_request("Edited while suspended", w.service_type.clone(), w.fpf.clone()).request,
+                    "service_type_hash": w.service_type,
+                    "medium_of_exchange_hashes": [w.fpf],
+                }),
+            )
+            .await,
+    );
+    refused(&bobs_edit, PAUSED, "the poster's edit of a request while the organisation is suspended");
+    let bobs_request_archive = reason(
+        w.conductors[1].call_fallible::<_, bool>(&w.bob.zome("requests"), "archive_request", bobs_request.clone()).await,
+    );
+    refused(&bobs_request_archive, PAUSED, "the poster's archive of a request while the organisation is suspended");
+
+    // Nothing new is agreed on its listings.
+    let carols_proposal = reason(
+        w.conductors[2]
+            .call_fallible::<_, Record>(&w.carol.zome("exchanges"), "create_agreement", proposal_input(&w, in_bobs.action_address()))
+            .await,
+    );
+    refused(&carols_proposal, PAUSED, "a proposal on a suspended organisation's listing");
+    let bobs_yes = reason(
+        w.conductors[1]
+            .call_fallible::<_, Record>(
+                &w.bob.zome("exchanges"),
+                "respond_to_agreement",
+                json!({ "agreement": mallorys.action_address(), "accepted": true, "note": "Yes" }),
+            )
+            .await,
+    );
+    refused(&bobs_yes, PAUSED, "accepting a proposal on a suspended organisation's listing");
+    let mut with_a_return = proposal_input(&w, in_alices.action_address());
+    with_a_return["listing"] = json!(alices_own);
+    with_a_return["reciprocal_offer"] = json!(carols_for_the_org);
+    let carols_return = reason(
+        w.conductors[2]
+            .call_fallible::<_, Record>(&w.carol.zome("exchanges"), "create_agreement", with_a_return)
+            .await,
+    );
+    refused(&carols_return, PAUSED, "a suspended organisation's offer named as the return");
+
+    reinstate_the_organisation(&w).await;
+    assert_eq!(status_of(&w, &alices_for_the_org).await.status, "Archived", "and it stays archived after reinstatement");
+}
+
 /// No listing is posted for an organisation while it is suspended. Through the app it
 /// is refused. Mallory, a coordinator there with a modified client, writes one anyway
 /// with her coordinator grant (validation cannot see the organisation's status) and

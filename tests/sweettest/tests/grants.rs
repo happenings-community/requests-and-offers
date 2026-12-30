@@ -4951,6 +4951,85 @@ async fn a_member_link_a_removal_did_not_name_counts_for_nothing() {
     );
 }
 
+/// Removing a member ends every member link they hold, not only the first. In the app
+/// accepting a coordinator invitation writes a member link only for someone not yet a
+/// member, so a second link comes from a second device that accepts a coordinator
+/// invitation before it sees her membership. A Sweettest here has one device per
+/// person, so Mallory stands in with a modified client: a member who accepts a
+/// coordinator invitation through the app, then writes a member link on her coordinator
+/// grant, as a device that did not yet see her membership would. Both links count. Alice removes her as coordinator, then as member, through the app,
+/// and she is no longer a member.
+///
+/// **To make this go red:** in users_organizations `organization.rs`, have
+/// `remove_organization_member` remove only the first of the person's links: the
+/// other keeps her a member.
+#[tokio::test(flavor = "multi_thread")]
+async fn removing_a_member_ends_every_member_link_they_hold() {
+    let (conductors, cells, mallory) = setup_agents_and_a_forger(1, true).await;
+    let alice = &cells[0];
+    let both = [alice, &mallory];
+    let users = everyone_accepted(&conductors, &both).await;
+    let users_organizations = zome_index(&conductors[1], &mallory, "users_organizations_integrity").await;
+    let me = mallory.agent_pubkey().clone();
+    let org: Record = conductors[0]
+        .call(&alice.zome("users_organizations"), "create_organization", sample_organization("Alice's"))
+        .await;
+    let org = org.action_address().clone();
+    await_consistency_s(15, both).await.unwrap();
+    accept_entity(&conductors[0], alice, ENTITY_ORGANIZATIONS, org.clone()).await;
+    await_consistency_s(15, both).await.unwrap();
+
+    invite_and_accept(
+        (&conductors[0], alice),
+        "users_organizations",
+        "invite_member_to_organization",
+        pair(&org, &users[1]),
+        (&conductors[1], &mallory),
+        &both,
+    )
+    .await;
+    invite_and_accept(
+        (&conductors[0], alice),
+        "users_organizations",
+        "invite_coordinator_to_organization",
+        pair(&org, &users[1]),
+        (&conductors[1], &mallory),
+        &both,
+    )
+    .await;
+    let her_grant = grant_for_role(&conductors[1], &mallory, &me, "org_coordinator").await;
+
+    // Past the app, as a device that did not yet see her membership would on accepting
+    // a coordinator invitation: a member link on a coordinator grant, while it stands.
+    forge_link(
+        &conductors[1],
+        &mallory,
+        org.clone().into(),
+        users[1].clone().into(),
+        users_organizations,
+        ORGANIZATION_MEMBERS_LINK,
+        her_grant.get_raw_39().to_vec(),
+    )
+    .await
+    .expect("a member link on her own standing coordinator grant is valid");
+    await_consistency_s(15, both).await.unwrap();
+    let members: Vec<Link> = conductors[0]
+        .call(&alice.zome("users_organizations"), "get_organization_members_links", org.clone())
+        .await;
+    let hers = members.iter().filter(|link| link.target == users[1].clone().into()).count();
+    assert_eq!(hers, 2, "both of her member links count before the removal");
+
+    let _: bool = conductors[0]
+        .call(&alice.zome("users_organizations"), "remove_organization_coordinator", pair(&org, &users[1]))
+        .await;
+    await_consistency_s(15, both).await.unwrap();
+    let _: ActionHash = conductors[0]
+        .call(&alice.zome("users_organizations"), "remove_organization_member", pair(&org, &users[1]))
+        .await;
+    await_consistency_s(15, both).await.unwrap();
+    assert!(!is_member(&conductors[0], alice, &org, &users[1]).await, "removing her ends both of her member links");
+}
+
 /// An invitation written before a removal is spent with it (Soushi, 30 December, on
 /// #697): only the invitation taken up was spent before, so a second one, still open,
 /// brought a removed person back. Alice invites Mallory into her organisation twice and

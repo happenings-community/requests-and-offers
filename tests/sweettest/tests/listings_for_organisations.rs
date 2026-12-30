@@ -1130,6 +1130,103 @@ async fn an_active_list_links_the_original_never_a_revision() {
     }
 }
 
+/// A profile's or an organisation's list of listings links the original, never a
+/// revision, as the active lists do (Soushi, 28 and 30 December, on #698): the list
+/// readers treat each link target as a chain root, so a link to an earlier revision
+/// would read as the latest and bring a removed listing back on a profile or the
+/// organisation page. Mallory, made a coordinator of Bob's organisation, posts an offer
+/// and a request for it and edits each, through the app; then, with a modified client,
+/// links her profile and the organisation to each revision. Every link is refused.
+///
+/// **To make this go red:** set `UserOffers`, `OrganizationOffers`, `UserRequests` or
+/// `OrganizationRequests` back to an `End::Record` target (offers and requests
+/// integrity `links.rs`).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_profile_or_organisation_list_links_the_original_never_a_revision() {
+    const USER_OFFERS: u8 = 4; // LinkTypes::UserOffers in offers_integrity
+    const ORGANIZATION_OFFERS: u8 = 5; // LinkTypes::OrganizationOffers in offers_integrity
+    const USER_REQUESTS: u8 = 4; // LinkTypes::UserRequests in requests_integrity
+    const ORGANIZATION_REQUESTS: u8 = 5; // LinkTypes::OrganizationRequests in requests_integrity
+    let w = world().await;
+    let all = [&w.alice, &w.bob, &w.carol, &w.mallory];
+    let mallory_user = user_of(&w.conductors[3], &w.mallory).await;
+    invite_and_accept(
+        (&w.conductors[1], &w.bob),
+        "users_organizations",
+        "invite_coordinator_to_organization",
+        json!({ "organization_original_action_hash": w.org, "user_original_action_hash": mallory_user }),
+        (&w.conductors[3], &w.mallory),
+        &all,
+    )
+    .await;
+    w.sync().await;
+
+    let mut offer = sample_offer("Mallory's, for Bob's", w.service_type.clone(), w.fpf.clone());
+    offer.organization = Some(w.org.clone());
+    let offer: Record = w.conductors[3].call(&w.mallory.zome("offers"), "create_offer", offer).await;
+    let offer_root = offer.action_address().clone();
+    let mut request = sample_request("Mallory's need, for Bob's", w.service_type.clone(), w.fpf.clone());
+    request.organization = Some(w.org.clone());
+    let request: Record = w.conductors[3].call(&w.mallory.zome("requests"), "create_request", request).await;
+    let request_root = request.action_address().clone();
+    w.sync().await;
+    let offer_revision: Record = w.conductors[3]
+        .call(
+            &w.mallory.zome("offers"),
+            "update_offer",
+            json!({
+                "original_action_hash": offer_root,
+                "previous_action_hash": offer_root,
+                "updated_offer": sample_offer("Mallory's, edited", w.service_type.clone(), w.fpf.clone()).offer,
+                "service_type_hash": w.service_type,
+                "medium_of_exchange_hashes": [w.fpf],
+            }),
+        )
+        .await;
+    let request_revision: Record = w.conductors[3]
+        .call(
+            &w.mallory.zome("requests"),
+            "update_request",
+            json!({
+                "original_action_hash": request_root,
+                "previous_action_hash": request_root,
+                "updated_request": sample_request("Mallory's need, edited", w.service_type.clone(), w.fpf.clone()).request,
+                "service_type_hash": w.service_type,
+                "medium_of_exchange_hashes": [w.fpf],
+            }),
+        )
+        .await;
+    w.sync().await;
+    let (offer_revision, request_revision) =
+        (offer_revision.action_address().clone(), request_revision.action_address().clone());
+
+    let offers = zome_index(&w.conductors[3], &w.mallory, "offers_integrity").await;
+    let requests = zome_index(&w.conductors[3], &w.mallory, "requests_integrity").await;
+    for (base, zome, link_type, revision, what) in [
+        (AnyLinkableHash::from(mallory_user.clone()), offers, USER_OFFERS, &offer_revision, "a profile's offers link to a revision"),
+        (AnyLinkableHash::from(w.org.clone()), offers, ORGANIZATION_OFFERS, &offer_revision, "an organisation's offers link to a revision"),
+        (AnyLinkableHash::from(mallory_user.clone()), requests, USER_REQUESTS, &request_revision, "a profile's requests link to a revision"),
+        (AnyLinkableHash::from(w.org.clone()), requests, ORGANIZATION_REQUESTS, &request_revision, "an organisation's requests link to a revision"),
+    ] {
+        let forged = reason(
+            w.conductors[3]
+                .call_fallible::<_, ActionHash>(
+                    &w.mallory.zome("forge"),
+                    "forge_link",
+                    json!({
+                        "base": base,
+                        "target": AnyLinkableHash::from(revision.clone()),
+                        "zome_index": zome,
+                        "link_type": link_type,
+                        "tag": Vec::<u8>::new(),
+                    }),
+                )
+                .await,
+        );
+        refused(&forged, "must be an original record, not a revision", what);
+    }
+}
+
 /// Someone standing for an organisation's listing does not answer a proposal about
 /// their own interest. Mallory is made a coordinator of Bob's organisation, so she holds
 /// ManageListings for its listing; she registers interest in it and proposes to Bob.

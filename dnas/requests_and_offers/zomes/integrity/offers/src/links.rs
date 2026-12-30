@@ -52,14 +52,14 @@ fn spec(link_type: &LinkTypes) -> Option<Spec> {
     LinkTypes::UserOffers => Spec {
       name: "UserOffers",
       base: End::Record(&[USER]),
-      target: End::Record(&[OFFER]),
+      target: End::Original(&[OFFER]),
       writer: Writer::AuthorOfBoth,
       tombstone: Tombstone::Never,
     },
     LinkTypes::OrganizationOffers => Spec {
       name: "OrganizationOffers",
       base: End::Record(&[ORGANIZATION]),
-      target: End::Record(&[OFFER]),
+      target: End::Original(&[OFFER]),
       writer: Writer::AuthorOfTarget,
       tombstone: Tombstone::Never,
     },

@@ -495,11 +495,6 @@ fn keep(records: Vec<Record>, while_out_too: bool) -> Vec<Record> {
     .collect()
 }
 
-/// While a listing's organisation is out (suspended, closed or rejected), the app
-/// lets its people only remove its listings: a new listing, an edit, archiving and
-/// restoring wait until it is accepted again, since the read side would not show
-/// them. An administrator or steward (ModerateListings) is not held back, except
-/// from posting: `posting` refuses everyone.
 /// The grant a listing's creator carries on a change while its organisation is out:
 /// the network's moderation power, if they hold it. A creator's change carries no
 /// grant otherwise, and one made while the organisation is out never counts (a poster
@@ -517,6 +512,11 @@ pub fn creator_grant_while_out(organization: &Option<ActionHash>) -> ExternResul
   crate::grants::can_i(Ability::ModerateListings, None)
 }
 
+/// While a listing's organisation is out (suspended, closed or rejected), the app
+/// lets its people only remove its listings: a new listing, an edit, archiving and
+/// restoring wait until it is accepted again, since the read side would not show
+/// them. An administrator or steward (ModerateListings) is not held back, except
+/// from posting: `posting` refuses everyone.
 pub fn refuse_while_organisation_out(organization: &Option<ActionHash>, posting: bool) -> ExternResult<()> {
   let Some(organisation) = organization else {
     return Ok(());

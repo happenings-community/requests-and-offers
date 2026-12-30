@@ -265,7 +265,7 @@ pub fn close_organization(organization: ActionHash) -> ExternResult<Record>
 ```
 
 - A coordinator closes their organisation (rulings 32 and 60): its status moves from `accepted` to `archived`, on their Dissolve grant for it
-- Refused for anyone without Dissolve for that organisation ("Unauthorized"), and for an organisation that is not accepted: one already closed ("This organisation is already closed"), one suspended ("This organisation is suspended, so it cannot be closed until the suspension is lifted"), so a suspension cannot be buried under a closure, and one not yet approved ("This organisation is not approved yet, so there is nothing to close: withdraw the proposal instead")
+- Refused for anyone without Dissolve for that organisation ("Unauthorized"), and for an organisation that is not accepted: one already closed ("This organisation is already closed"), one suspended ("This organisation is suspended, so it cannot be closed until the suspension is lifted"), so a suspension cannot be buried under a closure. A temporary suspension that has ended still blocks closing until an administrator or steward accepts the organisation again, though its grants and listings already count: closing replaces the latest status, and validation lets a coordinator replace only an accepted one, and one not yet approved ("This organisation is not approved yet, so there is nothing to close: withdraw the proposal instead")
 - The organisation stays readable, with its members and history, and leaves the public lists. Reopening it is an administrator's or steward's act: accepting it again through `update_entity_status`
 
 #### Status Query Functions

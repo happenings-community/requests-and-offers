@@ -4775,9 +4775,12 @@ async fn a_withdrawn_invitation_confers_nothing() {
 /// in Mallory's list, the app refuses it, and a second member link she writes from it
 /// past the app counts for nothing. A new invitation brings her back.
 ///
-/// **To make this go red:** drop `taken_up` from `get_my_invitations` or
-/// `accept_invitation` (administration `invitations.rs`), or `first_to_take_up` from
-/// the member reader (users_organizations `organization.rs`).
+/// **To make this go red:** drop `taken_up` from `accept_invitation` (administration
+/// `invitations.rs`). Since the removal also spends every invitation written before it
+/// (`ended_since_invited`), the list and the forged link here are caught twice; the
+/// taken-up check in the list is isolated in
+/// `an_invitation_written_before_a_removal_brings_no_one_back`, and `first_to_take_up`
+/// in `a_member_link_a_removal_did_not_name_counts_for_nothing`.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_removed_member_returns_only_by_a_new_invitation() {
     let (conductors, cells, mallory) = setup_agents_and_a_forger(1, true).await;
@@ -4852,6 +4855,102 @@ async fn a_removed_member_returns_only_by_a_new_invitation() {
     assert!(is_member(&conductors[0], alice, &org, &users[1]).await, "a new invitation brings her back");
 }
 
+/// Only the first member link to take an invitation up counts, so a second one the
+/// removal did not name brings no one back. In the app a removal ends every member link
+/// of the person that the remover counts; a second link it did not name could come from
+/// a second device accepting the same invitation, or reach the remover's node late.
+/// A Sweettest here has one device per person and cannot stage the timing, so Mallory
+/// stands in with a modified client: she joins through the app, writes a second member
+/// link from the same invitation, then a leaving that names only the first. She is not
+/// counted as a member.
+///
+/// **To make this go red:** drop `first_to_take_up` from the member reader
+/// (users_organizations `organization.rs`): the second link counts, since no removal
+/// came between the invitation and it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_member_link_a_removal_did_not_name_counts_for_nothing() {
+    const ORGANIZATION_REMOVALS_LINK: u8 = 12; // LinkTypes::OrganizationRemovals in users_organizations_integrity
+    let (conductors, cells, mallory) = setup_agents_and_a_forger(1, true).await;
+    let alice = &cells[0];
+    let both = [alice, &mallory];
+    let users = everyone_accepted(&conductors, &both).await;
+    let users_organizations = zome_index(&conductors[1], &mallory, "users_organizations_integrity").await;
+    let hers: MyDevice = conductors[1].call(&mallory.zome("users_organizations"), "get_my_device", ()).await;
+    let org: Record = conductors[0]
+        .call(&alice.zome("users_organizations"), "create_organization", sample_organization("Alice's"))
+        .await;
+    let org = org.action_address().clone();
+    await_consistency_s(15, both).await.unwrap();
+    accept_entity(&conductors[0], alice, ENTITY_ORGANIZATIONS, org.clone()).await;
+    await_consistency_s(15, both).await.unwrap();
+
+    let invitation = invite_and_accept(
+        (&conductors[0], alice),
+        "users_organizations",
+        "invite_member_to_organization",
+        pair(&org, &users[1]),
+        (&conductors[1], &mallory),
+        &both,
+    )
+    .await;
+    assert!(is_member(&conductors[0], alice, &org, &users[1]).await, "Mallory joins through the app");
+    let members: Vec<Link> = conductors[1]
+        .call(&mallory.zome("users_organizations"), "get_organization_members_links", org.clone())
+        .await;
+    let first = members
+        .iter()
+        .find(|link| link.target == users[1].clone().into())
+        .expect("her member link is counted")
+        .create_link_hash
+        .clone();
+
+    // Past the app: a second member link from the same invitation, before any removal...
+    let mut tag = invitation.get_raw_39().to_vec();
+    tag.extend_from_slice(hers.device.get_raw_39());
+    forge_link(
+        &conductors[1],
+        &mallory,
+        org.clone().into(),
+        users[1].clone().into(),
+        users_organizations,
+        ORGANIZATION_MEMBERS_LINK,
+        tag,
+    )
+    .await
+    .expect("a second member link from her own invitation is valid");
+    // ...then a leaving that names only the first.
+    let leaving = forge_entry(
+        &conductors[1],
+        &mallory,
+        users_organizations,
+        REMOVAL,
+        Removal { link: first.clone(), grant: None, device: Some(hers.device.clone()), reason: None },
+    )
+    .await
+    .expect("leaving her own first link is valid");
+    forge_link(
+        &conductors[1],
+        &mallory,
+        org.clone().into(),
+        leaving.into(),
+        users_organizations,
+        ORGANIZATION_REMOVALS_LINK,
+        vec![],
+    )
+    .await
+    .expect("the removal is indexed as leaving writes it");
+    await_consistency_s(15, both).await.unwrap();
+
+    let members: Vec<Link> = conductors[0]
+        .call(&alice.zome("users_organizations"), "get_organization_members_links", org.clone())
+        .await;
+    assert!(members.iter().all(|link| link.create_link_hash != first), "the first link is removed");
+    assert!(
+        !is_member(&conductors[0], alice, &org, &users[1]).await,
+        "the second link takes up a spent invitation and counts no one"
+    );
+}
+
 /// An invitation written before a removal is spent with it (Soushi, 30 December, on
 /// #697): only the invitation taken up was spent before, so a second one, still open,
 /// brought a removed person back. Alice invites Mallory into her organisation twice and
@@ -4860,10 +4959,14 @@ async fn a_removed_member_returns_only_by_a_new_invitation() {
 /// both, and a member link and a coordinator grant written from them past the app
 /// confer nothing. A new invitation still brings her back.
 ///
+/// Before the removal it also checks that the coordinator invitation she took up is not
+/// offered again while she holds the role (`taken_up` in `get_my_invitations`).
+///
 /// **To make this go red:** drop `ended_since_invited` from `get_my_invitations` or
 /// `accept_invitation`, or from `consented` (the forged coordinator grant counts), in
 /// administration `invitations.rs`; or drop `removed_since_invited` from the member
-/// reader in users_organizations `organization.rs` (the forged member link counts).
+/// reader in users_organizations `organization.rs` (the forged member link counts); or
+/// drop `taken_up` from `get_my_invitations` (the taken-up invitation is listed).
 #[tokio::test(flavor = "multi_thread")]
 async fn an_invitation_written_before_a_removal_brings_no_one_back() {
     let (conductors, cells, mallory) = setup_agents_and_a_forger(1, true).await;
@@ -4901,7 +5004,7 @@ async fn an_invitation_written_before_a_removal_brings_no_one_back() {
         &both,
     )
     .await;
-    invite_and_accept(
+    let taken_role = invite_and_accept(
         (&conductors[0], alice),
         "users_organizations",
         "invite_coordinator_to_organization",
@@ -4912,6 +5015,14 @@ async fn an_invitation_written_before_a_removal_brings_no_one_back() {
     .await;
     assert!(is_member(&conductors[0], alice, &org, &users[1]).await, "Mallory joins");
     assert!(grant_over(&conductors[0], alice, &me, "AddMembers", &org).await.is_some(), "and coordinates");
+
+    // Before any removal: the coordinator invitation she took up is spent, so it is
+    // not offered again while she holds the role, though nothing has been revoked
+    // and a role offer is not hidden by membership. The one she did not take up is.
+    let listed: Vec<OpenInvitation> =
+        conductors[1].call(&mallory.zome("administration"), "get_my_invitations", ()).await;
+    assert!(listed.iter().all(|i| i.hash != taken_role), "the coordinator invitation she took up is not offered again");
+    assert!(listed.iter().any(|i| i.hash == older_role), "the one she did not take up is still offered, before any removal");
 
     let _: bool = conductors[0]
         .call(&alice.zome("users_organizations"), "remove_organization_coordinator", pair(&org, &users[1]))

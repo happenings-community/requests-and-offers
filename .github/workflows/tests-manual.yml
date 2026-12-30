@@ -124,8 +124,8 @@ jobs:
         # case costs three and a half to five and a half minutes on a hosted
         # runner, 29 of them took 104 minutes (run 43538170814), and at 33 the leg
         # was cancelled at the limit with every case it had reached green (run
-        # 43538115055). At 51 cases (stewarding's consent tests) two halves of 26
-        # would reach the limit too, so it runs in thirds of 17. The cases
+        # 43538115055). At 52 cases (stewarding's consent tests) two halves of 26
+        # would reach the limit too, so it runs in thirds of at most 18. The cases
         # are dealt out in turn, so the slices stay even as cases are added. A
         # target that grows past about 25 cases per leg needs the same treatment.
         include:

@@ -1306,15 +1306,17 @@ async fn a_stand_in_does_not_answer_a_proposal_about_their_own_interest() {
     );
 }
 
-/// A removed listing takes no new interest and no new proposal. Mallory proposes on
-/// Bob's organisation listing and Carol registers interest in it; then Bob removes it.
-/// A new interest is refused, Carol's proposal from the interest she already holds is
-/// refused, and so is Bob's counter to Mallory's proposal, since a counter is a new
-/// proposal.
+/// A removed listing takes no new interest and no new proposal, and nothing open on it
+/// is accepted. Mallory proposes on Bob's organisation listing and Carol registers
+/// interest in it; then Bob removes it. A new interest is refused, Carol's proposal from
+/// the interest she already holds is refused, and so is Bob's counter to Mallory's
+/// proposal, since a counter is a new proposal. Bob cannot accept Mallory's open
+/// proposal either (Sam, 30 December), but can decline it, which closes it.
 ///
 /// **To make this go red:** drop `refuse_if_removed` from `create_interest` (Alice's
-/// interest is written), from `create_agreement` (Carol's proposal is written), or from
-/// `counter_agreement` (Bob's counter is written), in the exchanges coordinator.
+/// interest is written), from `create_agreement` (Carol's proposal is written), from
+/// `counter_agreement` (Bob's counter is written), or from `respond_to_agreement`
+/// (Bob's acceptance is written), in the exchanges coordinator.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_removed_listing_takes_no_interest_and_no_proposal() {
     let w = world().await;
@@ -1365,4 +1367,25 @@ async fn a_removed_listing_takes_no_interest_and_no_proposal() {
             .await,
     );
     refused(&bobs_counter, "This listing has been removed", "a counter on a removed listing");
+
+    let bobs_yes = reason(
+        w.conductors[1]
+            .call_fallible::<_, Record>(
+                &w.bob.zome("exchanges"),
+                "respond_to_agreement",
+                json!({ "agreement": mallorys.action_address(), "accepted": true, "note": "Yes" }),
+            )
+            .await,
+    );
+    refused(&bobs_yes, "This listing has been removed", "accepting a proposal on a removed listing");
+    let bobs_no = reason(
+        w.conductors[1]
+            .call_fallible::<_, Record>(
+                &w.bob.zome("exchanges"),
+                "respond_to_agreement",
+                json!({ "agreement": mallorys.action_address(), "accepted": false, "note": "Removed" }),
+            )
+            .await,
+    );
+    assert!(bobs_no.is_ok(), "an open proposal on a removed listing can still be declined: {bobs_no:?}");
 }

@@ -1657,12 +1657,14 @@ async fn while_an_organisation_is_suspended_its_listings_can_only_be_removed() {
 /// - Carol cannot propose on Bob's offer from the interest she holds, and Bob cannot
 ///   accept Mallory's open proposal;
 /// - Carol cannot name her own offer for the organisation as the return in a proposal
-///   on Alice's personal offer.
+///   on Alice's personal offer, a service for a service; and Alice can neither accept
+///   nor counter the one Carol made before the suspension.
 ///
 /// **To make this go red:** have `creator_grant_while_out` (`utils/src/listing_authority.rs`)
 /// return no grant (Alice's archive does not count); drop `refuse_while_organisation_out`
 /// from `archive_offer`, `update_request` or `archive_request`; or drop the
-/// `revision_shown_publicly` check on the return's offer from `create_agreement`.
+/// `revision_shown_publicly` check on the return's offer from `create_agreement`, or
+/// `refuse_if_return_gone` from `respond_to_agreement` or `counter_agreement`.
 #[tokio::test(flavor = "multi_thread")]
 async fn administrators_act_as_usual_and_nothing_new_is_agreed_while_suspended() {
     let w = world().await;
@@ -1670,10 +1672,16 @@ async fn administrators_act_as_usual_and_nothing_new_is_agreed_while_suspended()
     alices_for_the_org.organization = Some(w.org.clone());
     let alices_for_the_org: Record = w.conductors[0].call(&w.alice.zome("offers"), "create_offer", alices_for_the_org).await;
     let alices_for_the_org = alices_for_the_org.action_address().clone();
+    let service_exchange = a_medium(&w.conductors[0], &w.alice, "EXCHANGE_SERVICES", "Service Exchange").await;
+    w.sync().await;
     let alices_own: Record = w.conductors[0]
-        .call(&w.alice.zome("offers"), "create_offer", sample_offer("Alice's own", w.service_type.clone(), w.fpf.clone()))
+        .call(&w.alice.zome("offers"), "create_offer", sample_offer("Alice's own", w.service_type.clone(), service_exchange.clone()))
         .await;
     let alices_own = alices_own.action_address().clone();
+    let alices_other: Record = w.conductors[0]
+        .call(&w.alice.zome("offers"), "create_offer", sample_offer("Alice's other", w.service_type.clone(), service_exchange.clone()))
+        .await;
+    let alices_other = alices_other.action_address().clone();
     let mut carols_for_the_org = sample_offer("Carol's, for Bob's", w.service_type.clone(), w.fpf.clone());
     carols_for_the_org.organization = Some(w.org.clone());
     let carols_for_the_org: Record = w.conductors[2].call(&w.carol.zome("offers"), "create_offer", carols_for_the_org).await;
@@ -1689,6 +1697,29 @@ async fn administrators_act_as_usual_and_nothing_new_is_agreed_while_suspended()
         .await;
     let in_alices: Record = w.conductors[2]
         .call(&w.carol.zome("exchanges"), "create_interest", json!({ "listing": alices_own, "listing_type": "Offer" }))
+        .await;
+    let in_alices_other: Record = w.conductors[2]
+        .call(&w.carol.zome("exchanges"), "create_interest", json!({ "listing": alices_other, "listing_type": "Offer" }))
+        .await;
+    w.sync().await;
+    // A service for a service: Alice gives, and Carol's offer for the organisation is the
+    // return, by its title. Valid in every way, so only the organisation's status refuses.
+    let with_a_return = |listing: &ActionHash, interest: &ActionHash| {
+        json!({
+            "listing": listing,
+            "listing_type": "Offer",
+            "interest": interest,
+            "primary": { "direction": "Provide", "resource_conforms_to": "Web design", "resource_kind": "Service", "quantity": { "value": "2", "unit": "h" } },
+            "reciprocal": { "direction": "Receive", "resource_conforms_to": "Carol's, for Bob's", "resource_kind": "Service", "quantity": null },
+            "medium": "Service Exchange",
+            "medium_hash": service_exchange,
+            "reciprocal_offer": carols_for_the_org,
+            "terms": "",
+            "delivery_timeframe": { "Preset": "WithinTwoWeeks" }
+        })
+    };
+    let before: Record = w.conductors[2]
+        .call(&w.carol.zome("exchanges"), "create_agreement", with_a_return(&alices_other, in_alices_other.action_address()))
         .await;
     w.sync().await;
     suspend_the_organisation(&w).await;
@@ -1755,15 +1786,37 @@ async fn administrators_act_as_usual_and_nothing_new_is_agreed_while_suspended()
             .await,
     );
     refused(&bobs_yes, PAUSED, "accepting a proposal on a suspended organisation's listing");
-    let mut with_a_return = proposal_input(&w, in_alices.action_address());
-    with_a_return["listing"] = json!(alices_own);
-    with_a_return["reciprocal_offer"] = json!(carols_for_the_org);
     let carols_return = reason(
         w.conductors[2]
-            .call_fallible::<_, Record>(&w.carol.zome("exchanges"), "create_agreement", with_a_return)
+            .call_fallible::<_, Record>(&w.carol.zome("exchanges"), "create_agreement", with_a_return(&alices_own, in_alices.action_address()))
             .await,
     );
     refused(&carols_return, PAUSED, "a suspended organisation's offer named as the return");
+    let alices_yes = reason(
+        w.conductors[0]
+            .call_fallible::<_, Record>(
+                &w.alice.zome("exchanges"),
+                "respond_to_agreement",
+                json!({ "agreement": before.action_address(), "accepted": true, "note": "Yes" }),
+            )
+            .await,
+    );
+    refused(&alices_yes, PAUSED, "accepting a proposal whose return is a suspended organisation's offer");
+    let alices_counter = reason(
+        w.conductors[0]
+            .call_fallible::<_, Record>(
+                &w.alice.zome("exchanges"),
+                "counter_agreement",
+                json!({
+                    "agreement": before.action_address(),
+                    "primary_quantity": { "value": "3", "unit": "h" },
+                    "reciprocal_quantity": null,
+                    "delivery_timeframe": { "Preset": "WithinTwoWeeks" }
+                }),
+            )
+            .await,
+    );
+    refused(&alices_counter, PAUSED, "countering with a suspended organisation's offer as the return");
 
     reinstate_the_organisation(&w).await;
     assert_eq!(status_of(&w, &alices_for_the_org).await.status, "Archived", "and it stays archived after reinstatement");

@@ -816,10 +816,11 @@ async fn a_listing_a_moderator_removed_is_restored_only_by_a_moderator() {
 
 /// A listing's own links are never tombstoned, its creator's included: the listing is
 /// removed, never deleted, so whose it is and the lists it is on stay. A tombstone of
-/// Mallory's own `OfferCreator` link is refused, and `get_offer_creator` still finds her.
+/// Mallory's own `OfferCreator` link is refused, and `get_offer_creator` still finds her;
+/// so is one of her own `RequestCreator` link.
 ///
 /// **To make it go red:** set `OfferCreator`'s tombstone rule back to `Author` in
-/// `offers_integrity/src/links.rs`.
+/// `offers_integrity/src/links.rs`, or `RequestCreator`'s in `requests_integrity`.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_listings_own_links_are_never_tombstoned() {
     const OFFER_CREATOR: u8 = 6; // LinkTypes::OfferCreator in offers_integrity
@@ -845,6 +846,27 @@ async fn a_listings_own_links_are_never_tombstoned() {
         .call(&w.alice.zome("offers"), "get_offer_creator", root)
         .await;
     assert!(creator.is_some(), "the listing's creator still reads");
+
+    const REQUEST_CREATOR: u8 = 6; // LinkTypes::RequestCreator in requests_integrity
+    let request: Record = w.conductors[3]
+        .call(&w.mallory.zome("requests"), "create_request", sample_request("Mallory's need", w.service_type.clone(), w.fpf.clone()))
+        .await;
+    w.sync().await;
+    let zome = zome_index(&w.conductors[3], &w.mallory, "requests_integrity").await;
+    let links: Vec<Link> = w.conductors[3]
+        .call(
+            &w.mallory.zome("forge"),
+            "forge_get_links",
+            json!({ "base": AnyLinkableHash::from(request.action_address().clone()), "zome_index": zome, "link_type": REQUEST_CREATOR }),
+        )
+        .await;
+    let own = links.first().expect("her RequestCreator link").create_link_hash.clone();
+    let tombstone = reason(
+        w.conductors[3]
+            .call_fallible::<_, ActionHash>(&w.mallory.zome("forge"), "forge_delete_link", own)
+            .await,
+    );
+    refused(&tombstone, "never tombstoned", "a tombstone of her own RequestCreator link");
 }
 
 /// Alice's proposal on Bob's organisation listing, sent to Bob.

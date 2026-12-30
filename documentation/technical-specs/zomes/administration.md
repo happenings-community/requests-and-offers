@@ -121,6 +121,10 @@ Roles and memberships are given by consent (stewarding step 2). Someone who coul
 
 **An invitation is spent once taken up.** Someone removed from an organisation, or from a role, returns only by a new invitation. The app neither lists nor accepts an invitation this device has already taken up, whether the grant or member link it wrote has been revoked or removed since. Validation already refuses a second grant from one invitation on the same chain; for membership the reader counts only the first member link carrying an invitation, so a second one written past the app counts no one.
 
+**An invitation written before a removal is spent with it.** A person may hold several open invitations (two coordinators each invited them, say). Once what an invitation offers is taken from them after it was written (a grant of that role and scope revoked, on any of their devices, or their membership of that organisation removed or left), the invitation is spent: the app neither lists nor accepts it ("That invitation was written before you were removed: returning needs a new one"), and readers count nothing from it, a grant through `consented` and a member link through `removed_since_invited`.
+
+**Consent is followed at most eight invitations deep.** A grant further from the root counts for nothing, so `invite` refuses an invitation whose grant would lie past the limit (`InvitationTooDeep`).
+
 ##### `invite`
 
 ```rust
@@ -130,6 +134,7 @@ pub fn invite(input: InviteInput) -> ExternResult<ActionHash>
 - `InviteInput { invitee, offer }`. Writes the invitation on the caller's grant that may give the offer, and the `InvitationsFor` link from the invitee
 - Sends the invitee's devices a remote signal carrying the invitation's hash, best effort: the invitation on the DHT is the delivery
 - The organisation calls `invite_member_to_organization` and `invite_coordinator_to_organization` (see [organisations](organizations.md)) use it, and invite only people the network has accepted
+- Refuses an invitation whose accepted grant would lie more than eight invitations from the root (`InvitationTooDeep`)
 
 ##### `get_my_invitations`
 
@@ -137,7 +142,7 @@ pub fn invite(input: InviteInput) -> ExternResult<ActionHash>
 pub fn get_my_invitations(_: ()) -> ExternResult<Vec<InvitationView>>
 ```
 
-- The invitations made to the caller that are still open and that this device has not taken up, each as `{ hash, invitation, inviter, at, organization_name }`. `organization_name` names the organisation a membership, or a role scoped to one, is into, so two invitations from different organisations read differently
+- The invitations made to the caller that are still open, that this device has not taken up, and that no removal since has spent, each as `{ hash, invitation, inviter, at, organization_name }`. `organization_name` names the organisation a membership, or a role scoped to one, is into, so two invitations from different organisations read differently
 
 ##### `accept_invitation`
 
@@ -146,7 +151,7 @@ pub fn accept_invitation(invitation_hash: ActionHash) -> ExternResult<bool>
 ```
 
 - Takes up an invitation made to the caller: writes their own grant from it, with the links that go with the role, or their membership link (through `users_organizations`' `accept_membership` or `link_accepted_coordinator`)
-- Needs the invitation still open, made to the caller and not already taken up on this device ("You have already taken up that invitation: returning needs a new one"), and the caller accepted now (not pending, suspended or rejected)
+- Needs the invitation still open, made to the caller, not already taken up on this device ("You have already taken up that invitation: returning needs a new one") and not spent by a removal since ("That invitation was written before you were removed: returning needs a new one"), and the caller accepted now (not pending, suspended or rejected)
 
 ##### `withdraw_invitation`
 

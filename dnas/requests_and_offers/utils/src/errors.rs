@@ -145,6 +145,12 @@ pub enum AdministrationError {
 
   #[error("An administrator accepts the role from an invitation: invite them instead")]
   AdminComesByInvitation,
+
+  #[error("That invitation was written before you were removed: returning needs a new one")]
+  InvitationPredatesRemoval,
+
+  #[error("An invitation from this grant would be too many invitations from the start of the network to count: invite from a grant nearer to it")]
+  InvitationTooDeep,
 }
 
 #[derive(Debug, Error)]
@@ -1627,6 +1633,14 @@ mod validation_reason_tests {
     reads(
       A::AdminComesByInvitation,
       "An administrator accepts the role from an invitation: invite them instead",
+    );
+    reads(
+      A::InvitationPredatesRemoval,
+      "That invitation was written before you were removed: returning needs a new one",
+    );
+    reads(
+      A::InvitationTooDeep,
+      "An invitation from this grant would be too many invitations from the start of the network to count: invite from a grant nearer to it",
     );
     reads(
       OrganizationsError::CoordinatorRoleWithoutGrant,

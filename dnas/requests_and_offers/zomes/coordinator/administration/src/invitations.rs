@@ -162,6 +162,11 @@ pub fn signal_status_changed(user: &ActionHash, status: &ActionHash) {
 #[hdk_extern]
 pub fn invite(input: InviteInput) -> ExternResult<ActionHash> {
   let grant = inviting_grant(&input.offer)?;
+  // A grant accepted from this invitation lies one step further from the root than
+  // the inviting grant; past the limit it would count for nothing, so refuse now.
+  if steps_to_root(&grant)? + 1 > MAX_CONSENT_DEPTH {
+    return Err(AdministrationError::InvitationTooDeep.into());
+  }
   let invitation = Invitation {
     invitee: input.invitee.clone(),
     offer: input.offer,
@@ -201,14 +206,9 @@ pub fn withdraw_invitation(invitation: ActionHash) -> ExternResult<ActionHash> {
   delete_entry(invitation)
 }
 
-/// Whether the invitation was still open at `at`: not withdrawn, and its
-/// inviter's grant not revoked, before then. `None` when the invitation can't
-/// be read, which counts as not open.
-fn open_at(invitation_hash: &ActionHash, at: Timestamp) -> ExternResult<Option<Invitation>> {
-  Ok(open_at_with_time(invitation_hash, at)?.map(|(invitation, _)| invitation))
-}
-
-/// As [`open_at`], with the moment the invitation was written.
+/// Whether the invitation was still open at `at` (not withdrawn, and its inviter's
+/// grant not revoked, before then), with the moment it was written. `None` when the
+/// invitation can't be read, which counts as not open.
 fn open_at_with_time(invitation_hash: &ActionHash, at: Timestamp) -> ExternResult<Option<(Invitation, Timestamp)>> {
   let Some(details) = get_details(invitation_hash.clone(), GetOptions::default())? else {
     return Ok(None);
@@ -235,6 +235,103 @@ fn open_at_with_time(invitation_hash: &ActionHash, at: Timestamp) -> ExternResul
     return Ok(None);
   }
   Ok(Some((invitation, details.record.action().timestamp())))
+}
+
+/// Input to `users_organizations`'s `membership_ended_between`.
+#[derive(Serialize, Deserialize, Debug, Clone)]
+pub struct MembershipEndedInput {
+  pub organization: ActionHash,
+  pub member: ActionHash,
+  pub since: Timestamp,
+  pub until: Timestamp,
+}
+
+/// Whether what an invitation offers was taken from its invitee after the invitation
+/// was written (`since`) and at or before `until`: a grant of that role and scope,
+/// held by any of their devices, revoked; or their membership of that organisation
+/// removed, or left. An invitation written before someone was removed is spent with
+/// the removal, as one they took up is: they return only by a new invitation.
+fn ended_since_invited(invitation: &Invitation, since: Timestamp, until: Timestamp) -> ExternResult<bool> {
+  match &invitation.offer {
+    Offer::Role { role, scope } => {
+      for agent in crate::external_calls::get_user_agents(invitation.invitee.clone())? {
+        let grants = get_links(
+          LinkQuery::new(
+            agent,
+            LinkTypes::AgentGrants
+              .try_into_filter()
+              .map_err(|e| CommonError::LinkError(e.to_string()))?,
+          ),
+          GetStrategy::Network,
+        )?;
+        for link in grants {
+          let Some(hash) = link.target.into_action_hash() else {
+            continue;
+          };
+          let Some(record) = get(hash.clone(), GetOptions::default())? else {
+            continue;
+          };
+          let Ok(Some(grant)) = record.entry().to_app_option::<RoleGrant>() else {
+            continue;
+          };
+          if &grant.role != role || &grant.scope != scope {
+            continue;
+          }
+          let revocations = get_links(
+            LinkQuery::new(
+              hash,
+              LinkTypes::GrantRevocations
+                .try_into_filter()
+                .map_err(|e| CommonError::LinkError(e.to_string()))?,
+            ),
+            GetStrategy::Network,
+          )?;
+          if revocations.iter().any(|r| r.timestamp > since && r.timestamp <= until) {
+            return Ok(true);
+          }
+        }
+      }
+      Ok(false)
+    }
+    Offer::Membership { organization } => external_local_call(
+      "membership_ended_between",
+      "users_organizations",
+      MembershipEndedInput {
+        organization: organization.clone(),
+        member: invitation.invitee.clone(),
+        since,
+        until,
+      },
+    ),
+  }
+}
+
+/// How many invitations and grants lie between a grant and the network's root: what
+/// [`inviter_grant_counted`] walks. A grant from an invitation on this one lies one
+/// further.
+fn steps_to_root(grant_hash: &ActionHash) -> ExternResult<usize> {
+  let mut steps = 0;
+  let mut current = grant_hash.clone();
+  while steps <= MAX_CONSENT_DEPTH {
+    let Some(record) = get(current.clone(), GetOptions::default())? else {
+      break;
+    };
+    let Ok(Some(grant)) = record.entry().to_app_option::<RoleGrant>() else {
+      break;
+    };
+    current = match grant.authority {
+      Authority::Progenitor { .. } => break,
+      Authority::Grant(parent) => parent,
+      Authority::Invitation { invitation, .. } => {
+        match get(invitation, GetOptions::default())?.and_then(|r| r.entry().to_app_option::<Invitation>().ok().flatten()) {
+          Some(invitation) => invitation.grant,
+          None => break,
+        }
+      }
+    };
+    steps += 1;
+  }
+  Ok(steps)
 }
 
 /// How many invitations deep consent is followed before a grant stops counting.
@@ -295,6 +392,10 @@ fn consented(grant: &RoleGrant, written: Timestamp, depth: usize) -> ExternResul
       let Some((invitation, invited_at)) = open_at_with_time(invitation, written)? else {
         return Ok(false);
       };
+      // Spent by a removal between the invitation and its acceptance.
+      if ended_since_invited(&invitation, invited_at, written)? {
+        return Ok(false);
+      }
       inviter_grant_counted(&invitation.grant, invited_at, depth + 1)
     }
   }
@@ -316,18 +417,38 @@ pub fn invitation_was_open(input: InvitationOpenInput) -> ExternResult<bool> {
   inviter_grant_counted(&invitation.grant, invited_at, 1)
 }
 
-/// Whether a grant was consented to when it was accepted, revoked since or not. For
-/// `users_organizations`, which counts a member link carrying a coordinator grant
-/// only if the grant was: revoking the role later ends the role, not the membership.
+#[derive(Serialize, Deserialize, Debug, Clone)]
+pub struct GrantAtInput {
+  pub grant: ActionHash,
+  pub at: Timestamp,
+}
+
+/// Whether a grant was consented to when it was accepted and was still unrevoked at
+/// `at`, when a member link carrying it was written. For `users_organizations`: a
+/// coordinator's membership survives the role being revoked later (the link was
+/// written while it stood), but a link written after the revocation counts nothing on
+/// it, so a former coordinator does not rejoin on their old grant.
 #[hdk_extern]
-pub fn grant_was_consented(grant_hash: ActionHash) -> ExternResult<bool> {
-  let Some(record) = get(grant_hash.clone(), GetOptions::default())? else {
+pub fn grant_stood_when_linked(input: GrantAtInput) -> ExternResult<bool> {
+  let Some(record) = get(input.grant.clone(), GetOptions::default())? else {
     return Ok(false);
   };
   let Ok(Some(grant)) = record.entry().to_app_option::<RoleGrant>() else {
     return Ok(false);
   };
-  accepted_in_time(&grant_hash, &grant)
+  let revocations = get_links(
+    LinkQuery::new(
+      input.grant.clone(),
+      LinkTypes::GrantRevocations
+        .try_into_filter()
+        .map_err(|e| CommonError::LinkError(e.to_string()))?,
+    ),
+    GetStrategy::Network,
+  )?;
+  if revocations.iter().any(|link| link.timestamp <= input.at) {
+    return Ok(false);
+  }
+  accepted_in_time(&input.grant, &grant)
 }
 
 /// For the grant readers: whether a grant counts as consented to (ruling 46).
@@ -389,9 +510,12 @@ pub fn get_my_invitations(_: ()) -> ExternResult<Vec<InvitationView>> {
     if taken_up(&hash)? {
       continue;
     }
-    let Some(invitation) = open_at(&hash, now)? else {
+    let Some((invitation, invited_at)) = open_at_with_time(&hash, now)? else {
       continue;
     };
+    if ended_since_invited(&invitation, invited_at, now)? {
+      continue;
+    }
     if let Offer::Membership { organization } = &invitation.offer {
       let member: bool = external_local_call(
         "am_i_member_of",
@@ -422,10 +546,13 @@ pub fn get_my_invitations(_: ()) -> ExternResult<Vec<InvitationView>> {
 #[hdk_extern]
 pub fn accept_invitation(invitation_hash: ActionHash) -> ExternResult<bool> {
   let now = sys_time()?;
-  let invitation =
-    open_at(&invitation_hash, now)?.ok_or(AdministrationError::InvitationNotOpen)?;
+  let (invitation, invited_at) =
+    open_at_with_time(&invitation_hash, now)?.ok_or(AdministrationError::InvitationNotOpen)?;
   if taken_up(&invitation_hash)? {
     return Err(AdministrationError::InvitationTakenUp.into());
+  }
+  if ended_since_invited(&invitation, invited_at, now)? {
+    return Err(AdministrationError::InvitationPredatesRemoval.into());
   }
   let mine = my_device()?;
   if mine.user != invitation.invitee {

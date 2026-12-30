@@ -59,6 +59,57 @@ fn removed_links(organization: ActionHash) -> ExternResult<std::collections::Has
   Ok(removed)
 }
 
+#[derive(Serialize, Deserialize, Debug, Clone)]
+pub struct MembershipEndedInput {
+  pub organization: ActionHash,
+  pub member: ActionHash,
+  pub since: Timestamp,
+  pub until: Timestamp,
+}
+
+/// Whether `member`'s membership of `organization` was ended, by a removal or by
+/// leaving, after `since` and at or before `until`. An invitation into an organisation
+/// written before its invitee was removed is spent with the removal: they return only
+/// by a new invitation (Soushi, 30 December, on #697).
+#[hdk_extern]
+pub fn membership_ended_between(input: MembershipEndedInput) -> ExternResult<bool> {
+  membership_ended(&input.organization, &input.member, input.since, input.until)
+}
+
+fn membership_ended(organization: &ActionHash, member: &ActionHash, since: Timestamp, until: Timestamp) -> ExternResult<bool> {
+  let members = ScopedLinkType::try_from(LinkTypes::OrganizationMembers)?;
+  let filter = LinkTypes::OrganizationRemovals
+    .try_into_filter()
+    .map_err(|e| CommonError::LinkError(e.to_string()))?;
+  for link in get_links(LinkQuery::new(organization.clone(), filter), GetStrategy::Network)? {
+    let Some(hash) = link.target.into_action_hash() else {
+      continue;
+    };
+    let Some(record) = get(hash, GetOptions::default())? else {
+      continue;
+    };
+    let at = record.action().timestamp();
+    if at <= since || at > until {
+      continue;
+    }
+    let Ok(Some(removal)) = record.entry().to_app_option::<Removal>() else {
+      continue;
+    };
+    let Some(removed) = get(removal.link, GetOptions::default())? else {
+      continue;
+    };
+    if let ActionData::CreateLink(removed) = &removed.action().data {
+      if removed.zome_index == members.zome_index
+        && removed.link_type == members.zome_type
+        && removed.target_address.clone().into_action_hash().as_ref() == Some(member)
+      {
+        return Ok(true);
+      }
+    }
+  }
+  Ok(false)
+}
+
 /// Ends a member, coordinator or contact link with a removal record, on the caller's
 /// grant (ruling 47). The link stays; readers leave it out.
 fn remove_link(
@@ -382,12 +433,13 @@ pub fn get_organization_members_links(
     let written_by_them = get_agent_user(link.author.clone())?
       .first()
       .and_then(|l| l.target.clone().into_action_hash())
-      == Some(member);
+      == Some(member.clone());
     if !written_by_them {
       continue;
     }
     let consented = if let Ok((invitation, _)) = invitation_from_tag(&link.tag) {
       first_to_take_up(&every_link, &invitation, &link)
+        && !removed_since_invited(&organization_original_action_hash, &member, &invitation, link.timestamp)?
         && utils::external_local_call::<_, bool>(
         "invitation_was_open",
         "administration",
@@ -400,8 +452,10 @@ pub fn get_organization_members_links(
       // Self-written with a grant: only the coordinator grant for this organisation
       // they gave themselves on accepting, not a network role used to join on their
       // own word; and only if that grant was consented to (one accepted from a
-      // withdrawn invitation is valid and confers nothing). A grant revoked since
-      // still counts here: removing a coordinator ends the role, not the membership.
+      // withdrawn invitation is valid and confers nothing) and still stood when the
+      // link was written. A grant revoked after the link still counts: removing a
+      // coordinator ends the role, not the membership. A link written after the
+      // revocation counts nothing on it, so a former coordinator does not rejoin.
       let grant_hash = grant_from_tag(&link.tag).ok();
       let for_this_organisation = grant_hash
         .clone()
@@ -412,9 +466,11 @@ pub fn get_organization_members_links(
             && grant.scope.as_ref() == Some(&organization_original_action_hash)
         });
       match grant_hash {
-        Some(grant_hash) if for_this_organisation => {
-          utils::external_local_call::<_, bool>("grant_was_consented", "administration", grant_hash)?
-        }
+        Some(grant_hash) if for_this_organisation => utils::external_local_call::<_, bool>(
+          "grant_stood_when_linked",
+          "administration",
+          GrantAtInput { grant: grant_hash, at: link.timestamp },
+        )?,
         _ => false,
       }
     };
@@ -423,6 +479,26 @@ pub fn get_organization_members_links(
     }
   }
   Ok(counted)
+}
+
+/// Whether the member's membership was ended between the invitation and the link
+/// that takes it up: an invitation written before a removal is spent with it.
+fn removed_since_invited(
+  organization: &ActionHash,
+  member: &ActionHash,
+  invitation: &ActionHash,
+  linked_at: Timestamp,
+) -> ExternResult<bool> {
+  let Some(record) = get(invitation.clone(), GetOptions::default())? else {
+    return Ok(true);
+  };
+  membership_ended(organization, member, record.action().timestamp(), linked_at)
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone)]
+struct GrantAtInput {
+  grant: ActionHash,
+  at: Timestamp,
 }
 
 /// Whether `link` is the earliest member link carrying `invitation`, among every member
@@ -888,19 +964,20 @@ pub fn leave_organization(original_action_hash: ActionHash) -> ExternResult<bool
     }
   }
 
-  // End the OrganizationMembers link with the leaver's own removal
-  for link in organization_members_links.clone() {
-    if let Some(hash) = link.target.clone().into_action_hash() {
-      if hash == agent_user_action_hash {
-        leave_link(&original_action_hash, &link, &agent_user_action_hash)?;
-        break;
-      }
+  // End each of the leaver's OrganizationMembers links with their own removal: they
+  // may hold more than one, and any left would keep them a member.
+  let mut others = 0;
+  for link in organization_members_links {
+    if link.target.clone().into_action_hash() == Some(agent_user_action_hash.clone()) {
+      leave_link(&original_action_hash, &link, &agent_user_action_hash)?;
+    } else {
+      others += 1;
     }
   }
 
   // If this was the last member and we got here (meaning we weren't the last coordinator),
   // delete the organization
-  if organization_members_links.len() <= 1 {
+  if others == 0 {
     delete_organization(original_action_hash)?;
   }
 
@@ -934,20 +1011,24 @@ pub fn remove_organization_member(input: OrganizationUserInput) -> ExternResult<
     }
   }
 
-  let members_links =
-    get_organization_members_links(input.organization_original_action_hash.0.clone())?;
-  if members_links.len() <= 1 {
+  // Someone can hold more than one member link (one from a membership invitation,
+  // one written on accepting a coordinator invitation): a removal names one link, so
+  // each of theirs gets its own, or the other would keep them a member.
+  let (theirs, others): (Vec<Link>, Vec<Link>) =
+    get_organization_members_links(input.organization_original_action_hash.0.clone())?
+      .into_iter()
+      .partition(|link| {
+        link.target.clone().into_action_hash() == Some(input.user_original_action_hash.0.clone())
+      });
+  if others.is_empty() {
     return Err(OrganizationsError::LastMember.into());
   }
-
-  let link = members_links
-    .into_iter()
-    .find(|link| {
-      link.target.clone().into_action_hash() == Some(input.user_original_action_hash.0.clone())
-    })
-    .ok_or(CommonError::LinkNotFound("member".to_string()))?;
-
-  remove_link(&input.organization_original_action_hash.0, &link, grant, None)?;
+  if theirs.is_empty() {
+    return Err(CommonError::LinkNotFound("member".to_string()).into());
+  }
+  for link in &theirs {
+    remove_link(&input.organization_original_action_hash.0, link, grant.clone(), None)?;
+  }
 
   let user_organizations_links =
     get_user_organizations_links(input.user_original_action_hash.0.clone())?;

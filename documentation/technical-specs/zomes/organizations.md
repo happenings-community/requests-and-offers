@@ -111,7 +111,7 @@ pub fn update_organization(input: UpdateOrganizationInput) -> ExternResult<Recor
 pub fn delete_organization(organization_original_action_hash: ActionHash) -> ExternResult<ActionHash>
 ```
 
-- Withdraws a proposal: only its creator, and only while it has never had a coordinator, which means it was never approved. Anyone else is refused ("Only its creator withdraws an organisation, and only before it is approved")
+- Withdraws a proposal: only its creator, and only while it has never had a coordinator, which means it was never approved. Anyone else is refused ("Only its creator withdraws an organisation, and only before it is approved"). The edit page offers "Withdraw proposal" only while the organisation is pending or rejected and has no coordinator, never for an approved one whose last coordinator was removed (`isWithdrawableProposal`)
 - **An approved organisation is never deleted** (ruling 32), not by its coordinators, a steward or an administrator; closing it by status comes in stewarding step 4. Until then an administrator or steward suspends it
 - Validation refuses a delete of an `Organization` by anyone but its creator. It cannot see an approval, so the app's check is what stops a creator deleting an approved organisation
 - Removes its status link, its entry in the list of all organisations, and the creator's own `UserOrganizations` pointer to it. A proposal has no members or coordinators; the clean-up that would revoke their grants stays until step 4 replaces it. Its links and update links stay
@@ -171,7 +171,7 @@ pub fn remove_organization_member(input: OrganizationUserInput) -> ExternResult<
 - Removes member from organization
 - Needs a RemoveMembers grant for the organisation, and an accepted organisation
 - Refuses a member who is a coordinator (`AlreadyCoordinator`: remove the role first) and the last member
-- Writes a `Removal` for the member link, carrying the caller's grant; the member's own `UserOrganizations` pointer is deleted
+- Writes a `Removal` for each of the member's links, carrying the caller's grant: someone can hold more than one (one from a membership invitation, one written on accepting a coordinator invitation), and any left would keep them a member. The member's own `UserOrganizations` pointer is deleted
 - Ends the contact link the same way if the removed member is the contact person
 
 ##### `leave_organization`
@@ -181,7 +181,7 @@ pub fn leave_organization(original_action_hash: ActionHash) -> ExternResult<bool
 ```
 
 - Allows member to leave organization
-- A coordinator first stands down through `remove_organization_coordinator`, whose removal carries their own coordinator grant. The member and contact links are then ended by `Removal` records carrying no grant but the caller's device proof
+- A coordinator first stands down through `remove_organization_coordinator`, whose removal carries their own coordinator grant. Each of their member links, and the contact link, is then ended by a `Removal` carrying no grant but the caller's device proof
 - A coordinator cannot leave as the last coordinator (`LastCoordinator`)
 - Returns success boolean
 
@@ -245,7 +245,7 @@ pub fn remove_organization_coordinator(input: OrganizationUserInput) -> ExternRe
 - Removes coordinator role
 - Needs a grant that may give the role (a coordinator of the organisation, a steward or an administrator), and an accepted organisation
 - A coordinator cannot remove the last coordinator who holds the role (`LastCoordinator`). A steward or an administrator can, after the interface warns them; they hold every organisation ability, so they look after it until a new coordinator accepts an invitation, or suspend it
-- Revokes the user's coordinator grants for the organisation, then writes a `Removal` for the coordinator link. What they did as coordinator stands
+- Revokes the user's coordinator grants for the organisation, then writes a `Removal` for the coordinator link. What they did as coordinator stands. Their membership stays, from the member link written while the grant stood; a member link written after the revocation counts nothing on that grant (`grant_stood_when_linked`)
 - Returns success boolean
 
 #### Query Functions

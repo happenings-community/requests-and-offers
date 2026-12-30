@@ -1469,22 +1469,40 @@ async fn reinstate_the_organisation(w: &World) {
 const PAUSED: &str = "This organisation is suspended or closed: its listings can only be removed";
 
 /// While an organisation is suspended its listings leave the public lists (the active
-/// offers and a service type's offers), and take no new interest; reinstating it
-/// brings them back. Closing it is the same rule: any status but accepted.
+/// and archived offers, the active requests, a service type's and a medium's offers),
+/// and take no new interest; reinstating it brings them back.
 ///
-/// **To make this go red:** drop `keep_public` from `get_active_offers` (the offer
-/// stays listed), or from `without_removed` in the service types coordinator (it stays
-/// in the service type's list), or drop the `revision_shown_publicly` check from
+/// **To make this go red:** drop `keep_public` from `get_active_offers`,
+/// `get_archived_offers` or `get_active_requests` (that list keeps the listing), or
+/// from `without_removed` in the service types or the mediums coordinator (that
+/// catalogue keeps it), or drop the `revision_shown_publicly` check from
 /// `refuse_if_removed` in the exchanges coordinator (Alice's interest is written).
 #[tokio::test(flavor = "multi_thread")]
 async fn a_suspended_organisations_listings_leave_the_lists_until_it_is_reinstated() {
     let w = world().await;
+    let mut input = sample_offer("Bob's archived", w.service_type.clone(), w.fpf.clone());
+    input.organization = Some(w.org.clone());
+    let archived: Record = w.conductors[1].call(&w.bob.zome("offers"), "create_offer", input).await;
+    let archived = archived.action_address().clone();
+    w.sync().await;
+    let _: bool = w.conductors[1].call(&w.bob.zome("offers"), "archive_offer", archived.clone()).await;
+    let mut input = sample_request("Bob's org request", w.service_type.clone(), w.fpf.clone());
+    input.organization = Some(w.org.clone());
+    let request: Record = w.conductors[1].call(&w.bob.zome("requests"), "create_request", input).await;
+    let request = request.action_address().clone();
+    w.sync().await;
     assert!(lists(&active_offers(&w).await, &w.offer), "listed while the organisation is accepted");
     assert!(lists(&service_type_offers(&w).await, &w.offer), "and in its service type's list");
+    assert!(lists(&medium_offers(&w).await, &w.offer), "and in its medium's list");
+    assert!(archived_offers(&w).await.contains(&archived), "the archived one in the archived list");
+    assert!(lists(&active_requests(&w).await, &request), "the request in the active requests");
 
     suspend_the_organisation(&w).await;
     assert!(!lists(&active_offers(&w).await, &w.offer), "not listed while the organisation is suspended");
     assert!(!lists(&service_type_offers(&w).await, &w.offer), "nor in its service type's list");
+    assert!(!lists(&medium_offers(&w).await, &w.offer), "nor in its medium's list");
+    assert!(!archived_offers(&w).await.contains(&archived), "nor the archived one in the archived list");
+    assert!(!lists(&active_requests(&w).await, &request), "nor the request in the active requests");
     let interest = reason(
         w.conductors[0]
             .call_fallible::<_, Record>(&w.alice.zome("exchanges"), "create_interest", json!({ "listing": w.offer, "listing_type": "Offer" }))
@@ -1495,12 +1513,82 @@ async fn a_suspended_organisations_listings_leave_the_lists_until_it_is_reinstat
     reinstate_the_organisation(&w).await;
     assert!(lists(&active_offers(&w).await, &w.offer), "listed again once the organisation is reinstated");
     assert!(lists(&service_type_offers(&w).await, &w.offer), "and in its service type's list again");
+    assert!(lists(&medium_offers(&w).await, &w.offer), "and in its medium's list again");
+    assert!(archived_offers(&w).await.contains(&archived), "the archived one back in the archived list");
+    assert!(lists(&active_requests(&w).await, &request), "the request back in the active requests");
+}
+
+/// The chain root of a listing record: itself, or the original an update names.
+fn utils_root(record: &Record) -> ActionHash {
+    match &record.action().data {
+        ActionData::Update(update) => update.original_action_address.clone(),
+        _ => record.action_address().clone(),
+    }
+}
+
+async fn archived_offers(w: &World) -> Vec<ActionHash> {
+    let r: Vec<Record> = w.conductors[0].call(&w.alice.zome("offers"), "get_archived_offers", ()).await;
+    r.iter().map(utils_root).collect()
+}
+
+async fn active_requests(w: &World) -> Vec<Record> {
+    w.conductors[0].call(&w.alice.zome("requests"), "get_active_requests", ()).await
+}
+
+async fn medium_offers(w: &World) -> Vec<Record> {
+    w.conductors[0]
+        .call(&w.alice.zome("mediums_of_exchange"), "get_offers_for_medium_of_exchange", w.fpf.clone())
+        .await
+}
+
+/// A closed organisation is out too. Bob closes his organisation. Its offer leaves a
+/// member's profile as others see it, but stays in Bob's own list (My Listings), so he
+/// can remove it. On the organisation's page, an administrator still sees it (as would
+/// its coordinators and stewards), so it can be found and removed; Mallory, a member
+/// outside it, does not.
+///
+/// **To make this go red:** in `utils/src/listing_authority.rs`, have `keep_for_viewer`
+/// keep everything (Alice sees it on Bob's profile) or nothing for the owner (Bob does
+/// not see it), or have `keep_for_organisation_page` treat everyone as an insider
+/// (Mallory sees it) or no one (Alice does not).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_closed_organisations_listings_show_only_to_its_people() {
+    let w = world().await;
+    let bob_user = user_of(&w.conductors[1], &w.bob).await;
+    let _: Record = w.conductors[1].call(&w.bob.zome("administration"), "close_organization", w.org.clone()).await;
+    w.sync().await;
+
+    let profile = |i: usize, cell: &SweetCell| {
+        let (conductor, zome, user) = (&w.conductors[i], cell.zome("offers"), bob_user.clone());
+        async move {
+            let r: Vec<Record> = conductor.call(&zome, "get_user_active_offers", user).await;
+            r
+        }
+    };
+    assert!(!lists(&profile(0, &w.alice).await, &w.offer), "others do not see it on Bob's profile");
+    assert!(lists(&profile(1, &w.bob).await, &w.offer), "Bob still sees it in his own listings");
+
+    let page = |i: usize, cell: &SweetCell| {
+        let (conductor, zome, org) = (&w.conductors[i], cell.zome("offers"), w.org.clone());
+        async move {
+            let r: Vec<Record> = conductor.call(&zome, "get_organization_offers", org).await;
+            r
+        }
+    };
+    assert!(lists(&page(0, &w.alice).await, &w.offer), "an administrator sees it on the organisation's page");
+    assert!(!lists(&page(3, &w.mallory).await, &w.offer), "a member outside the organisation does not");
+
+    let _: Record = w.conductors[1]
+        .call(&w.bob.zome("offers"), "remove_offer", json!({ "original_action_hash": w.offer, "reason": null }))
+        .await;
+    w.sync().await;
+    assert_eq!(status_of(&w, &w.offer).await.status, "Removed", "and Bob removes it while the organisation is closed");
 }
 
 /// While an organisation is suspended, its listings can be removed, and nothing else.
 /// Its coordinator removes one listing and its poster another, and both removals count:
 /// they still read removed after reinstatement. An edit by either, and a restore by the
-/// coordinator, are refused; an administrator still restores.
+/// coordinator, are refused.
 ///
 /// **To make this go red:**
 /// - in `revision_counts` (`utils/src/listing_authority.rs`), drop the `if removal`

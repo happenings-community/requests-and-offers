@@ -5068,8 +5068,8 @@ async fn a_former_coordinator_does_not_rejoin_on_a_revoked_grant() {
 /// not listed and the app refuses it.
 ///
 /// **To make this go red:** drop the membership check for a coordinator offer from
-/// `ended_since_invited` (administration `invitations.rs`): the invitation is listed
-/// and accepted, and she is back as a coordinator and a member.
+/// `ended_since_invited` (administration `invitations.rs`): the invitation is listed,
+/// and the app accepts it.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_removal_from_membership_spends_a_coordinator_invitation() {
     let (conductors, cells, mallory) = setup_agents_and_a_forger(1, true).await;

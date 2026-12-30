@@ -82,6 +82,11 @@ fn membership_ended(organization: &ActionHash, member: &ActionHash, since: Times
     .try_into_filter()
     .map_err(|e| CommonError::LinkError(e.to_string()))?;
   for link in get_links(LinkQuery::new(organization.clone(), filter), GetStrategy::Network)? {
+    // The removals link is written with its removal, so its timestamp narrows the
+    // window before the removal is fetched; the removal's own decides.
+    if link.timestamp <= since {
+      continue;
+    }
     let Some(hash) = link.target.into_action_hash() else {
       continue;
     };

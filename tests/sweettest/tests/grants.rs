@@ -4534,11 +4534,11 @@ struct OpenInvitation {
 ///   counted, so the new grant does not either;
 /// - she is no administrator (`can`, and the roster messaging addresses) and no member.
 ///
-/// **To make it go red:** in the administration coordinator, have `open_at` ignore
+/// **To make it go red:** in the administration coordinator, have `open_at_with_time` ignore
 /// `details.deletes` (her list still shows the invitations, the app accepts, and her
 /// forged grants and links count); have `inviter_grant_counted` return `true` (the
 /// laundered grant counts); drop `accepted_in_time` from `live_administrators` (the
-/// roster counts her); or have `get_organization_members_links` skip `grant_was_consented`
+/// roster counts her); or have `get_organization_members_links` skip `grant_stood_when_linked`
 /// (the coordinator-grant link counts her).
 #[tokio::test(flavor = "multi_thread")]
 async fn a_withdrawn_invitation_confers_nothing() {
@@ -4850,6 +4850,203 @@ async fn a_removed_member_returns_only_by_a_new_invitation() {
     )
     .await;
     assert!(is_member(&conductors[0], alice, &org, &users[1]).await, "a new invitation brings her back");
+}
+
+/// An invitation written before a removal is spent with it (Soushi, 30 December, on
+/// #697): only the invitation taken up was spent before, so a second one, still open,
+/// brought a removed person back. Alice invites Mallory into her organisation twice and
+/// to coordinate it twice. Mallory takes up one of each; Alice removes her as
+/// coordinator, then as member. Neither older invitation is listed, the app refuses
+/// both, and a member link and a coordinator grant written from them past the app
+/// confer nothing. A new invitation still brings her back.
+///
+/// **To make this go red:** drop `ended_since_invited` from `get_my_invitations` or
+/// `accept_invitation`, or from `consented` (the forged coordinator grant counts), in
+/// administration `invitations.rs`; or drop `removed_since_invited` from the member
+/// reader in users_organizations `organization.rs` (the forged member link counts).
+#[tokio::test(flavor = "multi_thread")]
+async fn an_invitation_written_before_a_removal_brings_no_one_back() {
+    let (conductors, cells, mallory) = setup_agents_and_a_forger(1, true).await;
+    let alice = &cells[0];
+    let both = [alice, &mallory];
+    let users = everyone_accepted(&conductors, &both).await;
+    let administration = zome_index(&conductors[1], &mallory, "administration_integrity").await;
+    let users_organizations = zome_index(&conductors[1], &mallory, "users_organizations_integrity").await;
+    let hers: MyDevice = conductors[1].call(&mallory.zome("users_organizations"), "get_my_device", ()).await;
+    let me = mallory.agent_pubkey().clone();
+    let org: Record = conductors[0]
+        .call(&alice.zome("users_organizations"), "create_organization", sample_organization("Alice's"))
+        .await;
+    let org = org.action_address().clone();
+    await_consistency_s(15, both).await.unwrap();
+    accept_entity(&conductors[0], alice, ENTITY_ORGANIZATIONS, org.clone()).await;
+    await_consistency_s(15, both).await.unwrap();
+
+    // Two of each, before she takes any up.
+    let invite = |function: &'static str| {
+        let (conductor, zome, input) = (&conductors[0], alice.zome("users_organizations"), pair(&org, &users[1]));
+        async move {
+            let hash: ActionHash = conductor.call(&zome, function, input).await;
+            hash
+        }
+    };
+    let older_membership = invite("invite_member_to_organization").await;
+    let older_role = invite("invite_coordinator_to_organization").await;
+    invite_and_accept(
+        (&conductors[0], alice),
+        "users_organizations",
+        "invite_member_to_organization",
+        pair(&org, &users[1]),
+        (&conductors[1], &mallory),
+        &both,
+    )
+    .await;
+    invite_and_accept(
+        (&conductors[0], alice),
+        "users_organizations",
+        "invite_coordinator_to_organization",
+        pair(&org, &users[1]),
+        (&conductors[1], &mallory),
+        &both,
+    )
+    .await;
+    assert!(is_member(&conductors[0], alice, &org, &users[1]).await, "Mallory joins");
+    assert!(grant_over(&conductors[0], alice, &me, "AddMembers", &org).await.is_some(), "and coordinates");
+
+    let _: bool = conductors[0]
+        .call(&alice.zome("users_organizations"), "remove_organization_coordinator", pair(&org, &users[1]))
+        .await;
+    await_consistency_s(15, both).await.unwrap();
+    let _: ActionHash = conductors[0]
+        .call(&alice.zome("users_organizations"), "remove_organization_member", pair(&org, &users[1]))
+        .await;
+    await_consistency_s(15, both).await.unwrap();
+    assert!(!is_member(&conductors[0], alice, &org, &users[1]).await, "Alice removes her");
+
+    let listed: Vec<OpenInvitation> =
+        conductors[1].call(&mallory.zome("administration"), "get_my_invitations", ()).await;
+    for (older, what) in [(&older_membership, "membership"), (&older_role, "coordinator")] {
+        assert!(listed.iter().all(|i| &i.hash != older), "the older {what} invitation is not offered");
+        let taken = reason(
+            conductors[1]
+                .call_fallible::<_, bool>(&mallory.zome("administration"), "accept_invitation", older.clone())
+                .await,
+        );
+        assert!(
+            taken.as_ref().is_err_and(|e| e.contains("That invitation was written before you were removed")),
+            "the app refuses the older {what} invitation: {taken:?}"
+        );
+    }
+
+    // Past the app: a member link from the older membership invitation, and a
+    // coordinator grant from the older coordinator invitation.
+    let mut tag = older_membership.get_raw_39().to_vec();
+    tag.extend_from_slice(hers.device.get_raw_39());
+    forge_link(
+        &conductors[1],
+        &mallory,
+        org.clone().into(),
+        users[1].clone().into(),
+        users_organizations,
+        ORGANIZATION_MEMBERS_LINK,
+        tag,
+    )
+    .await
+    .expect("validation cannot see the removal, so the member link is written");
+    forge_entry(
+        &conductors[1],
+        &mallory,
+        administration,
+        ROLE_GRANT,
+        RoleGrant {
+            role: "org_coordinator".to_string(),
+            holder: me.clone(),
+            scope: Some(org.clone()),
+            authority: Authority::Invitation { invitation: older_role.clone(), device: hers.device.clone() },
+        },
+    )
+    .await
+    .expect("validation cannot see the removal, so the coordinator grant is written");
+    await_consistency_s(15, both).await.unwrap();
+    assert!(!is_member(&conductors[0], alice, &org, &users[1]).await, "the older membership invitation counts no one");
+    assert!(
+        grant_over(&conductors[0], alice, &me, "AddMembers", &org).await.is_none(),
+        "the older coordinator invitation confers nothing"
+    );
+
+    invite_and_accept(
+        (&conductors[0], alice),
+        "users_organizations",
+        "invite_member_to_organization",
+        pair(&org, &users[1]),
+        (&conductors[1], &mallory),
+        &both,
+    )
+    .await;
+    assert!(is_member(&conductors[0], alice, &org, &users[1]).await, "a new invitation brings her back");
+}
+
+/// A former coordinator does not rejoin on their revoked grant (Soushi, 30 December,
+/// on #697). Mallory accepts a coordinator invitation, which writes her member link
+/// carrying her coordinator grant. Alice removes her as coordinator: her membership,
+/// from the link written while the grant stood, remains. Alice then removes her as a
+/// member, and Mallory, with a modified client, writes a new member link carrying the
+/// revoked grant: it counts no one.
+///
+/// **To make this go red:** have `grant_stood_when_linked` (administration
+/// `invitations.rs`) skip its revocation check: the new link counts.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_former_coordinator_does_not_rejoin_on_a_revoked_grant() {
+    let (conductors, cells, mallory) = setup_agents_and_a_forger(1, true).await;
+    let alice = &cells[0];
+    let both = [alice, &mallory];
+    let users = everyone_accepted(&conductors, &both).await;
+    let users_organizations = zome_index(&conductors[1], &mallory, "users_organizations_integrity").await;
+    let me = mallory.agent_pubkey().clone();
+    let org: Record = conductors[0]
+        .call(&alice.zome("users_organizations"), "create_organization", sample_organization("Alice's"))
+        .await;
+    let org = org.action_address().clone();
+    await_consistency_s(15, both).await.unwrap();
+    accept_entity(&conductors[0], alice, ENTITY_ORGANIZATIONS, org.clone()).await;
+    await_consistency_s(15, both).await.unwrap();
+
+    invite_and_accept(
+        (&conductors[0], alice),
+        "users_organizations",
+        "invite_coordinator_to_organization",
+        pair(&org, &users[1]),
+        (&conductors[1], &mallory),
+        &both,
+    )
+    .await;
+    let her_grant = grant_for_role(&conductors[1], &mallory, &me, "org_coordinator").await;
+    let _: bool = conductors[0]
+        .call(&alice.zome("users_organizations"), "remove_organization_coordinator", pair(&org, &users[1]))
+        .await;
+    await_consistency_s(15, both).await.unwrap();
+    assert!(grant_over(&conductors[0], alice, &me, "AddMembers", &org).await.is_none(), "no longer a coordinator");
+    assert!(is_member(&conductors[0], alice, &org, &users[1]).await, "still a member, from the link written while the grant stood");
+
+    let _: ActionHash = conductors[0]
+        .call(&alice.zome("users_organizations"), "remove_organization_member", pair(&org, &users[1]))
+        .await;
+    await_consistency_s(15, both).await.unwrap();
+    assert!(!is_member(&conductors[0], alice, &org, &users[1]).await, "then removed as a member");
+
+    forge_link(
+        &conductors[1],
+        &mallory,
+        org.clone().into(),
+        users[1].clone().into(),
+        users_organizations,
+        ORGANIZATION_MEMBERS_LINK,
+        her_grant.get_raw_39().to_vec(),
+    )
+    .await
+    .expect("validation cannot see the revocation, so the member link is written");
+    await_consistency_s(15, both).await.unwrap();
+    assert!(!is_member(&conductors[0], alice, &org, &users[1]).await, "a link written after the revocation counts no one");
 }
 
 /// Whether an organisation counts a user among its members.

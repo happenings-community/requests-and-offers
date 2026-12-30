@@ -563,6 +563,11 @@ pub fn create_agreement(input: CreateAgreementInput) -> ExternResult<Record> {
       if !active.contains(&offer) {
         return Err(CommonError::InvalidData("the return's offer is not one of the giver's active offers".to_string()).into());
       }
+      // The giver's own list shows them everything, a paused organisation's offers
+      // included, so whether the return's offer is shown publicly is asked here.
+      if !utils::listing_authority::revision_shown_publicly(&offer)? {
+        return Err(utils::errors::OrganizationsError::ListingsPaused.into());
+      }
       Some(offer)
     }
   };

@@ -3,7 +3,7 @@ use requests_integrity::*;
 use utils::{
   errors::{AdministrationError, CommonError, UsersError},
   grants::{can_i, can_i_to_remove, require_grant, Ability},
-  listing_authority::{latest_revision, refuse_while_organisation_out},
+  listing_authority::{creator_grant_while_out, latest_revision, refuse_while_organisation_out},
   resolve_chain_root, EntityActionHash, MediumOfExchangeLinkInput, OriginalActionHash, PreviousActionHash,
   ServiceTypeLinkInput, UpdateMediumOfExchangeLinksInput, UpdateServiceTypeLinksInput,
 };
@@ -76,7 +76,7 @@ fn request_creator(any_revision: &ActionHash) -> ExternResult<AgentPubKey> {
 /// creator carries none. Validation holds the same rule.
 fn grant_to_change(is_creator: bool, organization: &Option<ActionHash>) -> ExternResult<Option<ActionHash>> {
   if is_creator {
-    return Ok(None);
+    return creator_grant_while_out(organization);
   }
   if let Some(grant) = can_i(Ability::Administer, None)? {
     return Ok(Some(grant));
@@ -93,7 +93,8 @@ fn grant_to_change(is_creator: bool, organization: &Option<ActionHash>) -> Exter
 /// request: ModerateListings, or ManageListings for its organisation (ruling 53).
 fn grant_to_moderate(is_creator: bool, organization: &Option<ActionHash>, removing: bool) -> ExternResult<Option<ActionHash>> {
   if is_creator {
-    return Ok(None);
+    // The creator's own removal needs no grant and counts while the organisation is out.
+    return if removing { Ok(None) } else { creator_grant_while_out(organization) };
   }
   if let Some(grant) = can_i(Ability::ModerateListings, None)? {
     return Ok(Some(grant));

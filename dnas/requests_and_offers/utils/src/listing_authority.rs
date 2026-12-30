@@ -490,6 +490,23 @@ fn keep(records: Vec<Record>, while_out_too: bool) -> Vec<Record> {
 /// restoring wait until it is accepted again, since the read side would not show
 /// them. An administrator or steward (ModerateListings) is not held back, except
 /// from posting: `posting` refuses everyone.
+/// The grant a listing's creator carries on a change while its organisation is out:
+/// the network's moderation power, if they hold it. A creator's change carries no
+/// grant otherwise, and one made while the organisation is out never counts (a poster
+/// of a paused organisation only removes). Administrators and stewards act as usual
+/// (Sam, 30 December), so one who is also the poster carries their grant, and the
+/// change counts as any administrator's would. `None` when the organisation is
+/// accepted, or the listing names none.
+pub fn creator_grant_while_out(organization: &Option<ActionHash>) -> ExternResult<Option<ActionHash>> {
+  let Some(organisation) = organization else {
+    return Ok(None);
+  };
+  if crate::grants::organisation_accepted_now(organisation)? {
+    return Ok(None);
+  }
+  crate::grants::can_i(Ability::ModerateListings, None)
+}
+
 pub fn refuse_while_organisation_out(organization: &Option<ActionHash>, posting: bool) -> ExternResult<()> {
   let Some(organisation) = organization else {
     return Ok(());

@@ -1466,6 +1466,25 @@ async fn reinstate_the_organisation(w: &World) {
     w.sync().await;
 }
 
+/// A listing entry's status, all a reader of a request's status needs here.
+#[derive(Debug, Serialize, Deserialize)]
+struct StatusOnly {
+    status: String,
+}
+holochain_serialized_bytes::holochain_serial!(StatusOnly);
+
+/// The status of a request's latest counted revision.
+async fn request_status_of(w: &World, root: &ActionHash) -> String {
+    let record: Option<Record> = w.conductors[0].call(&w.alice.zome("requests"), "get_latest_request_record", root.clone()).await;
+    let status: StatusOnly = record
+        .expect("the request reads")
+        .entry()
+        .to_app_option()
+        .expect("a request entry")
+        .expect("with an entry");
+    status.status
+}
+
 const PAUSED: &str = "This organisation is suspended or closed: its listings can only be removed";
 
 /// While an organisation is suspended its listings leave the public lists (the active
@@ -1651,8 +1670,9 @@ async fn while_an_organisation_is_suspended_its_listings_can_only_be_removed() {
 /// While an organisation is suspended, administrators and stewards act as usual, its
 /// posters and coordinators only remove, and nothing new is agreed on its listings
 /// (Sam, 30 December). All through the app:
-/// - Alice, an administrator, archives the offer she posted for the organisation, and
-///   it reads archived then and after reinstatement; she also edits Bob's;
+/// - Alice, an administrator, archives the offer and the request she posted for the
+///   organisation, and removes and restores another offer of hers; each change counts,
+///   and the archive still reads archived after reinstatement. She also edits Bob's;
 /// - Bob, the poster, cannot archive his offer, nor edit or archive his request;
 /// - Carol cannot propose on Bob's offer from the interest she holds, and Bob cannot
 ///   accept Mallory's open proposal;
@@ -1661,7 +1681,8 @@ async fn while_an_organisation_is_suspended_its_listings_can_only_be_removed() {
 ///   nor counter the one Carol made before the suspension.
 ///
 /// **To make this go red:** have `creator_grant_while_out` (`utils/src/listing_authority.rs`)
-/// return no grant (Alice's archive does not count); drop `refuse_while_organisation_out`
+/// return no grant, or skip it in the requests coordinator's `grant_to_change` or the
+/// offers coordinator's `grant_to_moderate` (one of Alice's changes does not count); drop `refuse_while_organisation_out`
 /// from `archive_offer`, `update_request` or `archive_request`; or drop the
 /// `revision_shown_publicly` check on the return's offer from `create_agreement`, or
 /// `refuse_if_return_gone` from `respond_to_agreement` or `counter_agreement`.
@@ -1672,6 +1693,14 @@ async fn administrators_act_as_usual_and_nothing_new_is_agreed_while_suspended()
     alices_for_the_org.organization = Some(w.org.clone());
     let alices_for_the_org: Record = w.conductors[0].call(&w.alice.zome("offers"), "create_offer", alices_for_the_org).await;
     let alices_for_the_org = alices_for_the_org.action_address().clone();
+    let mut alices_to_restore = sample_offer("Alice's second, for Bob's", w.service_type.clone(), w.fpf.clone());
+    alices_to_restore.organization = Some(w.org.clone());
+    let alices_to_restore: Record = w.conductors[0].call(&w.alice.zome("offers"), "create_offer", alices_to_restore).await;
+    let alices_to_restore = alices_to_restore.action_address().clone();
+    let mut alices_request = sample_request("Alice's need, for Bob's", w.service_type.clone(), w.fpf.clone());
+    alices_request.organization = Some(w.org.clone());
+    let alices_request: Record = w.conductors[0].call(&w.alice.zome("requests"), "create_request", alices_request).await;
+    let alices_request = alices_request.action_address().clone();
     let service_exchange = a_medium(&w.conductors[0], &w.alice, "EXCHANGE_SERVICES", "Service Exchange").await;
     w.sync().await;
     let alices_own: Record = w.conductors[0]
@@ -1740,8 +1769,18 @@ async fn administrators_act_as_usual_and_nothing_new_is_agreed_while_suspended()
             }),
         )
         .await;
+    let _: bool = w.conductors[0].call(&w.alice.zome("requests"), "archive_request", alices_request.clone()).await;
+    let _: Record = w.conductors[0]
+        .call(&w.alice.zome("offers"), "remove_offer", json!({ "original_action_hash": alices_to_restore, "reason": null }))
+        .await;
+    w.sync().await;
+    let _: Record = w.conductors[0]
+        .call(&w.alice.zome("offers"), "restore_offer", json!({ "original_action_hash": alices_to_restore, "reason": null }))
+        .await;
     w.sync().await;
     assert_eq!(status_of(&w, &alices_for_the_org).await.status, "Archived", "her archive counts while the organisation is suspended");
+    assert_eq!(request_status_of(&w, &alices_request).await, "Archived", "and so does her archive of the request she posted");
+    assert_eq!(status_of(&w, &alices_to_restore).await.status, "Active", "and her restore of her own removal");
 
     // Its poster only removes, offers and requests alike.
     let bobs_archive = reason(

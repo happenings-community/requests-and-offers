@@ -4953,7 +4953,7 @@ async fn an_invitation_written_before_a_removal_brings_no_one_back() {
     )
     .await
     .expect("validation cannot see the removal, so the member link is written");
-    forge_entry(
+    let older_grant = forge_entry(
         &conductors[1],
         &mallory,
         administration,
@@ -4967,6 +4967,18 @@ async fn an_invitation_written_before_a_removal_brings_no_one_back() {
     )
     .await
     .expect("validation cannot see the removal, so the coordinator grant is written");
+    // Indexed under her key, as accepting writes it, so the readers find it.
+    forge_link(
+        &conductors[1],
+        &mallory,
+        me.clone().into(),
+        older_grant.clone().into(),
+        administration,
+        AGENT_GRANTS_LINK,
+        older_grant.get_raw_39().to_vec(),
+    )
+    .await
+    .expect("the index link carries a valid grant written by its author");
     await_consistency_s(15, both).await.unwrap();
     assert!(!is_member(&conductors[0], alice, &org, &users[1]).await, "the older membership invitation counts no one");
     assert!(
@@ -5047,6 +5059,127 @@ async fn a_former_coordinator_does_not_rejoin_on_a_revoked_grant() {
     .expect("validation cannot see the revocation, so the member link is written");
     await_consistency_s(15, both).await.unwrap();
     assert!(!is_member(&conductors[0], alice, &org, &users[1]).await, "a link written after the revocation counts no one");
+}
+
+/// A removal from membership also spends a coordinator invitation into that
+/// organisation. Alice invites Mallory as a member and to coordinate; Mallory takes up
+/// only the membership, and Alice removes her. She never held a coordinator grant, so
+/// nothing was revoked, yet the coordinator invitation, written before the removal, is
+/// not listed and the app refuses it.
+///
+/// **To make this go red:** drop the membership check for a coordinator offer from
+/// `ended_since_invited` (administration `invitations.rs`): the invitation is listed
+/// and accepted, and she is back as a coordinator and a member.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_removal_from_membership_spends_a_coordinator_invitation() {
+    let (conductors, cells, mallory) = setup_agents_and_a_forger(1, true).await;
+    let alice = &cells[0];
+    let both = [alice, &mallory];
+    let users = everyone_accepted(&conductors, &both).await;
+    let org: Record = conductors[0]
+        .call(&alice.zome("users_organizations"), "create_organization", sample_organization("Alice's"))
+        .await;
+    let org = org.action_address().clone();
+    await_consistency_s(15, both).await.unwrap();
+    accept_entity(&conductors[0], alice, ENTITY_ORGANIZATIONS, org.clone()).await;
+    await_consistency_s(15, both).await.unwrap();
+
+    let to_coordinate: ActionHash = conductors[0]
+        .call(&alice.zome("users_organizations"), "invite_coordinator_to_organization", pair(&org, &users[1]))
+        .await;
+    invite_and_accept(
+        (&conductors[0], alice),
+        "users_organizations",
+        "invite_member_to_organization",
+        pair(&org, &users[1]),
+        (&conductors[1], &mallory),
+        &both,
+    )
+    .await;
+    let _: ActionHash = conductors[0]
+        .call(&alice.zome("users_organizations"), "remove_organization_member", pair(&org, &users[1]))
+        .await;
+    await_consistency_s(15, both).await.unwrap();
+    assert!(!is_member(&conductors[0], alice, &org, &users[1]).await, "Alice removes her");
+
+    let listed: Vec<OpenInvitation> =
+        conductors[1].call(&mallory.zome("administration"), "get_my_invitations", ()).await;
+    assert!(listed.iter().all(|i| i.hash != to_coordinate), "the coordinator invitation is not offered");
+    let taken = reason(
+        conductors[1]
+            .call_fallible::<_, bool>(&mallory.zome("administration"), "accept_invitation", to_coordinate.clone())
+            .await,
+    );
+    assert!(
+        taken.as_ref().is_err_and(|e| e.contains("That invitation was written before you were removed")),
+        "the app refuses it: {taken:?}"
+    );
+}
+
+/// Inviting stops where consent stops counting. Each coordinator handover adds one
+/// invitation between a coordinator's grant and the network's root: Carol, the
+/// organisation's creator, invites Mallory to coordinate, Mallory accepts and stands
+/// Carol down, then invites her back, and so on, all through the app. A grant seven
+/// handovers on, eight steps from the root, still counts; the eighth invitation is
+/// refused (`InvitationTooDeep`), rather than written and then counting for nothing.
+///
+/// **To make this go red:** drop the `steps_to_root` check from `invite`
+/// (administration `invitations.rs`): the eighth invitation is written.
+#[tokio::test(flavor = "multi_thread")]
+async fn inviting_stops_where_consent_stops_counting() {
+    let (conductors, cells, mallory) = setup_agents_and_a_forger(2, true).await;
+    let (alice, carol) = (&cells[0], &cells[1]);
+    let everyone = [alice, carol, &mallory];
+    let users = everyone_accepted(&conductors, &everyone).await;
+    let org: Record = conductors[1]
+        .call(&carol.zome("users_organizations"), "create_organization", sample_organization("Carol's"))
+        .await;
+    let org = org.action_address().clone();
+    await_consistency_s(15, everyone).await.unwrap();
+    accept_entity(&conductors[0], alice, ENTITY_ORGANIZATIONS, org.clone()).await;
+    await_consistency_s(15, everyone).await.unwrap();
+
+    // (conductor, cell, user) of who invites this round, and of who is invited.
+    let people = [(&conductors[1], carol, &users[1]), (&conductors[2], &mallory, &users[2])];
+    // Carol's grant from the approval lies one step from the root; each handover adds one.
+    for round in 1..=7 {
+        let (from, to) = (people[(round + 1) % 2], people[round % 2]);
+        invite_and_accept(
+            (from.0, from.1),
+            "users_organizations",
+            "invite_coordinator_to_organization",
+            pair(&org, to.2),
+            (to.0, to.1),
+            &everyone,
+        )
+        .await;
+        let _: bool = to
+            .0
+            .call(&to.1.zome("users_organizations"), "remove_organization_coordinator", pair(&org, from.2))
+            .await;
+        await_consistency_s(15, everyone).await.unwrap();
+        assert!(
+            grant_over(&conductors[0], alice, to.1.agent_pubkey(), "AddMembers", &org).await.is_some(),
+            "round {round}: the new coordinator's grant, {} steps from the root, counts",
+            round + 1
+        );
+    }
+
+    // Round eight: Mallory, holding the grant seven handovers on, invites Carol back.
+    let (from, to) = (people[1], people[0]);
+    let too_deep = reason(
+        from.0
+            .call_fallible::<_, ActionHash>(
+                &from.1.zome("users_organizations"),
+                "invite_coordinator_to_organization",
+                pair(&org, to.2),
+            )
+            .await,
+    );
+    assert!(
+        too_deep.as_ref().is_err_and(|e| e.contains("too many invitations from the start of the network")),
+        "the eighth handover is refused: {too_deep:?}"
+    );
 }
 
 /// Whether an organisation counts a user among its members.

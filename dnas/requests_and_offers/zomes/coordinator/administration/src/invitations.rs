@@ -251,9 +251,29 @@ pub struct MembershipEndedInput {
 /// held by any of their devices, revoked; or their membership of that organisation
 /// removed, or left. An invitation written before someone was removed is spent with
 /// the removal, as one they took up is: they return only by a new invitation.
+///
+/// A coordinator invitation is into an organisation too, so a removal from that
+/// organisation's membership also spends it: someone who took up a membership
+/// invitation while a coordinator one was open, and was then removed as a member,
+/// held no coordinator grant to revoke.
 fn ended_since_invited(invitation: &Invitation, since: Timestamp, until: Timestamp) -> ExternResult<bool> {
   match &invitation.offer {
     Offer::Role { role, scope } => {
+      if let (Ok(Role::OrgCoordinator), Some(organization)) = (role.parse::<Role>(), scope) {
+        let removed: bool = external_local_call(
+          "membership_ended_between",
+          "users_organizations",
+          MembershipEndedInput {
+            organization: organization.clone(),
+            member: invitation.invitee.clone(),
+            since,
+            until,
+          },
+        )?;
+        if removed {
+          return Ok(true);
+        }
+      }
       for agent in crate::external_calls::get_user_agents(invitation.invitee.clone())? {
         let grants = get_links(
           LinkQuery::new(

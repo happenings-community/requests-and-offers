@@ -73,7 +73,7 @@ pub struct Removal {
 }
 ```
 
-An organisation's member, coordinator and contact links are never tombstoned (stewarding step 2). A `Removal` ends one: readers leave a link out once a removal names it, and someone invited back counts again from their new link.
+An organisation's member, coordinator and contact links are never tombstoned (stewarding step 2). A `Removal` ends one: readers leave a link out once a removal names it, and someone invited back counts again from their new link. A removal counts only if it is a leaving, with the leaver's device proof, or if the remover's grant still stood when it was written: validation sees only that the grant covered the act, so a former coordinator's removal on their revoked grant is valid and ends nothing. A contact link likewise counts only on a ManageOrganisation grant that stood when it was written.
 
 ### 3. Organization Management
 
@@ -171,7 +171,7 @@ pub fn remove_organization_member(input: OrganizationUserInput) -> ExternResult<
 - Removes member from organization
 - Needs a RemoveMembers grant for the organisation, and an accepted organisation
 - Refuses a member who is a coordinator (`AlreadyCoordinator`: remove the role first) and the last member
-- Writes a `Removal` for each of the member's links, carrying the caller's grant: someone can hold more than one (one from a membership invitation, one written on accepting a coordinator invitation), and any left would keep them a member. The member's own `UserOrganizations` pointer is deleted
+- Writes a `Removal` for each of the member's counted links, carrying the caller's grant: someone can hold more than one (the app writes one per person, but a second device can accept a coordinator invitation before it sees the membership), and any left would keep them a member. A link that reaches the remover's node only later is not named, and counts if it stands on its own. The member's own `UserOrganizations` pointer is deleted
 - Ends the contact link the same way if the removed member is the contact person
 
 ##### `leave_organization`
@@ -183,6 +183,7 @@ pub fn leave_organization(original_action_hash: ActionHash) -> ExternResult<bool
 - Allows member to leave organization
 - A coordinator first stands down through `remove_organization_coordinator`, whose removal carries their own coordinator grant. Each of their member links, and the contact link, is then ended by a `Removal` carrying no grant but the caller's device proof
 - A coordinator cannot leave as the last coordinator (`LastCoordinator`)
+- The last member leaving deletes the organisation only while it is a proposal its creator may still withdraw. An organisation that has had a coordinator stays, with no members, for a steward or administrator to close: its last coordinator can be removed by one of them, so the last member can be someone who no longer coordinates
 - Returns success boolean
 
 #### Query Functions

@@ -1017,9 +1017,12 @@ pub fn leave_organization(original_action_hash: ActionHash) -> ExternResult<bool
     }
   }
 
-  // If this was the last member and we got here (meaning we weren't the last coordinator),
-  // delete the organization
-  if others == 0 {
+  // The last member leaving deletes the organisation only while it is a proposal its
+  // creator may still withdraw (ruling 32). An organisation that has had a coordinator
+  // is never deleted: it stays, with no members, for a steward or an administrator to
+  // close. (Its last coordinator can be removed only by one of them, so the last
+  // member can be someone who no longer coordinates.)
+  if others == 0 && require_withdrawable(&original_action_hash).is_ok() {
     delete_organization(original_action_hash)?;
   }
 
@@ -1053,9 +1056,10 @@ pub fn remove_organization_member(input: OrganizationUserInput) -> ExternResult<
     }
   }
 
-  // Someone can hold more than one member link (one from a membership invitation,
-  // one written on accepting a coordinator invitation): a removal names one link, so
-  // each of theirs gets its own, or the other would keep them a member.
+  // Someone can hold more than one member link (the app writes one per person, but a
+  // second device can accept a coordinator invitation before it sees the membership):
+  // a removal names one link, so each of theirs gets its own, or the other would keep
+  // them a member.
   let (theirs, others): (Vec<Link>, Vec<Link>) =
     get_organization_members_links(input.organization_original_action_hash.0.clone())?
       .into_iter()

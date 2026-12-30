@@ -11,7 +11,7 @@ pub use message::*;
 mod roles;
 pub use roles::*;
 
-/// Input from this agent's own UI: tell `agents` that `hash` is waiting for them.
+/// Input to [`send_nudge`]: tell `agents` that `hash` is waiting for them.
 #[derive(Serialize, Deserialize, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct SendNudgeInput {
@@ -145,7 +145,9 @@ pub fn init(_: ()) -> ExternResult<InitCallbackResult> {
 ///
 /// So a nudge reaches a recipient only if they are online *and* already
 /// discovered by this agent, and neither condition is reported back.
-#[hdk_extern]
+///
+/// Not a zome function: `send_message` calls it for the recipients of what it
+/// stored, so no client can nudge arbitrary agents with arbitrary hashes.
 pub fn send_nudge(input: SendNudgeInput) -> ExternResult<()> {
     send_remote_signal(RemotePayload::Nudge { hash: input.hash }, input.agents)
 }

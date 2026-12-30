@@ -16,7 +16,7 @@ This page covers the signal layer (sections 1 to 5, #213) and the encrypted inbo
 | Extern | Called by | What it does |
 |---|---|---|
 | `init` | the conductor, once per cell | commits the capability grant below |
-| `send_nudge(SendNudgeInput)` | this agent's own UI | sends `hash` to each agent in `agents` as a remote signal |
+| `send_nudge(SendNudgeInput)` (not a zome function) | `deliver`, inside `send_message` and `send_role_message` | sends `hash` to the agent it stored a copy for, as a remote signal; no client can call it, so nobody can nudge arbitrary agents with arbitrary hashes |
 | `send_receipt(SendReceiptInput)` | this agent's own UI | tells every agent of `to_user` how far this agent has read, as a remote signal. Nothing is stored and nothing is published |
 | `recv_remote_signal(RemotePayload)` | a sending agent, through the grant | re-emits the nudge or the receipt to this agent's own UI, tagged with the sender |
 
@@ -79,12 +79,7 @@ Rate is not bounded. The transport does not rate-limit remote signals, so a peer
 
 ## 5. Tests
 
-`tests/sweettest/tests/messaging.rs`, run as `messaging` in the Heavy tests (manual) workflow, on a `run:sweettest` or `run:heavy` label:
-
-- `send_nudge_reaches_recipient`: one agent nudges another, who receives it tagged with the sender.
-- `send_nudge_reaches_every_recipient_in_one_call`: one call nudges two agents, both awaited together against the same deadline.
-
-Every recipient is unprimed. The deadline is 240s, set from the hosted runner's measured arrival times (quoted beside `SIGNAL_DEADLINE`), and each arrival time is logged on success so the next change to it is made from CI figures.
+A nudge is tested on the path the app takes: `a_send_nudges_the_recipient_with_the_hash_it_stored` (`messaging_inbox`) sends a message and checks the recipient is nudged with the hash of the copy stored for them. `send_nudge` used to be a zome function with tests of its own, one recipient and two at once; the app never called it, and `deliver` sends one nudge per copy, so both went with it.
 
 ## 6. The Encrypted Inbox (#301, #304)
 

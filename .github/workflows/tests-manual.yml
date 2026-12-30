@@ -113,7 +113,6 @@ jobs:
           - administration_status_management
           - administration_profile_status_consistency
           - administration_successive_profile_updates
-          - messaging
           - messaging_inbox
           - messaging_roles
         # Which slice of the target's cases a leg runs, as k/n. Every target above is
@@ -250,10 +249,8 @@ jobs:
             [ "${#cases[@]}" -gt 0 ] || { echo "no cases in shard $shard"; exit 1; }
             # --show-output because libtest hides the output of a passing test, and
             # some of these tests print measurements that are only interesting
-            # when they pass: the messaging suite logs how long each recipient
-            # took to receive its signal, which is how its deadline gets set from
-            # this runner rather than from a developer machine. Each case is
-            # already folded into its own ::group::, so this costs no noise.
+            # when they pass. Each case is already folded into its own ::group::,
+            # so this costs no noise.
             failed=()
             for case in "${cases[@]}"; do
               echo "::group::$case"

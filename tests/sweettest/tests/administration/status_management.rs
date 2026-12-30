@@ -120,17 +120,21 @@ async fn user_status_management_and_suspension_workflow() {
     let accepted_record = accepted_status_record.unwrap();
     let accepted_hash = accepted_record.signed_action.hashed.hash.clone();
 
-    // Alice suspends Bob indefinitely.
-    let _: bool = conductors[0]
+    // Alice suspends Bob indefinitely, as the app does: a status update.
+    let _: Record = conductors[0]
         .call(
             &alice.zome("administration"),
-            "suspend_entity_indefinitely",
-            SuspendEntityIndefinitelyInput {
+            "update_entity_status",
+            UpdateEntityStatusInput {
                 entity: ENTITY_USERS.to_string(),
                 entity_original_action_hash: bob_user_hash.clone(),
                 status_original_action_hash: bob_status_hash.clone(),
                 status_previous_action_hash: accepted_hash.clone(),
-                reason: "Test suspension".to_string(),
+                new_status: StatusInput {
+                    status_type: "suspended indefinitely".to_string(),
+                    reason: Some("Test suspension".to_string()),
+                    suspended_until: None,
+                },
             },
         )
         .await;
@@ -167,16 +171,17 @@ async fn user_status_management_and_suspension_workflow() {
         .await;
     let suspended_hash = suspended_record.unwrap().signed_action.hashed.hash.clone();
 
-    // Alice unsuspends Bob.
-    let _: bool = conductors[0]
+    // Alice reinstates Bob, as the app does: she accepts him again.
+    let _: Record = conductors[0]
         .call(
             &alice.zome("administration"),
-            "unsuspend_entity",
-            UnsuspendEntityInput {
+            "update_entity_status",
+            UpdateEntityStatusInput {
                 entity: ENTITY_USERS.to_string(),
                 entity_original_action_hash: bob_user_hash.clone(),
                 status_original_action_hash: bob_status_hash.clone(),
                 status_previous_action_hash: suspended_hash,
+                new_status: accepted_status(),
             },
         )
         .await;
@@ -433,24 +438,26 @@ async fn a_temporary_suspension_ends_at_a_typed_time_checked_when_written() {
         .await;
     await_consistency_s(15, [&alice, &bob]).await.unwrap();
 
-    // The honest path: seven days, from the coordinator's own clock.
+    // The honest path, as the app sends it: seven days from now, in microseconds.
     let accepted = latest("accepted").await;
-    let before = Timestamp::now().as_micros();
-    let suspended: bool = conductors[0]
+    let end = Timestamp::now().as_micros() + 7 * DAY;
+    let _: Record = conductors[0]
         .call(
             &alice.zome("administration"),
-            "suspend_entity_temporarily",
-            SuspendEntityTemporarilyInput {
+            "update_entity_status",
+            UpdateEntityStatusInput {
                 entity: ENTITY_USERS.to_string(),
                 entity_original_action_hash: bob_user_hash.clone(),
                 status_original_action_hash: status_hash.clone(),
                 status_previous_action_hash: accepted.signed_action.hashed.hash.clone(),
-                reason: "A week out".to_string(),
-                duration_in_days: 7,
+                new_status: StatusInput {
+                    status_type: "suspended temporarily".to_string(),
+                    reason: Some("A week out".to_string()),
+                    suspended_until: Some(end),
+                },
             },
         )
         .await;
-    assert!(suspended, "a seven-day suspension is written");
     await_consistency_s(15, [&alice, &bob]).await.unwrap();
 
     let status: Option<Status> = conductors[0]
@@ -462,48 +469,9 @@ async fn a_temporary_suspension_ends_at_a_typed_time_checked_when_written() {
         .await;
     let status = status.unwrap();
     assert_eq!(status.status_type, "suspended temporarily");
-    let until = status.suspended_until.expect("a temporary suspension has an end");
-    assert!(
-        until >= before + 7 * DAY && until <= Timestamp::now().as_micros() + 7 * DAY,
-        "the end is seven days from when it was written, in microseconds: {until}"
-    );
+    assert_eq!(status.suspended_until, Some(end), "the end is kept as typed, in microseconds");
 
-    // Its time has not passed, so the time check leaves it in place.
     let suspension = latest("suspended").await;
-    let lifted: bool = conductors[0]
-        .call(
-            &alice.zome("administration"),
-            "unsuspend_entity_if_time_passed",
-            UnsuspendEntityInput {
-                entity: ENTITY_USERS.to_string(),
-                entity_original_action_hash: bob_user_hash.clone(),
-                status_original_action_hash: status_hash.clone(),
-                status_previous_action_hash: suspension.signed_action.hashed.hash.clone(),
-            },
-        )
-        .await;
-    assert!(!lifted, "seven days remain");
-
-    // A suspension of no days is refused by the coordinator, naming the duration.
-    let no_days = conductors[0]
-        .call_fallible::<_, bool>(
-            &alice.zome("administration"),
-            "suspend_entity_temporarily",
-            SuspendEntityTemporarilyInput {
-                entity: ENTITY_USERS.to_string(),
-                entity_original_action_hash: bob_user_hash.clone(),
-                status_original_action_hash: status_hash.clone(),
-                status_previous_action_hash: suspension.signed_action.hashed.hash.clone(),
-                reason: "No time at all".to_string(),
-                duration_in_days: 0,
-            },
-        )
-        .await
-        .map_err(|e| format!("{e:?}"));
-    assert!(
-        matches!(&no_days, Err(e) if e.contains("at least one")),
-        "a suspension of no days must be refused: {no_days:?}"
-    );
 
     // An end already past is refused, even from an administrator.
     let refused = conductors[0]

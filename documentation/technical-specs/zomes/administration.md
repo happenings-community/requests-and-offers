@@ -235,43 +235,7 @@ pub fn get_latest_status_for_entity(input: EntityActionHash) -> ExternResult<Opt
 
 #### Status Management Functions
 
-##### `suspend_entity_temporarily`
-
-```rust
-pub fn suspend_entity_temporarily(input: SuspendEntityInput) -> ExternResult<bool>
-```
-
-- Temporarily suspends entity
-- Sets suspension duration
-- Returns success boolean
-
-##### `suspend_entity_indefinitely`
-
-```rust
-pub fn suspend_entity_indefinitely(input: SuspendEntityInput) -> ExternResult<bool>
-```
-
-- Indefinitely suspends entity
-- Returns success boolean
-
-##### `unsuspend_entity_if_time_passed`
-
-```rust
-pub fn unsuspend_entity_if_time_passed(input: UpdateInput) -> ExternResult<bool>
-```
-
-- Checks suspension duration
-- Auto-unsuspends if time passed
-- Returns success boolean
-
-##### `unsuspend_entity`
-
-```rust
-pub fn unsuspend_entity(input: UpdateInput) -> ExternResult<bool>
-```
-
-- Manually unsuspends entity
-- Returns success boolean
+Suspending and reinstating are status updates through `update_entity_status`, as the interface sends them: `suspended indefinitely`, or `suspended temporarily` with `suspended_until` (a Holochain timestamp, in microseconds, which validation requires to lie after the moment the status is written); reinstating writes `accepted`. The four functions that wrapped these (`suspend_entity_temporarily`, `suspend_entity_indefinitely`, `unsuspend_entity_if_time_passed`, `unsuspend_entity`) were never called by the interface, reported a failure as `false` rather than an error, and are gone.
 
 #### Accepted Entity Management
 
@@ -430,17 +394,20 @@ add_administrator(input)?; // idempotent — safe to call even if already admin
 // Create entity status
 let status = create_status(entity_hash)?;
 
-// Suspend temporarily
-let suspend_input = SuspendEntityInput {
+// Suspend for seven days: a status update, as the interface sends it
+update_entity_status(UpdateEntityActionHash {
     entity,
     entity_original_action_hash: hash,
     status_original_action_hash: status_hash,
     status_previous_action_hash: prev_hash,
-    reason: "Violation".to_string(),
-    duration: Some(Duration::days(7)),
-};
-suspend_entity_temporarily(suspend_input)?;
+    new_status: Status {
+        status_type: "suspended temporarily".to_string(),
+        reason: Some("Violation".to_string()),
+        suspended_until: Some(seven_days_from_now),
+        ..
+    },
+})?;
 
-// Check and unsuspend
-unsuspend_entity_if_time_passed(update_input)?;
+// Reinstate: accept again
+update_entity_status(reinstate_input)?;
 ```

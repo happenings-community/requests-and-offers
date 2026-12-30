@@ -292,16 +292,32 @@ pub fn check_update_link(base: &AnyLinkableHash, target: &AnyLinkableHash, name:
   }
 }
 
-/// When `revision` is a removal that no update follows, its timestamp. A restore is
-/// the only update validation lets follow a removal, so a removal with no update is
-/// standing, whatever newer revision a link points at.
-pub fn unanswered_removal(revision: &ActionHash) -> ExternResult<Option<Timestamp>> {
+/// When `revision` is a removal that no counted update follows, its timestamp. A
+/// restore is the only update validation lets follow a removal, so a removal with no
+/// update is standing, whatever newer revision a link points at. A restore whose
+/// author did not count when they wrote it (ruling 61), such as one written past the
+/// app by a moderator since suspended or revoked, does not answer the removal either:
+/// otherwise it would end the removal's standing while counting for nothing, and an
+/// edit branched from before the removal would read as the latest.
+/// A restore not yet readable here does not answer it either, so the listing reads
+/// removed until the restore arrives.
+fn unanswered_removal(creator: Option<&AgentPubKey>, revision: &ActionHash) -> ExternResult<Option<Timestamp>> {
   let Some(Details::Record(details)) = get_details(revision.clone(), GetOptions::default())? else {
     return Ok(None);
   };
   let status: Option<ListingStatusOnly> = details.record.entry().to_app_option().ok().flatten();
-  if status.map(|s| s.status) != Some(ListingStatus::Removed) || !details.updates.is_empty() {
+  if status.map(|s| s.status) != Some(ListingStatus::Removed) {
     return Ok(None);
+  }
+  for update in &details.updates {
+    // An update this node knows of but cannot read yet does not answer the removal:
+    // until it arrives the listing reads removed, rather than failing to read.
+    if get(update.action_address().clone(), GetOptions::default())?.is_none() {
+      continue;
+    }
+    if revision_counts(creator, update.action_address())? {
+      return Ok(None);
+    }
   }
   Ok(Some(details.record.action().timestamp()))
 }
@@ -317,7 +333,7 @@ pub fn latest_revision(root: ActionHash, links: &[Link]) -> ExternResult<ActionH
   let mut standing: Option<(Timestamp, ActionHash)> = None;
   for link in links {
     let Some(hash) = link.target.clone().into_action_hash() else { continue };
-    if let Some(at) = unanswered_removal(&hash)? {
+    if let Some(at) = unanswered_removal(creator.as_ref(), &hash)? {
       if standing.as_ref().map_or(true, |(newest, _)| at > *newest) && revision_counts(creator.as_ref(), &hash)? {
         standing = Some((at, hash));
       }

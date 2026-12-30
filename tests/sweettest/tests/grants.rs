@@ -4951,6 +4951,126 @@ async fn a_member_link_a_removal_did_not_name_counts_for_nothing() {
     );
 }
 
+/// A grant that no longer stands removes no one and names no contact (Soushi, 30
+/// December, on #697: readers ask whether a grant stood, everywhere). Validation sees
+/// only that a grant covered the act, not that it was revoked, so a former coordinator
+/// can still write a removal or a contact link on their old grant. Mallory, a coordinator
+/// Alice then removes, does so with a modified client: she removes Bob, a member with an
+/// open invitation to coordinate, and names herself the contact. Bob is still a member,
+/// his invitation is still offered, and the organisation has no contact.
+///
+/// **To make this go red:** in users_organizations `organization.rs`, drop
+/// `removal_counts` from `removed_links` (Bob is removed) or from `membership_ended`
+/// (his invitation is spent), or the grant check from `get_organization_contacts_links`
+/// (Mallory is the contact).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_revoked_coordinator_removes_no_one_and_names_no_contact() {
+    const ORGANIZATION_REMOVALS_LINK: u8 = 12; // LinkTypes::OrganizationRemovals in users_organizations_integrity
+    let (conductors, cells, mallory) = setup_agents_and_a_forger(2, true).await;
+    let (alice, bob) = (&cells[0], &cells[1]);
+    let all = [alice, bob, &mallory];
+    let users = everyone_accepted(&conductors, &all).await;
+    let users_organizations = zome_index(&conductors[2], &mallory, "users_organizations_integrity").await;
+    let me = mallory.agent_pubkey().clone();
+    let org: Record = conductors[0]
+        .call(&alice.zome("users_organizations"), "create_organization", sample_organization("Alice's"))
+        .await;
+    let org = org.action_address().clone();
+    await_consistency_s(15, all).await.unwrap();
+    accept_entity(&conductors[0], alice, ENTITY_ORGANIZATIONS, org.clone()).await;
+    await_consistency_s(15, all).await.unwrap();
+
+    // Bob joins, and is offered the coordinator role, which he has not taken up.
+    invite_and_accept(
+        (&conductors[0], alice),
+        "users_organizations",
+        "invite_member_to_organization",
+        pair(&org, &users[1]),
+        (&conductors[1], bob),
+        &all,
+    )
+    .await;
+    let bobs_offer: ActionHash = conductors[0]
+        .call(&alice.zome("users_organizations"), "invite_coordinator_to_organization", pair(&org, &users[1]))
+        .await;
+    // Mallory coordinates, then Alice removes her: her grant is revoked.
+    invite_and_accept(
+        (&conductors[0], alice),
+        "users_organizations",
+        "invite_coordinator_to_organization",
+        pair(&org, &users[2]),
+        (&conductors[2], &mallory),
+        &all,
+    )
+    .await;
+    let her_grant = grant_for_role(&conductors[2], &mallory, &me, "org_coordinator").await;
+    let _: bool = conductors[0]
+        .call(&alice.zome("users_organizations"), "remove_organization_coordinator", pair(&org, &users[2]))
+        .await;
+    await_consistency_s(15, all).await.unwrap();
+    assert!(grant_over(&conductors[0], alice, &me, "RemoveMembers", &org).await.is_none(), "Mallory no longer coordinates");
+    assert!(is_member(&conductors[0], alice, &org, &users[1]).await, "Bob is a member");
+    let offered: Vec<OpenInvitation> = conductors[1].call(&bob.zome("administration"), "get_my_invitations", ()).await;
+    assert!(offered.iter().any(|i| i.hash == bobs_offer), "Bob's coordinator invitation is offered");
+
+    // Past the app, on her revoked grant: a removal of Bob's member link...
+    let members: Vec<Link> = conductors[0]
+        .call(&alice.zome("users_organizations"), "get_organization_members_links", org.clone())
+        .await;
+    let bobs_link = members
+        .iter()
+        .find(|link| link.target == users[1].clone().into())
+        .expect("Bob's member link is counted")
+        .create_link_hash
+        .clone();
+    let removal = forge_entry(
+        &conductors[2],
+        &mallory,
+        users_organizations,
+        REMOVAL,
+        Removal { link: bobs_link, grant: Some(her_grant.clone()), device: None, reason: Some("gone".to_string()) },
+    )
+    .await
+    .expect("validation cannot see the revocation, so the removal is written");
+    forge_link(
+        &conductors[2],
+        &mallory,
+        org.clone().into(),
+        removal.into(),
+        users_organizations,
+        ORGANIZATION_REMOVALS_LINK,
+        vec![],
+    )
+    .await
+    .expect("the removal is indexed as the app indexes one");
+    // ...and a contact link naming herself.
+    let mut tag = her_grant.get_raw_39().to_vec();
+    tag.extend_from_slice(b"Coordinator");
+    forge_link(
+        &conductors[2],
+        &mallory,
+        org.clone().into(),
+        users[2].clone().into(),
+        users_organizations,
+        ORGANIZATION_CONTACTS_LINK,
+        tag,
+    )
+    .await
+    .expect("validation cannot see the revocation, so the contact link is written");
+    await_consistency_s(15, all).await.unwrap();
+
+    assert!(is_member(&conductors[0], alice, &org, &users[1]).await, "a removal on a revoked grant ends nothing");
+    let offered: Vec<OpenInvitation> = conductors[1].call(&bob.zome("administration"), "get_my_invitations", ()).await;
+    assert!(offered.iter().any(|i| i.hash == bobs_offer), "and spends none of Bob's invitations");
+    let contacts: Vec<Link> = conductors[0]
+        .call(&alice.zome("users_organizations"), "get_organization_contacts_links", org.clone())
+        .await;
+    assert!(
+        contacts.iter().all(|link| link.target != users[2].clone().into()),
+        "a contact link on a revoked grant names no one"
+    );
+}
+
 /// Removing a member ends every member link they hold, not only the first. In the app
 /// accepting a coordinator invitation writes a member link only for someone not yet a
 /// member, so a second link comes from a second device that accepts a coordinator

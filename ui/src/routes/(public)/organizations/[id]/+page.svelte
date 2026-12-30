@@ -288,7 +288,7 @@
       component: { ref: ConfirmModal },
       meta: {
         id: 'close-organization',
-        message: `Close <b>${escapeHtml(organization?.name ?? '')}</b>? It stays readable, with its members and history, and leaves the public lists. Its coordinators can no longer act for it; only an administrator or steward can reopen it.`,
+        message: `Close <b>${escapeHtml(organization?.name ?? '')}</b>? It stays readable, with its members and history, and leaves the public lists. Its coordinators can only remove its listings; only an administrator or steward can reopen it.`,
         confirmLabel: 'Close organisation',
         cancelLabel: 'Cancel'
       } as ConfirmModalMeta,

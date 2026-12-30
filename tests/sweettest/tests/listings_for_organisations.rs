@@ -769,6 +769,77 @@ async fn a_removal_stands_until_a_restore_follows_it() {
     assert_eq!(status_of(&w, &root).await.status, "Active", "a restore follows the removal, so it no longer stands");
 }
 
+/// A restore that does not count does not answer a removal. Mallory, an
+/// administrator, posts and edits an offer, then withdraws it herself. Alice removes
+/// her as an administrator, which revokes her admin grant. Past the app, Mallory
+/// restores her listing carrying that grant: a creator may restore her own removal
+/// and may carry a moderation grant, and validation cannot see the revocation, so it
+/// is written. It counts for nothing (ruling 61). She then branches an edit from her
+/// revision before the removal and links it, which is valid and counts. The listing
+/// still reads removed: only a restore that counted ends a removal's standing.
+///
+/// This exercises the read rule. Mallory could have restored honestly with no grant;
+/// the attack it closes needs two people (a revoked moderator restores a moderator's
+/// removal, and the poster branches), and this harness has one modified client.
+///
+/// **To make it go red:** in `unanswered_removal` (`utils/src/listing_authority.rs`),
+/// treat any update as answering the removal: the branch reads as the latest and the
+/// listing reads active.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_restore_that_does_not_count_leaves_the_removal_standing() {
+    let w = world().await;
+    let (root, revision) = mallorys_edited_offer(&w).await;
+    let mallory_user = user_of(&w.conductors[3], &w.mallory).await;
+    let everyone = [&w.alice, &w.bob, &w.carol, &w.mallory];
+    invite_administrator((&w.conductors[0], &w.alice), &mallory_user, (&w.conductors[3], &w.mallory), &everyone).await;
+    let admin_grant = grant_for(&w.conductors[3], &w.mallory, "admin", None).await;
+
+    let _: Record = w.conductors[3]
+        .call(&w.mallory.zome("offers"), "remove_offer", json!({ "original_action_hash": root, "reason": null }))
+        .await;
+    let _: bool = w.conductors[0]
+        .call(
+            &w.alice.zome("administration"),
+            "remove_administrator",
+            EntityActionHashAgents {
+                entity: ENTITY_NETWORK.to_string(),
+                entity_original_action_hash: mallory_user.clone(),
+                agent_pubkeys: vec![w.mallory.agent_pubkey().clone()],
+            },
+        )
+        .await;
+    w.sync().await;
+    assert_eq!(status_of(&w, &root).await.status, "Removed", "Mallory withdraws her listing");
+
+    // The restore, on her revoked admin grant: written, and not shown.
+    let removal: Option<Record> = w.conductors[3]
+        .call(&w.mallory.zome("offers"), "get_latest_offer_record", root.clone())
+        .await;
+    let removal = removal.expect("the removal reads");
+    let mut restore = offer_of(&removal);
+    restore.status = "Active".into();
+    restore.status_reason = None;
+    restore.grant = Some(admin_grant);
+    let restore = forge_update(&w.conductors[3], &w.mallory, removal.action_address(), restore)
+        .await
+        .expect("her own removal is hers to restore, and validation cannot see the revocation");
+    forge_offer_updates_link(&w, &root, &restore).await.expect("and its update link");
+    w.sync().await;
+    assert_eq!(status_of(&w, &root).await.status, "Removed", "a restore that does not count is not shown");
+
+    // A branch from before the removal, linked: written, and the removal still stands.
+    let mut branch = offer_of(&must_record(&w, &revision).await);
+    branch.title = "Back, with a restore that does not count".into();
+    let branch = forge_update(&w.conductors[3], &w.mallory, &revision, branch)
+        .await
+        .expect("an update of an active revision she created is valid");
+    forge_offer_updates_link(&w, &root, &branch).await.expect("and so is its link");
+    w.sync().await;
+    let read = status_of(&w, &root).await;
+    assert_eq!(read.status, "Removed", "the removal stands: no restore that counted follows it");
+    assert_ne!(read.title, "Back, with a restore that does not count", "and the branch is not shown");
+}
+
 async fn must_record(w: &World, hash: &ActionHash) -> Record {
     let record: Option<Record> = w.conductors[3]
         .call(&w.mallory.zome("offers"), "get_offer", hash.clone())

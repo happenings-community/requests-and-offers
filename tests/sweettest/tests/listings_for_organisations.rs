@@ -1440,3 +1440,186 @@ async fn a_removed_listing_takes_no_interest_and_no_proposal() {
     );
     assert!(bobs_no.is_ok(), "an open proposal on a removed listing can still be declined: {bobs_no:?}");
 }
+
+/// Whether a list of offer records, none of them edited, holds the offer `root`.
+fn lists(records: &[Record], root: &ActionHash) -> bool {
+    records.iter().any(|r| r.action_address() == root)
+}
+
+async fn active_offers(w: &World) -> Vec<Record> {
+    w.conductors[0].call(&w.alice.zome("offers"), "get_active_offers", ()).await
+}
+
+async fn service_type_offers(w: &World) -> Vec<Record> {
+    w.conductors[0]
+        .call(&w.alice.zome("service_types"), "get_offers_for_service_type", w.service_type.clone())
+        .await
+}
+
+async fn suspend_the_organisation(w: &World) {
+    suspend_entity(&w.conductors[0], &w.alice, ENTITY_ORGANIZATIONS, w.org.clone(), "Under review").await;
+    w.sync().await;
+}
+
+async fn reinstate_the_organisation(w: &World) {
+    accept_entity(&w.conductors[0], &w.alice, ENTITY_ORGANIZATIONS, w.org.clone()).await;
+    w.sync().await;
+}
+
+const PAUSED: &str = "This organisation is suspended or closed: its listings can only be removed";
+
+/// While an organisation is suspended its listings leave the public lists (the active
+/// offers and a service type's offers), and take no new interest; reinstating it
+/// brings them back. Closing it is the same rule: any status but accepted.
+///
+/// **To make this go red:** drop `keep_public` from `get_active_offers` (the offer
+/// stays listed), or from `without_removed` in the service types coordinator (it stays
+/// in the service type's list), or drop the `revision_shown_publicly` check from
+/// `refuse_if_removed` in the exchanges coordinator (Alice's interest is written).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_suspended_organisations_listings_leave_the_lists_until_it_is_reinstated() {
+    let w = world().await;
+    assert!(lists(&active_offers(&w).await, &w.offer), "listed while the organisation is accepted");
+    assert!(lists(&service_type_offers(&w).await, &w.offer), "and in its service type's list");
+
+    suspend_the_organisation(&w).await;
+    assert!(!lists(&active_offers(&w).await, &w.offer), "not listed while the organisation is suspended");
+    assert!(!lists(&service_type_offers(&w).await, &w.offer), "nor in its service type's list");
+    let interest = reason(
+        w.conductors[0]
+            .call_fallible::<_, Record>(&w.alice.zome("exchanges"), "create_interest", json!({ "listing": w.offer, "listing_type": "Offer" }))
+            .await,
+    );
+    refused(&interest, PAUSED, "interest in a suspended organisation's listing");
+
+    reinstate_the_organisation(&w).await;
+    assert!(lists(&active_offers(&w).await, &w.offer), "listed again once the organisation is reinstated");
+    assert!(lists(&service_type_offers(&w).await, &w.offer), "and in its service type's list again");
+}
+
+/// While an organisation is suspended, its listings can be removed, and nothing else.
+/// Its coordinator removes one listing and its poster another, and both removals count:
+/// they still read removed after reinstatement. An edit by either, and a restore by the
+/// coordinator, are refused; an administrator still restores.
+///
+/// **To make this go red:**
+/// - in `revision_counts` (`utils/src/listing_authority.rs`), drop the `if removal`
+///   arm for a grant (Carol's removal does not count) or for the creator's own
+///   (Bob's does not);
+/// - in the offers coordinator, ask `can_i` instead of `can_i_to_remove` in
+///   `grant_to_moderate` (Carol's removal is refused);
+/// - or drop `refuse_while_organisation_out` from `update_offer` (the edits are
+///   refused, but not for this reason).
+#[tokio::test(flavor = "multi_thread")]
+async fn while_an_organisation_is_suspended_its_listings_can_only_be_removed() {
+    let w = world().await;
+    let mut input = sample_offer("Bob's second", w.service_type.clone(), w.fpf.clone());
+    input.organization = Some(w.org.clone());
+    let second: Record = w.conductors[1].call(&w.bob.zome("offers"), "create_offer", input).await;
+    let second = second.action_address().clone();
+    w.sync().await;
+    suspend_the_organisation(&w).await;
+
+    let edit = |root: &ActionHash| {
+        json!({
+            "original_action_hash": root,
+            "previous_action_hash": root,
+            "updated_offer": sample_offer("Edited while suspended", w.service_type.clone(), w.fpf.clone()).offer,
+            "service_type_hash": w.service_type,
+            "medium_of_exchange_hashes": [w.fpf],
+        })
+    };
+    let by_carol = reason(
+        w.conductors[2].call_fallible::<_, Record>(&w.carol.zome("offers"), "update_offer", edit(&w.offer)).await,
+    );
+    refused(&by_carol, PAUSED, "a coordinator's edit while the organisation is suspended");
+    let by_bob = reason(
+        w.conductors[1].call_fallible::<_, Record>(&w.bob.zome("offers"), "update_offer", edit(&second)).await,
+    );
+    refused(&by_bob, PAUSED, "the poster's edit while the organisation is suspended");
+
+    let _: Record = w.conductors[2]
+        .call(&w.carol.zome("offers"), "remove_offer", json!({ "original_action_hash": w.offer, "reason": "The reason for the suspension" }))
+        .await;
+    let _: Record = w.conductors[1]
+        .call(&w.bob.zome("offers"), "remove_offer", json!({ "original_action_hash": second, "reason": null }))
+        .await;
+    w.sync().await;
+    assert_eq!(status_of(&w, &w.offer).await.status, "Removed", "the coordinator's removal counts");
+    assert_eq!(status_of(&w, &second).await.status, "Removed", "the poster's removal counts");
+
+    let restore = reason(
+        w.conductors[2]
+            .call_fallible::<_, Record>(&w.carol.zome("offers"), "restore_offer", json!({ "original_action_hash": w.offer, "reason": "Back" }))
+            .await,
+    );
+    refused(&restore, PAUSED, "a coordinator's restore while the organisation is suspended");
+
+    reinstate_the_organisation(&w).await;
+    assert_eq!(status_of(&w, &w.offer).await.status, "Removed", "still removed after reinstatement");
+    assert_eq!(status_of(&w, &second).await.status, "Removed", "still removed after reinstatement");
+}
+
+/// No listing is posted for an organisation while it is suspended. Through the app it
+/// is refused. Mallory, a coordinator there with a modified client, writes one anyway
+/// with her coordinator grant (validation cannot see the organisation's status) and
+/// links it into the active list: it is never listed, not even after reinstatement.
+///
+/// **To make this go red:** drop `refuse_while_organisation_out` from `create_offer`
+/// (Bob's offer is written), or drop the posted-when-accepted half of `shown_publicly`
+/// (Mallory's offer is listed after reinstatement).
+#[tokio::test(flavor = "multi_thread")]
+async fn no_listing_is_posted_for_a_suspended_organisation() {
+    const ACTIVE_OFFERS: u8 = 2; // LinkTypes::ActiveOffers in offers_integrity
+    let w = world().await;
+    let mallory_user = user_of(&w.conductors[3], &w.mallory).await;
+    invite_and_accept(
+        (&w.conductors[1], &w.bob),
+        "users_organizations",
+        "invite_coordinator_to_organization",
+        json!({ "organization_original_action_hash": w.org, "user_original_action_hash": mallory_user }),
+        (&w.conductors[3], &w.mallory),
+        &[&w.alice, &w.bob, &w.carol, &w.mallory],
+    )
+    .await;
+    w.sync().await;
+    let template = offer_of(&w.latest(3, &w.mallory).await);
+    let member = grant_for(&w.conductors[3], &w.mallory, "member", None).await;
+    let coordinator = grant_for(&w.conductors[3], &w.mallory, "org_coordinator", Some(&w.org)).await;
+    suspend_the_organisation(&w).await;
+
+    let mut input = sample_offer("Posted while suspended", w.service_type.clone(), w.fpf.clone());
+    input.organization = Some(w.org.clone());
+    let through_the_app = reason(
+        w.conductors[1].call_fallible::<_, Record>(&w.bob.zome("offers"), "create_offer", input).await,
+    );
+    refused(&through_the_app, PAUSED, "posting for a suspended organisation");
+
+    let mut forged = template.clone();
+    forged.title = "Posted past the app while suspended".into();
+    forged.grant = Some(member);
+    forged.organization_grant = Some(coordinator);
+    let posted = forge_entry(&w.conductors[3], &w.mallory, "offers_integrity", 0, forged)
+        .await
+        .expect("validation cannot see the organisation's status, so the offer is written");
+    let base: EntryHash = w.conductors[3].call(&w.mallory.zome("forge"), "forge_path_hash", "offers.active".to_string()).await;
+    let index = zome_index(&w.conductors[3], &w.mallory, "offers_integrity").await;
+    let _: ActionHash = w.conductors[3]
+        .call(
+            &w.mallory.zome("forge"),
+            "forge_link",
+            json!({
+                "base": AnyLinkableHash::from(base),
+                "target": AnyLinkableHash::from(posted.clone()),
+                "zome_index": index,
+                "link_type": ACTIVE_OFFERS,
+                "tag": Vec::<u8>::new(),
+            }),
+        )
+        .await;
+
+    reinstate_the_organisation(&w).await;
+    let listed = active_offers(&w).await;
+    assert!(lists(&listed, &w.offer), "the organisation's earlier offer is back");
+    assert!(!lists(&listed, &posted), "the offer posted while it was suspended never is");
+}

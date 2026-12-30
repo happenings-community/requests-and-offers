@@ -334,12 +334,19 @@ struct RevisionCredit {
   grant: Option<ActionHash>,
   #[serde(default)]
   organization: Option<ActionHash>,
+  #[serde(default)]
+  status: ListingStatus,
 }
 
 /// Whether a listing revision's author counted when they wrote it (ruling 61). One
 /// carrying a grant: its author held that grant, in standing, then. One without: its
 /// creator's own edit, which counts if they, and an organisation's listing's
 /// organisation, were accepted then.
+///
+/// A removal is the one change an organisation's people may make while it is out
+/// (suspended, closed or rejected): its creator's, or a coordinator's on their
+/// ManageListings grant, counts whether or not the organisation was accepted then,
+/// so long as its author was. Every other edit waits for the organisation.
 ///
 /// A revision this node cannot read yet (linked, but its record not arrived) is an
 /// error, not "did not count": counting it out would fall back to an older revision,
@@ -355,18 +362,88 @@ fn revision_counts(creator: Option<&AgentPubKey>, revision: &ActionHash) -> Exte
     .ok_or_else(|| crate::errors::CommonError::EntryNotFound(format!("listing revision {revision} has no entry")))?;
   let author = record.action().author();
   let at = record.action().timestamp();
+  let removal = credit.status == ListingStatus::Removed;
   match credit.grant {
+    Some(grant) if removal => crate::grants::author_counted_for_removal_at(&grant, author, at),
     Some(grant) => crate::grants::author_counted_at(&grant, author, at),
     None => {
       if Some(author) != creator || !crate::grants::agent_accepted_then(author, at)? {
         return Ok(false);
       }
       match credit.organization {
+        Some(_) if removal => Ok(true),
         Some(organization) => crate::grants::accepted_then("organizations", &organization, at),
         None => Ok(true),
       }
     }
   }
+}
+
+/// Whether a listing may appear in a public list: one posted for an organisation
+/// appears only while that organisation is accepted, and only if it was accepted
+/// when the listing was posted. A suspended, closed or rejected organisation's
+/// listings leave every public list and come back when it is accepted again; one
+/// posted while it was out (past the app, which refuses it) never appears. `root`
+/// is the listing's original record, which names its organisation for good.
+pub fn shown_publicly(root: &Record) -> ExternResult<bool> {
+  let named: Option<ListingOrganisation> = root.entry().to_app_option().ok().flatten();
+  let Some(organisation) = named.and_then(|n| n.organization) else {
+    return Ok(true);
+  };
+  Ok(
+    crate::grants::organisation_accepted_now(&organisation)?
+      && crate::grants::accepted_then("organizations", &organisation, root.action().timestamp())?,
+  )
+}
+
+/// [`shown_publicly`] for a listing known by any of its revisions: its original is
+/// read first. One whose original cannot be read is not shown.
+pub fn revision_shown_publicly(revision: &ActionHash) -> ExternResult<bool> {
+  let root = crate::resolve_chain_root(revision.clone());
+  match get(root, GetOptions::default())? {
+    Some(record) => shown_publicly(&record),
+    None => Ok(false),
+  }
+}
+
+/// The records of a public list, less those [`shown_publicly`] leaves out. A listing
+/// that names no organisation costs nothing; one whose check fails is left out, as
+/// the list readers leave out a listing they cannot read.
+pub fn keep_public(records: Vec<Record>) -> Vec<Record> {
+  records
+    .into_iter()
+    .filter(|record| {
+      let named: Option<ListingOrganisation> = record.entry().to_app_option().ok().flatten();
+      if named.and_then(|n| n.organization).is_none() {
+        return true;
+      }
+      match revision_shown_publicly(record.action_address()) {
+        Ok(shown) => shown,
+        Err(e) => {
+          warn!("leaving a listing out of a public list: its organisation could not be read ({e:?})");
+          false
+        }
+      }
+    })
+    .collect()
+}
+
+/// While a listing's organisation is out (suspended, closed or rejected), the app
+/// lets its people only remove its listings: a new listing, an edit, archiving and
+/// restoring wait until it is accepted again, since the read side would not show
+/// them. An administrator or steward (ModerateListings) is not held back, except
+/// from posting: `posting` refuses everyone.
+pub fn refuse_while_organisation_out(organization: &Option<ActionHash>, posting: bool) -> ExternResult<()> {
+  let Some(organisation) = organization else {
+    return Ok(());
+  };
+  if crate::grants::organisation_accepted_now(organisation)? {
+    return Ok(());
+  }
+  if !posting && crate::grants::can_i(Ability::ModerateListings, None)?.is_some() {
+    return Ok(());
+  }
+  Err(crate::errors::OrganizationsError::ListingsPaused.into())
 }
 
 /// The one field a reader needs to leave a removed listing out.

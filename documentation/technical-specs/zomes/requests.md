@@ -256,6 +256,8 @@ pub fn remove_request(input: RequestStatusInput) -> ExternResult<Record>
 
 Removes a request: a new revision that changes only its status, to `Removed`, and its `status_reason`. Nothing is erased (a delete on a chain only adds a tombstone, and every copy stays readable), so requests are removed, never deleted, and validation refuses a tombstone on a request or on its organisation link. A removed request leaves every public list, the service type and medium of exchange lists included, and stays readable by its creator in My Listings with the reason.
 
+**An organisation that is out** (suspended, closed or rejected; stewarding step 4). Its listings leave every public list, the active and archived lists and the service type and medium lists included, and take no new interest or proposal; they come back when it is accepted again. The organisation's own page still lists them, so its coordinators can find them. While it is out, the only change its coordinators or a listing's poster may make is removal: the app refuses a new listing, an edit, archiving and restoring (`ListingsPaused`), and on the read side a removal counts whether or not the organisation was accepted when it was written (a coordinator's on their ManageListings grant, so long as they were accepted), while any other change by them waits. Administrators and stewards act as usual. A listing posted while the organisation was out, past the app, is never shown, even after it is accepted again.
+
 **Parameters:**
 
 - `input`: `{ original_action_hash, reason }`: the request, or any revision's hash, and an optional reason

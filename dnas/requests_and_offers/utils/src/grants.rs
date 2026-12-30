@@ -575,6 +575,11 @@ pub struct CanInput {
   pub agent: AgentPubKey,
   pub ability: Ability,
   pub scope: Option<ActionHash>,
+  /// Count a grant scoped to an organisation that is not accepted now (suspended,
+  /// closed or rejected), so long as its holder is. Only for removing that
+  /// organisation's listings, the one change its people may make while it is out.
+  #[serde(default)]
+  pub while_organisation_out: bool,
 }
 
 /// Input to the administration coordinator's `grant_counted_at` (ruling 61).
@@ -583,6 +588,9 @@ pub struct CountedAtInput {
   pub grant: ActionHash,
   pub author: AgentPubKey,
   pub at: Timestamp,
+  /// As [`CanInput::while_organisation_out`], for a removal written then.
+  #[serde(default)]
+  pub while_organisation_out: bool,
 }
 
 /// Input to the administration coordinator's `entity_accepted_then`.
@@ -599,8 +607,24 @@ pub fn author_counted_at(grant: &ActionHash, author: &AgentPubKey, at: Timestamp
   crate::external_local_call(
     "grant_counted_at",
     "administration",
-    CountedAtInput { grant: grant.clone(), author: author.clone(), at },
+    CountedAtInput { grant: grant.clone(), author: author.clone(), at, while_organisation_out: false },
   )
+}
+
+/// As [`author_counted_at`], for a removal of an organisation's listing: the
+/// grant's organisation need not have been accepted then, its holder must.
+pub fn author_counted_for_removal_at(grant: &ActionHash, author: &AgentPubKey, at: Timestamp) -> ExternResult<bool> {
+  crate::external_local_call(
+    "grant_counted_at",
+    "administration",
+    CountedAtInput { grant: grant.clone(), author: author.clone(), at, while_organisation_out: true },
+  )
+}
+
+/// Whether an organisation is accepted now: not suspended (or its temporary
+/// suspension has ended), closed or rejected.
+pub fn organisation_accepted_now(organisation: &ActionHash) -> ExternResult<bool> {
+  accepted_then("organizations", organisation, sys_time()?)
 }
 
 /// Input to the administration coordinator's `agent_accepted_then`.
@@ -637,6 +661,22 @@ pub fn can_i(ability: Ability, scope: Option<ActionHash>) -> ExternResult<Option
       agent: agent_info()?.agent_initial_pubkey,
       ability,
       scope,
+      while_organisation_out: false,
+    },
+  )
+}
+
+/// As [`can_i`], counting a grant whose organisation is not accepted now. Only for
+/// removing that organisation's listings (see [`CanInput::while_organisation_out`]).
+pub fn can_i_to_remove(ability: Ability, scope: Option<ActionHash>) -> ExternResult<Option<ActionHash>> {
+  external_local_call(
+    "can",
+    "administration",
+    CanInput {
+      agent: agent_info()?.agent_initial_pubkey,
+      ability,
+      scope,
+      while_organisation_out: true,
     },
   )
 }

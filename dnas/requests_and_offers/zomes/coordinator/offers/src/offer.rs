@@ -2,8 +2,8 @@ use hdk::prelude::*;
 use offers_integrity::*;
 use utils::{
   errors::{AdministrationError, CommonError, UsersError},
-  grants::{can_i, require_grant, Ability},
-  listing_authority::latest_revision,
+  grants::{can_i, can_i_to_remove, require_grant, Ability},
+  listing_authority::{latest_revision, refuse_while_organisation_out},
   resolve_chain_root, EntityActionHash, MediumOfExchangeLinkInput, OriginalActionHash, PreviousActionHash,
   ServiceTypeLinkInput, UpdateMediumOfExchangeLinksInput, UpdateServiceTypeLinksInput,
 };
@@ -91,7 +91,7 @@ fn grant_to_change(is_creator: bool, organization: &Option<ActionHash>) -> Exter
 
 /// The grant someone other than the creator carries to remove or restore an
 /// offer: ModerateListings, or ManageListings for its organisation (ruling 53).
-fn grant_to_moderate(is_creator: bool, organization: &Option<ActionHash>) -> ExternResult<Option<ActionHash>> {
+fn grant_to_moderate(is_creator: bool, organization: &Option<ActionHash>, removing: bool) -> ExternResult<Option<ActionHash>> {
   if is_creator {
     return Ok(None);
   }
@@ -99,7 +99,13 @@ fn grant_to_moderate(is_creator: bool, organization: &Option<ActionHash>) -> Ext
     return Ok(Some(grant));
   }
   if let Some(org) = organization {
-    if let Some(grant) = can_i(Ability::ManageListings, Some(org.clone()))? {
+    // A removal is the one change a coordinator makes while the organisation is out.
+    let grant = if removing {
+      can_i_to_remove(Ability::ManageListings, Some(org.clone()))?
+    } else {
+      can_i(Ability::ManageListings, Some(org.clone()))?
+    };
+    if let Some(grant) = grant {
       return Ok(Some(grant));
     }
   }
@@ -135,6 +141,9 @@ pub fn create_offer(input: OfferInput) -> ExternResult<Record> {
   // Posted for an organisation: the entry names it, by its original record, with
   // the poster's grant to post there, and both stay for good (ruling 29).
   let organization = input.organization.clone().map(resolve_chain_root);
+  // No new listing for an organisation that is suspended or closed: asked before the
+  // grant, which would not count then either, so the refusal says why.
+  refuse_while_organisation_out(&organization, true)?;
   offer.organization_grant = match &organization {
     Some(org) => Some(
       can_i(Ability::PostForOrganisation, Some(org.clone()))?
@@ -318,7 +327,8 @@ pub fn get_active_offers(_: ()) -> ExternResult<Vec<Record>> {
   // Every surface links the offer's original record and never rewrites the
   // link (#234), so resolving the latest revision here is what shows edits, and
   // the status filter is what leaves archived offers out.
-  Ok(
+  // A listing of an organisation that is not accepted leaves the public lists.
+  Ok(utils::listing_authority::keep_public(
     get_latest_offer_records(links)?
       .into_iter()
       .filter(|record| {
@@ -326,7 +336,7 @@ pub fn get_active_offers(_: ()) -> ExternResult<Vec<Record>> {
         offer.map(|l| l.status == ListingStatus::Active).unwrap_or(false)
       })
       .collect(),
-  )
+  ))
 }
 
 #[hdk_extern]
@@ -353,7 +363,8 @@ pub fn get_archived_offers(_: ()) -> ExternResult<Vec<Record>> {
     })
     .collect();
   // Archived only: a removed offer leaves every public list (ruling 51).
-  Ok(
+  // A listing of an organisation that is not accepted leaves the public lists.
+  Ok(utils::listing_authority::keep_public(
     get_latest_offer_records(links)?
       .into_iter()
       .filter(|record| {
@@ -361,7 +372,7 @@ pub fn get_archived_offers(_: ()) -> ExternResult<Vec<Record>> {
         listing.map(|l| l.status == ListingStatus::Archived).unwrap_or(false)
       })
       .collect(),
-  )
+  ))
 }
 
 #[hdk_extern]
@@ -574,6 +585,7 @@ pub fn update_offer(input: UpdateOfferInput) -> ExternResult<Record> {
   updated_offer.organization_grant = current_offer.organization_grant.clone();
   updated_offer.status = current_offer.status.clone();
   updated_offer.status_reason = current_offer.status_reason.clone();
+  refuse_while_organisation_out(&current_offer.organization, false)?;
   updated_offer.grant = grant_to_change(is_author, &current_offer.organization)?;
   let updated_offer_hash = update_entry(input.previous_action_hash.into(), &updated_offer)?;
 
@@ -653,7 +665,10 @@ fn set_offer_status(input: OfferStatusInput, from_removed: bool, to: ListingStat
   let mut updated = current.clone();
   updated.status = to;
   updated.status_reason = reason;
-  updated.grant = grant_to_moderate(is_author, &current.organization)?;
+  if from_removed {
+    refuse_while_organisation_out(&current.organization, false)?;
+  }
+  updated.grant = grant_to_moderate(is_author, &current.organization, !from_removed)?;
   let updated_hash = update_entry(latest_record.signed_action.hashed.hash.clone(), &updated)?;
   // The lists keep their links; readers leave a removed offer out (ruling 51).
   create_link(root, updated_hash.clone(), LinkTypes::OfferUpdates, ())?;
@@ -708,6 +723,7 @@ pub fn archive_offer(original_action_hash: ActionHash) -> ExternResult<bool> {
   let mut updated_offer = current_offer.clone();
   updated_offer.status = ListingStatus::Archived;
   // The creator needs no grant; an admin carries theirs, not the last writer's.
+  refuse_while_organisation_out(&current_offer.organization, false)?;
   updated_offer.grant = grant_to_change(is_author, &current_offer.organization)?;
 
   // Create update entry - use the LATEST action hash as previous

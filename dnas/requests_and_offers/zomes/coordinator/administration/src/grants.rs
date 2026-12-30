@@ -385,19 +385,26 @@ pub fn in_standing_at(grant: &RoleGrant, at: Timestamp) -> ExternResult<bool> {
 /// grant, were accepted. For readers that show the result of acts; the permission
 /// question is [`can_local`].
 pub fn counted_at(grant: &ActionHash, author: &AgentPubKey, at: Timestamp) -> ExternResult<bool> {
+  counted_at_as(grant, author, at, false)
+}
+
+/// As [`counted_at`]; with `while_organisation_out`, the grant's own organisation
+/// need not have been accepted at `at` (its holder must): for a removal of that
+/// organisation's listings, the one act its people may take while it is out.
+fn counted_at_as(grant: &ActionHash, author: &AgentPubKey, at: Timestamp, while_organisation_out: bool) -> ExternResult<bool> {
   let Some(held) = fetch_grant(grant)? else {
     return Ok(false);
   };
   if &held.holder != author {
     return Ok(false);
   }
-  crate::invitations::grant_counted_at(grant, at)
+  crate::invitations::grant_counted_at(grant, at, while_organisation_out)
 }
 
 /// See [`counted_at`]; for other zomes.
 #[hdk_extern]
 pub fn grant_counted_at(input: utils::grants::CountedAtInput) -> ExternResult<bool> {
-  counted_at(&input.grant, &input.author, input.at)
+  counted_at_as(&input.grant, &input.author, input.at, input.while_organisation_out)
 }
 
 /// Whether an agent's profile was accepted at a moment; for other zomes.
@@ -463,6 +470,13 @@ pub fn can_local_strict(
 /// The agent's grant that covers an ability in a scope, or none.
 #[hdk_extern]
 pub fn can(input: CanInput) -> ExternResult<Option<ActionHash>> {
+  if input.while_organisation_out {
+    // Only the holder's own standing: their organisation may be out (removal only).
+    if !holder_accepted(&input.agent)? {
+      return Ok(None);
+    }
+    return Ok(covering(held_grants_of(&input.agent)?, &input.ability, &input.scope));
+  }
   can_local(&input.agent, &input.ability, &input.scope)
 }
 

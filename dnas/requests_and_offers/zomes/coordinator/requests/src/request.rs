@@ -2,8 +2,8 @@ use hdk::prelude::*;
 use requests_integrity::*;
 use utils::{
   errors::{AdministrationError, CommonError, UsersError},
-  grants::{can_i, require_grant, Ability},
-  listing_authority::latest_revision,
+  grants::{can_i, can_i_to_remove, require_grant, Ability},
+  listing_authority::{latest_revision, refuse_while_organisation_out},
   resolve_chain_root, EntityActionHash, MediumOfExchangeLinkInput, OriginalActionHash, PreviousActionHash,
   ServiceTypeLinkInput, UpdateMediumOfExchangeLinksInput, UpdateServiceTypeLinksInput,
 };
@@ -91,7 +91,7 @@ fn grant_to_change(is_creator: bool, organization: &Option<ActionHash>) -> Exter
 
 /// The grant someone other than the creator carries to remove or restore a
 /// request: ModerateListings, or ManageListings for its organisation (ruling 53).
-fn grant_to_moderate(is_creator: bool, organization: &Option<ActionHash>) -> ExternResult<Option<ActionHash>> {
+fn grant_to_moderate(is_creator: bool, organization: &Option<ActionHash>, removing: bool) -> ExternResult<Option<ActionHash>> {
   if is_creator {
     return Ok(None);
   }
@@ -99,7 +99,13 @@ fn grant_to_moderate(is_creator: bool, organization: &Option<ActionHash>) -> Ext
     return Ok(Some(grant));
   }
   if let Some(org) = organization {
-    if let Some(grant) = can_i(Ability::ManageListings, Some(org.clone()))? {
+    // A removal is the one change a coordinator makes while the organisation is out.
+    let grant = if removing {
+      can_i_to_remove(Ability::ManageListings, Some(org.clone()))?
+    } else {
+      can_i(Ability::ManageListings, Some(org.clone()))?
+    };
+    if let Some(grant) = grant {
       return Ok(Some(grant));
     }
   }
@@ -135,6 +141,9 @@ pub fn create_request(input: RequestInput) -> ExternResult<Record> {
   // Posted for an organisation: the entry names it, by its original record, with
   // the poster's grant to post there, and both stay for good (ruling 29).
   let organization = input.organization.clone().map(resolve_chain_root);
+  // No new listing for an organisation that is suspended or closed: asked before the
+  // grant, which would not count then either, so the refusal says why.
+  refuse_while_organisation_out(&organization, true)?;
   request.organization_grant = match &organization {
     Some(org) => Some(
       can_i(Ability::PostForOrganisation, Some(org.clone()))?
@@ -316,7 +325,8 @@ pub fn get_active_requests(_: ()) -> ExternResult<Vec<Record>> {
   // Resolve the LATEST record per link target so edits are visible on list
   // surfaces (Bug 4 fix).
   // Archived requests keep their link; their status leaves them out (#234).
-  Ok(
+  // A listing of an organisation that is not accepted leaves the public lists.
+  Ok(utils::listing_authority::keep_public(
     get_latest_request_records(links)?
       .into_iter()
       .filter(|record| {
@@ -324,7 +334,7 @@ pub fn get_active_requests(_: ()) -> ExternResult<Vec<Record>> {
         request.map(|l| l.status == ListingStatus::Active).unwrap_or(false)
       })
       .collect(),
-  )
+  ))
 }
 
 #[hdk_extern]
@@ -351,7 +361,8 @@ pub fn get_archived_requests(_: ()) -> ExternResult<Vec<Record>> {
     })
     .collect();
   // Archived only: a removed request leaves every public list (ruling 51).
-  Ok(
+  // A listing of an organisation that is not accepted leaves the public lists.
+  Ok(utils::listing_authority::keep_public(
     get_latest_request_records(links)?
       .into_iter()
       .filter(|record| {
@@ -359,7 +370,7 @@ pub fn get_archived_requests(_: ()) -> ExternResult<Vec<Record>> {
         listing.map(|l| l.status == ListingStatus::Archived).unwrap_or(false)
       })
       .collect(),
-  )
+  ))
 }
 
 #[hdk_extern]
@@ -572,6 +583,7 @@ pub fn update_request(input: UpdateRequestInput) -> ExternResult<Record> {
   updated_request.organization_grant = current_request.organization_grant.clone();
   updated_request.status = current_request.status.clone();
   updated_request.status_reason = current_request.status_reason.clone();
+  refuse_while_organisation_out(&current_request.organization, false)?;
   updated_request.grant = grant_to_change(is_author, &current_request.organization)?;
   let updated_request_hash = update_entry(input.previous_action_hash.into(), &updated_request)?;
 
@@ -651,7 +663,10 @@ fn set_request_status(input: RequestStatusInput, from_removed: bool, to: Listing
   let mut updated = current.clone();
   updated.status = to;
   updated.status_reason = reason;
-  updated.grant = grant_to_moderate(is_author, &current.organization)?;
+  if from_removed {
+    refuse_while_organisation_out(&current.organization, false)?;
+  }
+  updated.grant = grant_to_moderate(is_author, &current.organization, !from_removed)?;
   let updated_hash = update_entry(latest_record.signed_action.hashed.hash.clone(), &updated)?;
   // The lists keep their links; readers leave a removed request out (ruling 51).
   create_link(root, updated_hash.clone(), LinkTypes::RequestUpdates, ())?;
@@ -706,6 +721,7 @@ pub fn archive_request(original_action_hash: ActionHash) -> ExternResult<bool> {
   let mut updated_request = current_request.clone();
   updated_request.status = ListingStatus::Archived;
   // The creator needs no grant; an admin carries theirs, not the last writer's.
+  refuse_while_organisation_out(&current_request.organization, false)?;
   updated_request.grant = grant_to_change(is_author, &current_request.organization)?;
 
   // Create update entry - use the LATEST action hash as previous

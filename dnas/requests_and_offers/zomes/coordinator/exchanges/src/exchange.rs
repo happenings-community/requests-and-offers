@@ -190,7 +190,8 @@ fn answering_grant(agreement: &Agreement, me: &ActionHash) -> ExternResult<Optio
   Ok(Some(my_listing_grant(&agreement.listing)?.ok_or(AdministrationError::Unauthorized)?))
 }
 
-/// A removed listing takes no new interest and no new proposal (ruling 51). Its
+/// A removed listing takes no new interest and no new proposal (ruling 51), and nor
+/// does one whose organisation is not accepted. Its
 /// latest revision is read from the zome that holds it; validation sees only the
 /// record a link or entry names, not which revision is latest, so this is the
 /// coordinator's rule.
@@ -201,6 +202,11 @@ fn refuse_if_removed(listing: &ActionHash, kind: &ListingType) -> ExternResult<(
   };
   if utils::listing_authority::listing_is_removed(zome, listing.clone())? {
     return Err(CommonError::InvalidData("This listing has been removed".to_string()).into());
+  }
+  // Nor does one whose organisation is suspended or closed: it has left the public
+  // lists until the organisation is accepted again.
+  if !utils::listing_authority::revision_shown_publicly(listing)? {
+    return Err(utils::errors::OrganizationsError::ListingsPaused.into());
   }
   Ok(())
 }

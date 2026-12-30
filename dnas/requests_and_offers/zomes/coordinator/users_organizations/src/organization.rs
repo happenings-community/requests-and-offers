@@ -693,6 +693,7 @@ pub fn invite_coordinator_to_organization(input: OrganizationUserInput) -> Exter
           agent,
           ability: Ability::Dissolve,
           scope: scope.clone(),
+          while_organisation_out: false,
         },
       )?;
       all_hold &= holds.is_some();
@@ -799,6 +800,7 @@ fn holds_coordinator_grant(user: &ActionHash, organization: &ActionHash) -> Exte
         agent,
         ability: Ability::Dissolve,
         scope: Some(organization.clone()),
+        while_organisation_out: false,
       },
     )?;
     if holds.is_some() {

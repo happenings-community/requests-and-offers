@@ -782,5 +782,6 @@ fn without_removed(records: Vec<Record>, zome: &str) -> ExternResult<Vec<Record>
       Err(e) => warn!("leaving out a listing in {zome} whose state could not be read ({root}): {e:?}"),
     }
   }
-  Ok(kept)
+  // And one of an organisation that is not accepted, as every public list does.
+  Ok(utils::listing_authority::keep_public(kept))
 }

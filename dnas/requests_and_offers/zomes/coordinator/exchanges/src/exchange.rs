@@ -211,6 +211,17 @@ fn refuse_if_removed(listing: &ActionHash, kind: &ListingType) -> ExternResult<(
   Ok(())
 }
 
+/// The same for a proposal's return offer, when it names one: nothing is agreed on an
+/// offer since removed, or one whose organisation is suspended or closed (Sam, 30
+/// December). Asked on accepting and countering; proposing asks it of the giver's
+/// offers directly.
+fn refuse_if_return_gone(offer: &Option<ActionHash>) -> ExternResult<()> {
+  match offer {
+    Some(offer) => refuse_if_removed(offer, &ListingType::Offer),
+    None => Ok(()),
+  }
+}
+
 fn record_at(hash: ActionHash, what: &str) -> ExternResult<Record> {
   get(hash, GetOptions::default())?.ok_or(CommonError::RecordNotFound(what.to_string()).into())
 }
@@ -610,6 +621,7 @@ pub fn counter_agreement(input: CounterAgreementInput) -> ExternResult<Record> {
   let listing_grant = answering_grant(&countered, &me)?;
   // A counter is a new proposal, which a removed listing does not take (ruling 51).
   refuse_if_removed(&countered.listing, &countered.listing_type)?;
+  refuse_if_return_gone(&countered.reciprocal_offer)?;
   if !links_from(countered_hash.clone(), LinkTypes::AgreementResponses)?.is_empty() {
     return Err(CommonError::InvalidData("this proposal already has a response".to_string()).into());
   }
@@ -693,6 +705,7 @@ pub fn respond_to_agreement(input: RespondInput) -> ExternResult<Record> {
   // can still be declined, which closes it, but not accepted.
   if input.accepted {
     refuse_if_removed(&agreement.listing, &agreement.listing_type)?;
+    refuse_if_return_gone(&agreement.reciprocal_offer)?;
   }
   let hash = create_entry(&EntryTypes::Response(Response {
     agreement: agreement_hash.clone(),

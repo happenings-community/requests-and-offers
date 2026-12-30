@@ -398,8 +398,9 @@ pub fn get_organization_requests(organization_hash: ActionHash) -> ExternResult<
   )?;
 
   // Each request's latest revision, as every other list reads it, leaving out a
-  // removed one (ruling 51).
-  Ok(
+  // removed one (ruling 51). While the organisation is out, only its own people see
+  // its listings here (to remove them); a listing posted while it was out, nobody.
+  Ok(utils::listing_authority::keep_for_organisation_page(
     get_latest_request_records(links)?
       .into_iter()
       .filter(|record| {
@@ -407,7 +408,8 @@ pub fn get_organization_requests(organization_hash: ActionHash) -> ExternResult<
         listing.map(|l| l.status != ListingStatus::Removed).unwrap_or(false)
       })
       .collect(),
-  )
+    &organization_hash,
+  ))
 }
 
 #[hdk_extern]
@@ -456,6 +458,11 @@ pub fn get_request_organization(request_hash: ActionHash) -> ExternResult<Option
 
 #[hdk_extern]
 pub fn get_user_active_requests(user_hash: ActionHash) -> ExternResult<Vec<Record>> {
+  // Someone else's profile shows them as a public list does; your own (My Listings)
+  // shows them all, so you can remove one while its organisation is out.
+  let viewer_is_owner = get_agent_user(agent_info()?.agent_initial_pubkey)?
+    .iter()
+    .any(|link| link.target.clone().into_action_hash().as_ref() == Some(&user_hash));
   let all_requests = get_user_requests(user_hash)?;
   let filtered = all_requests
     .into_iter()
@@ -466,7 +473,7 @@ pub fn get_user_active_requests(user_hash: ActionHash) -> ExternResult<Vec<Recor
       matches!(request, Ok(request) if request.status == ListingStatus::Active)
     })
     .collect();
-  Ok(filtered)
+  Ok(utils::listing_authority::keep_for_viewer(filtered, viewer_is_owner))
 }
 
 #[hdk_extern]

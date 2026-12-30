@@ -386,14 +386,22 @@ fn revision_counts(creator: Option<&AgentPubKey>, revision: &ActionHash) -> Exte
 /// posted while it was out (past the app, which refuses it) never appears. `root`
 /// is the listing's original record, which names its organisation for good.
 pub fn shown_publicly(root: &Record) -> ExternResult<bool> {
-  let named: Option<ListingOrganisation> = root.entry().to_app_option().ok().flatten();
-  let Some(organisation) = named.and_then(|n| n.organization) else {
-    return Ok(true);
-  };
-  Ok(
-    crate::grants::organisation_accepted_now(&organisation)?
-      && crate::grants::accepted_then("organizations", &organisation, root.action().timestamp())?,
-  )
+  match organisation_of(root) {
+    None => Ok(true),
+    Some(organisation) => {
+      Ok(crate::grants::organisation_accepted_now(&organisation)? && posted_while_accepted(root, &organisation)?)
+    }
+  }
+}
+
+fn organisation_of(record: &Record) -> Option<ActionHash> {
+  let named: Option<ListingOrganisation> = record.entry().to_app_option().ok().flatten();
+  named.and_then(|n| n.organization)
+}
+
+/// Whether the organisation a listing names was accepted when the listing was posted.
+fn posted_while_accepted(root: &Record, organisation: &ActionHash) -> ExternResult<bool> {
+  crate::grants::accepted_then("organizations", organisation, root.action().timestamp())
 }
 
 /// [`shown_publicly`] for a listing known by any of its revisions: its original is
@@ -407,20 +415,69 @@ pub fn revision_shown_publicly(revision: &ActionHash) -> ExternResult<bool> {
 }
 
 /// The records of a public list, less those [`shown_publicly`] leaves out. A listing
-/// that names no organisation costs nothing; one whose check fails is left out, as
-/// the list readers leave out a listing they cannot read.
+/// that names no organisation costs nothing; whether an organisation is accepted now
+/// is asked once per organisation; one whose check fails is left out, as the list
+/// readers leave out a listing they cannot read.
 pub fn keep_public(records: Vec<Record>) -> Vec<Record> {
+  keep(records, false)
+}
+
+/// The records of an organisation's own page. Its coordinators, and administrators
+/// and stewards, see its listings while it is out, so they can remove them; anyone
+/// else sees them as a public list would. A listing posted while it was out is left
+/// out for everyone.
+pub fn keep_for_organisation_page(records: Vec<Record>, organisation: &ActionHash) -> Vec<Record> {
+  let insider = crate::grants::can_i(Ability::ModerateListings, None).ok().flatten().is_some()
+    || crate::grants::can_i_to_remove(Ability::ManageListings, Some(organisation.clone()))
+      .ok()
+      .flatten()
+      .is_some();
+  keep(records, insider)
+}
+
+/// The records of a person's own listings, seen by someone else: as a public list.
+/// Seen by the person themselves (My Listings), all of them, so they can remove one
+/// while its organisation is out.
+pub fn keep_for_viewer(records: Vec<Record>, viewer_is_owner: bool) -> Vec<Record> {
+  if viewer_is_owner {
+    records
+  } else {
+    keep_public(records)
+  }
+}
+
+fn keep(records: Vec<Record>, while_out_too: bool) -> Vec<Record> {
+  let mut accepted_now: std::collections::HashMap<ActionHash, bool> = std::collections::HashMap::new();
   records
     .into_iter()
     .filter(|record| {
-      let named: Option<ListingOrganisation> = record.entry().to_app_option().ok().flatten();
-      if named.and_then(|n| n.organization).is_none() {
+      let Some(organisation) = organisation_of(record) else {
         return true;
-      }
-      match revision_shown_publicly(record.action_address()) {
+      };
+      let verdict = (|| -> ExternResult<bool> {
+        if !while_out_too {
+          let now = match accepted_now.get(&organisation) {
+            Some(known) => *known,
+            None => {
+              let known = crate::grants::organisation_accepted_now(&organisation)?;
+              accepted_now.insert(organisation.clone(), known);
+              known
+            }
+          };
+          if !now {
+            return Ok(false);
+          }
+        }
+        let root = crate::resolve_chain_root(record.action_address().clone());
+        match get(root, GetOptions::default())? {
+          Some(root) => posted_while_accepted(&root, &organisation),
+          None => Ok(false),
+        }
+      })();
+      match verdict {
         Ok(shown) => shown,
         Err(e) => {
-          warn!("leaving a listing out of a public list: its organisation could not be read ({e:?})");
+          warn!("leaving a listing out of a list: its organisation could not be read ({e:?})");
           false
         }
       }

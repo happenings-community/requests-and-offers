@@ -5071,6 +5071,59 @@ async fn a_revoked_coordinator_removes_no_one_and_names_no_contact() {
     );
 }
 
+/// The last member can leave an organisation that has had a coordinator; it stays,
+/// with no members, and is never deleted (ruling 32). Through the app: Bob joins as
+/// coordinator and Alice leaves; Alice, an administrator, then removes Bob as the last
+/// coordinator, which only a network role may. Bob, now its only member, leaves.
+///
+/// **To make this go red:** in users_organizations `organization.rs`, have
+/// `leave_organization` delete the organisation whenever the last member leaves: the
+/// deletion is refused, so the leaving fails.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_last_member_leaves_and_the_organisation_stays() {
+    let (conductors, alice, bob) = setup_two_agents_with_alice_as_progenitor().await;
+    let both = [&alice, &bob];
+    let users = everyone_accepted(&conductors, &both).await;
+    let org: Record = conductors[0]
+        .call(&alice.zome("users_organizations"), "create_organization", sample_organization("Alice's"))
+        .await;
+    let org = org.action_address().clone();
+    await_consistency_s(15, both).await.unwrap();
+    accept_entity(&conductors[0], &alice, ENTITY_ORGANIZATIONS, org.clone()).await;
+    await_consistency_s(15, both).await.unwrap();
+
+    invite_and_accept(
+        (&conductors[0], &alice),
+        "users_organizations",
+        "invite_coordinator_to_organization",
+        pair(&org, &users[1]),
+        (&conductors[1], &bob),
+        &both,
+    )
+    .await;
+    let _: bool = conductors[0].call(&alice.zome("users_organizations"), "leave_organization", org.clone()).await;
+    await_consistency_s(15, both).await.unwrap();
+    let _: bool = conductors[0]
+        .call(&alice.zome("users_organizations"), "remove_organization_coordinator", pair(&org, &users[1]))
+        .await;
+    await_consistency_s(15, both).await.unwrap();
+    assert!(!is_member(&conductors[1], &bob, &org, &users[0]).await, "Alice has left");
+    assert!(is_member(&conductors[1], &bob, &org, &users[1]).await, "Bob is the only member, and no longer coordinates");
+
+    let left = reason(
+        conductors[1]
+            .call_fallible::<_, bool>(&bob.zome("users_organizations"), "leave_organization", org.clone())
+            .await,
+    );
+    assert!(left.is_ok(), "the last member leaves: {left:?}");
+    await_consistency_s(15, both).await.unwrap();
+    assert!(!is_member(&conductors[0], &alice, &org, &users[1]).await, "Bob has left");
+    let still: Option<Record> = conductors[0]
+        .call(&alice.zome("users_organizations"), "get_latest_organization_record", org.clone())
+        .await;
+    assert!(still.is_some(), "the organisation stays, with no members");
+}
+
 /// Removing a member ends every member link they hold, not only the first. In the app
 /// accepting a coordinator invitation writes a member link only for someone not yet a
 /// member, so a second link comes from a second device that accepts a coordinator

@@ -1769,6 +1769,44 @@ async fn administrators_act_as_usual_and_nothing_new_is_agreed_while_suspended()
     assert_eq!(status_of(&w, &alices_for_the_org).await.status, "Archived", "and it stays archived after reinstatement");
 }
 
+/// A poster's own change carries no grant, or their moderation grant; any other grant
+/// is refused. A grant on the read side is asked only whether it stood, not what it
+/// covers, so a poster of a suspended organisation carrying, say, their member grant
+/// would otherwise make an edit count. Mallory, a coordinator, posts an offer for the
+/// organisation through the app; once it is suspended she writes an edit of it, with a
+/// modified client, carrying her member grant. Validation refuses it.
+///
+/// **To make this go red:** drop the creator's grant check (`CreatorGrantNotModeration`)
+/// from `check_listing_authority` in `utils/src/listing_authority.rs`: the edit is
+/// written.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_poster_changes_their_listing_with_no_grant_or_their_moderation_grant() {
+    let w = world().await;
+    let mallory_user = user_of(&w.conductors[3], &w.mallory).await;
+    invite_and_accept(
+        (&w.conductors[1], &w.bob),
+        "users_organizations",
+        "invite_coordinator_to_organization",
+        json!({ "organization_original_action_hash": w.org, "user_original_action_hash": mallory_user }),
+        (&w.conductors[3], &w.mallory),
+        &[&w.alice, &w.bob, &w.carol, &w.mallory],
+    )
+    .await;
+    w.sync().await;
+    let mut input = sample_offer("Mallory's, for Bob's", w.service_type.clone(), w.fpf.clone());
+    input.organization = Some(w.org.clone());
+    let hers: Record = w.conductors[3].call(&w.mallory.zome("offers"), "create_offer", input).await;
+    w.sync().await;
+    let member = grant_for(&w.conductors[3], &w.mallory, "member", None).await;
+    suspend_the_organisation(&w).await;
+
+    let mut edited = offer_of(&hers);
+    edited.description = "Edited on her member grant".to_string();
+    edited.grant = Some(member);
+    let forged = forge_update(&w.conductors[3], &w.mallory, hers.action_address(), edited).await;
+    refused(&forged, "with no grant, or with their moderation grant", "a poster's edit carrying their member grant");
+}
+
 /// No listing is posted for an organisation while it is suspended. Through the app it
 /// is refused. Mallory, a coordinator there with a modified client, writes one anyway
 /// with her coordinator grant (validation cannot see the organisation's status) and

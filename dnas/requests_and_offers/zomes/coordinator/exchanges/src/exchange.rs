@@ -678,6 +678,11 @@ pub fn respond_to_agreement(input: RespondInput) -> ExternResult<Record> {
   if !links_from(agreement_hash.clone(), LinkTypes::AgreementCancellations)?.is_empty() {
     return Err(CommonError::InvalidData("this proposal was withdrawn".to_string()).into());
   }
+  // Nothing new is agreed on a removed listing (Sam, 30 December): an open proposal
+  // can still be declined, which closes it, but not accepted.
+  if input.accepted {
+    refuse_if_removed(&agreement.listing, &agreement.listing_type)?;
+  }
   let hash = create_entry(&EntryTypes::Response(Response {
     agreement: agreement_hash.clone(),
     accepted: input.accepted,

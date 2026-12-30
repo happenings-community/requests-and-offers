@@ -246,7 +246,7 @@ pub fn remove_organization_coordinator(input: OrganizationUserInput) -> ExternRe
 - Removes coordinator role
 - Needs a grant that may give the role (a coordinator of the organisation, a steward or an administrator), and an accepted organisation
 - A coordinator cannot remove the last coordinator who holds the role (`LastCoordinator`). A steward or an administrator can, after the interface warns them; they hold every organisation ability, so they look after it until a new coordinator accepts an invitation, or suspend it
-- Revokes the user's coordinator grants for the organisation, then writes a `Removal` for the coordinator link. What they did as coordinator stands. Their membership stays, from the member link written while the grant stood; a member link written after the revocation counts nothing on that grant (`grant_stood_when_linked`)
+- Writes a `Removal` for the coordinator link, then revokes the user's coordinator grants for the organisation: a removal counts only on a grant that stood when it was written, and a coordinator who leaves removes themselves on their own grant. What they did as coordinator stands. Their membership stays, from the member link written while the grant stood; a member link written after the revocation counts nothing on that grant (`grant_stood_when_linked`)
 - Returns success boolean
 
 #### Query Functions

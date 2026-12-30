@@ -5071,6 +5071,52 @@ async fn a_revoked_coordinator_removes_no_one_and_names_no_contact() {
     );
 }
 
+/// A coordinator who leaves is off the coordinator list for good. Leaving removes their
+/// coordinator link on their own grant, which is then revoked; a removal counts only on
+/// a grant that stood when it was written, so the removal must come first. Through the
+/// app: Bob, a coordinator and nothing more, leaves; removing him as coordinator
+/// afterwards is refused, since he no longer is one.
+///
+/// **To make this go red:** in users_organizations `organization.rs`, have
+/// `remove_organization_coordinator` revoke before it writes the removal: Bob's own
+/// removal then rests on a revoked grant and counts for nothing, so his coordinator
+/// link stays and Alice's removal goes through.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_coordinator_who_leaves_is_off_the_coordinator_list() {
+    let (conductors, alice, bob) = setup_two_agents_with_alice_as_progenitor().await;
+    let both = [&alice, &bob];
+    let users = everyone_accepted(&conductors, &both).await;
+    let org: Record = conductors[0]
+        .call(&alice.zome("users_organizations"), "create_organization", sample_organization("Alice's"))
+        .await;
+    let org = org.action_address().clone();
+    await_consistency_s(15, both).await.unwrap();
+    accept_entity(&conductors[0], &alice, ENTITY_ORGANIZATIONS, org.clone()).await;
+    await_consistency_s(15, both).await.unwrap();
+    invite_and_accept(
+        (&conductors[0], &alice),
+        "users_organizations",
+        "invite_coordinator_to_organization",
+        pair(&org, &users[1]),
+        (&conductors[1], &bob),
+        &both,
+    )
+    .await;
+
+    let _: bool = conductors[1].call(&bob.zome("users_organizations"), "leave_organization", org.clone()).await;
+    await_consistency_s(15, both).await.unwrap();
+    assert!(!is_member(&conductors[0], &alice, &org, &users[1]).await, "Bob has left");
+    let again = reason(
+        conductors[0]
+            .call_fallible::<_, bool>(&alice.zome("users_organizations"), "remove_organization_coordinator", pair(&org, &users[1]))
+            .await,
+    );
+    assert!(
+        again.as_ref().is_err_and(|e| e.contains("Not a coordinator")),
+        "his own removal counts, so he is no longer a coordinator: {again:?}"
+    );
+}
+
 /// The last member can leave an organisation that has had a coordinator; it stays,
 /// with no members, and is never deleted (ruling 32). Through the app: Bob joins as
 /// coordinator and Alice leaves; Alice, an administrator, then removes Bob as the last

@@ -131,9 +131,9 @@ The following link types are used to create relationships between requests and o
 - **AllRequests**: Legacy link type (still present for backward compatibility).
 - **ActiveRequests**: Links from "requests.active" path to active request entries only. The target is the request's original record, never a revision (validation: "must be an original record, not a revision"), since readers take the latest revision from the original.
 - **ArchivedRequests**: Links from "requests.archived" path to archived request entries only.
-- **UserRequests**: Links from a user profile (Agent PubKey) to the requests created by that user.
-- **OrganizationRequests**: Links from an organization's ActionHash to requests associated with it.
-- **RequestCreator**: Links from a request's ActionHash to its creator's user profile (Agent PubKey).
+- **UserRequests**: Links from a user's `User` record to the requests created by that user. The target is the request's original record, never a revision.
+- **OrganizationRequests**: Links from an organization's original record to requests posted for it. The target is the request's original record, never a revision.
+- **RequestCreator**: Links from a request's original record to its creator's `User` record. Never tombstoned.
 - **RequestOrganization**: Links from a request's ActionHash to its associated organization's ActionHash (if any).
 - **RequestToServiceType**: Links from a request's ActionHash to an approved `ServiceType` ActionHash. This defines the type of service being requested.
   - Base: `Request` ActionHash

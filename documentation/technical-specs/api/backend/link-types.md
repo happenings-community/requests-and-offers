@@ -109,8 +109,8 @@ pub enum LinkTypes {
     AllRequests,                  // Legacy (still present for compatibility)
     ActiveRequests,               // Path("requests.active") -> Active requests only
     ArchivedRequests,             // Path("requests.archived") -> Archived requests only
-    UserRequests,                 // UserProfile -> Requests created by user
-    OrganizationRequests,         // Organization -> Requests associated with organization
+    UserRequests,                 // User -> Requests created by user (original record)
+    OrganizationRequests,         // Organization -> Requests posted for it (original record)
     RequestCreator,               // Request -> UserProfile (creator of request)
     RequestOrganization,          // Request -> Organization (if associated)
 }
@@ -194,8 +194,8 @@ pub enum LinkTypes {
     AllOffers,                    // Legacy (still present for compatibility)
     ActiveOffers,                 // Path("offers.active") -> Active offers only
     ArchivedOffers,               // Path("offers.archived") -> Archived offers only
-    UserOffers,                   // UserProfile -> Offers created by user
-    OrganizationOffers,           // Organization -> Offers associated with organization
+    UserOffers,                   // User -> Offers created by user (original record)
+    OrganizationOffers,           // Organization -> Offers posted for it (original record)
     OfferCreator,                 // Offer -> UserProfile (creator of offer)
     OfferOrganization,            // Offer -> Organization (if associated)
 }

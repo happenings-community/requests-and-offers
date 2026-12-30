@@ -33,7 +33,7 @@ Every link type has a rule in three parts. The parts live in `dnas/requests_and_
 - **The status-path links are indexes,** written once per status reached and never tombstoned. Readers take the state from the latest status link: each carries its decision in its tag, which validation checks against the status entry, so readers fetch no entry and cannot miss one. Ties are broken by the link's hash, so every peer reads the same state.
 - **"Delete"** in the interface now retires.
 
-**Listings.** A request or offer is tombstoned only by its creator. A role holder removes one with `remove_request` or `remove_offer`, an update that carries their grant and a reason. The active list links each listing's original record once and is never rewritten; readers leave out archived and removed listings by their status.
+**Listings.** A request or offer is never tombstoned: its creator, or a role holder with their grant and a reason, removes one with `remove_request` or `remove_offer`, an update to its status. The active, profile and organisation lists link each listing's original record once and are never rewritten; readers leave out archived and removed listings by their status.
 
 **Still open, and stated beside each type:** the writers and tombstones of the listing-to-catalogue links and of `UserOrganizations`, written by coordinators and administrators for other members with no grant in the tag. `OrganizationContacts`, `OrganizationMembers` and `OrganizationCoordinators` are never tombstoned: a `Removal` record citing a grant, or the leaver's device proof, ends them (stewarding step 2).
 

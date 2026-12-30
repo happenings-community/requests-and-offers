@@ -1153,8 +1153,9 @@ async fn an_active_list_links_the_original_never_a_revision() {
 }
 
 /// A profile's or an organisation's list of listings links the original, never a
-/// revision, as the active lists do (Soushi, 28 and 30 December, on #698): the list
-/// readers treat each link target as a chain root, so a link to an earlier revision
+/// revision, as the active lists do (Soushi's point for those, 28 and 30 December, on
+/// #698; these four came from our own review): the list readers treat each link
+/// target as a chain root, so a link to an earlier revision
 /// would read as the latest and bring a removed listing back on a profile or the
 /// organisation page. Mallory, made a coordinator of Bob's organisation, posts an offer
 /// and a request for it and edits each, through the app; then, with a modified client,

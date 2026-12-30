@@ -215,7 +215,6 @@ fn agreement_at(hash: &ActionHash) -> ExternResult<(Record, Agreement)> {
   Ok((record, agreement))
 }
 
-/// Which party the caller is, or an error if neither.
 /// The user an agreement names for its listing's side.
 fn listing_side_of(agreement: &Agreement) -> &ActionHash {
   match agreement.listing_type {
@@ -265,6 +264,7 @@ fn my_side(agreement: &Agreement) -> ExternResult<MySide> {
 /// Of `records` (completions or reviews), the one written for a side. The
 /// interest's side writes its own; anything else validation accepted was written
 /// for the listing's side, by its named party or someone standing for it.
+///
 /// The earliest of a side's records, by timestamp and then action hash. Validation
 /// cannot see a side's other entries, so a second completion or review on the same
 /// side is written; every reader takes the same one.

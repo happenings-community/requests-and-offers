@@ -746,8 +746,8 @@ fn validate_response(action: &TypedAction<CreateData>, response: &Response) -> E
     // Sent to the listing's side: anyone who stands for it may answer (ruling 52),
     // except the member whose interest the proposal is about, who would be
     // answering their own proposal. Two of them answering within seconds is
-    // possible, since validation cannot see claims; the app asks for a claim first
-    // and readers take the first answer (ruling 67).
+    // possible, since validation cannot see the other's answer; the app writes a
+    // response only while there is none, and readers take the first (ruling 67).
     Ok(_)
       if &agreement.counterparty == listing_side_user(&agreement)
         && stands_for_listing(author, &listing, &response.listing_grant)? =>

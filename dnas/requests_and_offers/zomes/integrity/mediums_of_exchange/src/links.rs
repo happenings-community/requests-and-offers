@@ -55,7 +55,8 @@ fn spec(link_type: &LinkTypes) -> Spec {
     },
     // A listing's links to its medium of exchange. Written by the listing's author, and
     // by an administrator editing someone else's listing, so the writer stays
-    // open; tombstoned on edit, removal and rejection the same way.
+    // open; tombstoned on edit and rejection the same way. A removal leaves them:
+    // readers leave a removed listing out (ruling 51).
     LinkTypes::MediumOfExchangeToRequest => Spec {
       name: "MediumOfExchangeToRequest",
       base: End::Record(&[MEDIUM_OF_EXCHANGE]),

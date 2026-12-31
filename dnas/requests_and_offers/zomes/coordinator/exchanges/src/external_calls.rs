@@ -17,6 +17,21 @@ pub fn check_if_entity_is_accepted(entity_type: String, entity_hash: ActionHash)
   external_local_call("check_if_entity_is_accepted", "administration", input)
 }
 
+/// The latest revision of an offer, as its readers show it.
+pub fn get_latest_offer_record(offer: ActionHash) -> ExternResult<Option<Record>> {
+  external_local_call("get_latest_offer_record", "offers", offer)
+}
+
+/// The latest revision of a request, as its readers show it.
+pub fn get_latest_request_record(request: ActionHash) -> ExternResult<Option<Record>> {
+  external_local_call("get_latest_request_record", "requests", request)
+}
+
+/// The latest revision of a medium of exchange that counts.
+pub fn get_latest_medium_of_exchange_record(medium: ActionHash) -> ExternResult<Option<Record>> {
+  external_local_call("get_latest_medium_of_exchange_record", "mediums_of_exchange", medium)
+}
+
 /// A user's active offers, each at its latest revision.
 pub fn get_user_active_offers(user: ActionHash) -> ExternResult<Vec<Record>> {
   external_local_call("get_user_active_offers", "offers", user)

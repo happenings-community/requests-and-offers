@@ -312,6 +312,14 @@ impl MediumKind {
   }
 }
 
+/// The name of a medium of exchange, as one revision of it reads: what an
+/// agreement's label must match.
+#[derive(Serialize, Deserialize, Debug, Clone, Default, SerializedBytes)]
+pub struct MediumName {
+  #[serde(default)]
+  pub name: String,
+}
+
 /// The title of an offer, which a service return names.
 #[derive(Serialize, Deserialize, Debug, Clone, Default, SerializedBytes)]
 pub struct OfferTitle {

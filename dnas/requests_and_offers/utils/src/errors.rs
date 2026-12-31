@@ -191,6 +191,26 @@ pub enum ServiceTypeError {
   AlreadyApproved,
 }
 
+/// Errors the exchanges coordinator returns to a caller, for the terms a proposal was
+/// made against (#687 review, points 3 and 4). The texts are what a member sees.
+#[derive(Debug, Error)]
+pub enum ExchangeError {
+  #[error("This medium of exchange has been renamed since the page loaded: reload and propose again")]
+  MediumRenamed,
+  #[error("The offer you named as the return has changed since the page loaded: reload and propose again")]
+  ReturnOfferChanged,
+  #[error("The listing has changed since this proposal was made: both of you need to agree its new terms, so propose again")]
+  ListingRevised,
+  #[error("The offer named as the return has changed since this proposal was made: propose again on its new terms")]
+  ReturnOfferRevised,
+}
+
+impl From<ExchangeError> for WasmError {
+  fn from(err: ExchangeError) -> Self {
+    wasm_error!(WasmErrorInner::Guest(err.to_string()))
+  }
+}
+
 /// Errors the messaging coordinator returns to a caller. The texts are what a member
 /// sees, and the Sweettests match on parts of them, so change a text only on purpose.
 #[derive(Debug, Error)]
@@ -867,6 +887,18 @@ pub enum ExchangeValidationError {
   #[error("agreement's medium of exchange must be one its listing names")]
   MediumNotOnListing,
 
+  #[error("an agreement's medium revision is a revision of its medium of exchange")]
+  MediumRevisionOfOtherMedium,
+
+  #[error("an agreement's medium label is the name of the medium revision it names")]
+  MediumLabelMismatch,
+
+  #[error("a service return's offer revision is a revision of its offer")]
+  ReturnOfferRevisionOfOtherOffer,
+
+  #[error("an agreement's listing revision is a revision of its listing")]
+  ListingRevisionOfOtherListing,
+
   #[error("a new agreement's return is a service, a currency or a gift, not to be decided")]
   ReciprocalToBeDecided,
 
@@ -1533,6 +1565,14 @@ mod validation_reason_tests {
       "listing must be referenced by its Create",
     );
     reads(E::NoEntry("agreement".into()), "agreement has no entry");
+    reads(ExchangeError::MediumRenamed, "This medium of exchange has been renamed since the page loaded: reload and propose again");
+    reads(ExchangeError::ReturnOfferChanged, "The offer you named as the return has changed since the page loaded: reload and propose again");
+    reads(ExchangeError::ListingRevised, "The listing has changed since this proposal was made: both of you need to agree its new terms, so propose again");
+    reads(ExchangeError::ReturnOfferRevised, "The offer named as the return has changed since this proposal was made: propose again on its new terms");
+    reads(E::MediumRevisionOfOtherMedium, "an agreement's medium revision is a revision of its medium of exchange");
+    reads(E::MediumLabelMismatch, "an agreement's medium label is the name of the medium revision it names");
+    reads(E::ReturnOfferRevisionOfOtherOffer, "a service return's offer revision is a revision of its offer");
+    reads(E::ListingRevisionOfOtherListing, "an agreement's listing revision is a revision of its listing");
     reads(
       E::TermGiftWithQuantity("primary".into()),
       "primary term of kind gift or tbd carries no quantity",

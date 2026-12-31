@@ -139,13 +139,13 @@ A cancellation written before any response reads as *withdrawn* rather than *can
 
 | Function | Input | Returns | Notes |
 |---|---|---|---|
-| `create_interest` | `CreateInterestInput` | `Record` | refuses a member's interest in their own listing, in a removed listing, and a second while their first stands |
+| `create_interest` | `CreateInterestInput` | `Record` | refuses a member's interest in their own listing, in a removed listing, and a second while their first stands; refuses a suspended or closed organisation's listing (`ListingsPaused`) |
 | `withdraw_interest` | `ActionHash` | `ActionHash` | deletes the interest; the only delete the zome allows |
 | `get_interests_for_listing` | `ActionHash` | `Vec<Record>` | |
 | `get_my_interests` | `()` | `Vec<Record>` | |
-| `create_agreement` | `CreateAgreementInput` | `Record` | parties derived here and re-derived in validation; refuses a removed listing (the coordinator's rule: validation cannot see which revision is latest) |
-| `respond_to_agreement` | `RespondInput` | `Record` | the counterparty accepts or declines; once, and never after a cancellation, so a withdrawn proposal cannot be accepted; a stand-in never answers a proposal about their own interest; a proposal on a removed listing can be declined, not accepted |
-| `counter_agreement` | `CounterAgreementInput` | `Record` | declines the proposal and writes the counter in one call; counterparty (or a stand-in, never for a proposal about their own interest) only, while unanswered and not cancelled; refuses a removed listing, since a counter is a new proposal |
+| `create_agreement` | `CreateAgreementInput` | `Record` | parties derived here and re-derived in validation; refuses a removed listing (the coordinator's rule: validation cannot see which revision is latest); refuses a suspended or closed organisation's listing (`ListingsPaused`), and a return offer that is not shown publicly |
+| `respond_to_agreement` | `RespondInput` | `Record` | the counterparty accepts or declines; once, and never after a cancellation, so a withdrawn proposal cannot be accepted; a stand-in never answers a proposal about their own interest; a proposal on a removed listing can be declined, not accepted; an acceptance is refused on a suspended or closed organisation's listing, and when the return offer has since been removed or paused |
+| `counter_agreement` | `CounterAgreementInput` | `Record` | declines the proposal and writes the counter in one call; counterparty (or a stand-in, never for a proposal about their own interest) only, while unanswered and not cancelled; refuses a removed listing, since a counter is a new proposal; refuses a suspended or closed organisation's listing, and a return offer since removed or paused |
 | `complete_agreement` | `ActionHash` | `Record` | one completion per side (a party, or someone standing for the listing's side) |
 | `review_agreement` | `ReviewInput` | `Record` | |
 | `cancel_agreement` | `CancelInput` | `Record` | |

@@ -294,7 +294,7 @@ async fn two_admins_and_a_member() -> (
     let bob_user = user_hash_of(&conductors[1], &bob).await;
     let carol_user = user_hash_of(&conductors[2], &carol).await;
 
-    for user in [&alice_user, &bob_user, &carol_user] {
+    for user in [&bob_user, &carol_user] {
         accept_entity(&conductors[0], &alice, ENTITY_USERS, user.clone()).await;
     }
     await_consistency_s(15, [&alice, &bob, &carol])
@@ -550,10 +550,9 @@ async fn a_holder_may_reply_to_an_opener_who_is_no_longer_accepted() {
 
     // All three accepted; Alice is the progenitor, so `create_user` made her the
     // network administrator, and Bob is an ordinary member.
-    let alice_user = user_hash_of(&conductors[0], &alice).await;
     let bob_user = user_hash_of(&conductors[1], &bob).await;
     let carol_user = user_hash_of(&conductors[2], &carol).await;
-    for user in [&alice_user, &bob_user, &carol_user] {
+    for user in [&bob_user, &carol_user] {
         accept_entity(&conductors[0], &alice, ENTITY_USERS, user.clone()).await;
     }
     await_consistency_s(15, [&alice, &bob, &carol])
@@ -1027,7 +1026,7 @@ async fn the_role_calls_refuse_a_non_holder_and_the_roles_that_are_not_built_yet
 
     let alice_user = user_hash_of(&conductors[0], &alice).await;
     let bob_user = user_hash_of(&conductors[1], &bob).await;
-    for user in [&alice_user, &bob_user] {
+    for user in [&bob_user] {
         accept_entity(&conductors[0], &alice, ENTITY_USERS, user.clone()).await;
     }
     await_consistency_s(15, [&alice, &bob]).await.unwrap();
@@ -1340,70 +1339,93 @@ fn agents_of(sent: &[SentMessage]) -> Vec<AgentPubKey> {
     sent.iter().map(|copy| copy.agent.clone()).collect()
 }
 
-/// An administrator revoked by `revoke_role` is sent no case.
+/// An administrator whose grant was revoked past the app is sent no case.
 ///
-/// `revoke_role` ends a role without touching the `AllAdministrators` roster, so the
-/// roster still lists Bob after his grant is revoked. Who receives a role message is read
-/// from the grants, as `holds_role` reads who may act as one, so Carol's report reaches
-/// Alice and Carol's own agent, and no copy is sealed to Bob.
+/// Mallory, the second administrator, revokes her own admin grant with a modified
+/// client, which leaves the `AllAdministrators` roster listing her (`revoke_role` once
+/// did the same through the app; it now refuses admin grants). Who receives a role
+/// message is read from the grants, as `holds_role` reads who may act as one, so Carol's
+/// report reaches Alice and Carol's own agent, and no copy is sealed to Mallory.
 ///
 /// **To make this go red:** have `role_holders` read the roster links again
-/// (`get_all_administrators_links`): Bob's agent is back among the copies.
+/// (`get_all_administrators_links`): Mallory's agent is back among the copies.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_revoked_administrator_is_sent_no_case() {
-    let (conductors, alice, bob, carol, _alice_user, _bob_user, _carol_user) =
-        two_admins_and_a_member().await;
+    const ROLE_REVOCATION: u8 = 2; // utils::grants::ROLE_REVOCATION_ENTRY_INDEX
+    const GRANT_REVOCATIONS_LINK: u8 = 8; // administration_integrity::LinkTypes
+    let (conductors, cells, mallory) = setup_agents_and_a_forger(2, true).await;
+    let (alice, carol) = (&cells[0], &cells[1]);
+    let everyone = [alice, carol, &mallory];
+    for (i, cell, name) in [(0usize, alice, "Alice"), (1, carol, "Carol"), (2, &mallory, "Mallory")] {
+        conductors[i]
+            .call::<_, Record>(&cell.zome("users_organizations"), "create_user", sample_user(name))
+            .await;
+    }
+    await_consistency_s(15, everyone).await.unwrap();
+    let carol_user = user_hash_of(&conductors[1], carol).await;
+    let mallory_user = user_hash_of(&conductors[2], &mallory).await;
+    for user in [&carol_user, &mallory_user] {
+        accept_entity(&conductors[0], alice, ENTITY_USERS, user.clone()).await;
+    }
+    await_consistency_s(15, everyone).await.unwrap();
+    add_network_admin((&conductors[0], alice), mallory_user, (&conductors[2], &mallory), &everyone).await;
+    await_consistency_s(15, everyone).await.unwrap();
 
-    let bobs_grant = admin_grant_of(&conductors[0], &alice, bob.agent_pubkey())
+    let her_grant = admin_grant_of(&conductors[0], alice, mallory.agent_pubkey())
         .await
-        .expect("Bob administers the network before the revocation");
-    let _: ActionHash = conductors[0]
+        .expect("Mallory administers the network before the revocation");
+    let administration = zome_index(&conductors[2], &mallory, "administration_integrity").await;
+    #[derive(Debug, serde::Serialize, serde::Deserialize)]
+    struct ForgedRevocation {
+        grant: ActionHash,
+        authority: ActionHash,
+        reason: String,
+    }
+    holochain_serialized_bytes::holochain_serial!(ForgedRevocation);
+    let revocation = forge_entry(
+        &conductors[2],
+        &mallory,
+        administration,
+        ROLE_REVOCATION,
+        ForgedRevocation { grant: her_grant.clone(), authority: her_grant.clone(), reason: "past the app".to_string() },
+    )
+    .await;
+    let _: ActionHash = conductors[2]
         .call(
-            &alice.zome("administration"),
-            "revoke_role",
-            serde_json::json!({ "grant": bobs_grant, "reason": "testing who a case reaches" }),
+            &mallory.zome("forge"),
+            "forge_link",
+            serde_json::json!({
+                "base": AnyLinkableHash::from(her_grant.clone()),
+                "target": AnyLinkableHash::from(revocation),
+                "zome_index": administration,
+                "link_type": GRANT_REVOCATIONS_LINK,
+                "tag": Vec::<u8>::new(),
+            }),
         )
         .await;
-    await_consistency_s(15, [&alice, &bob, &carol])
-        .await
-        .unwrap();
+    await_consistency_s(15, everyone).await.unwrap();
     assert_eq!(
-        admin_grant_of(&conductors[2], &carol, bob.agent_pubkey()).await,
+        admin_grant_of(&conductors[1], carol, mallory.agent_pubkey()).await,
         None,
-        "Bob no longer administers, read from Carol's node"
+        "Mallory no longer administers, read from Carol's node"
     );
-    let roster: Vec<Link> = conductors[2]
-        .call(
-            &carol.zome("administration"),
-            "get_all_administrators_links",
-            ENTITY_NETWORK.to_string(),
-        )
+    let roster: Vec<Link> = conductors[1]
+        .call(&carol.zome("administration"), "get_all_administrators_links", ENTITY_NETWORK.to_string())
         .await;
-    assert_eq!(
-        roster.len(),
-        2,
-        "the roster still lists Bob, which is the disagreement this case is about"
-    );
+    assert_eq!(roster.len(), 2, "the roster still lists Mallory, which is the disagreement this case is about");
 
-    let sent: Vec<SentMessage> = conductors[2]
-        .call(
-            &carol.zome("messaging"),
-            "send_role_message",
-            open_case("after-revocation", "the kettle again"),
-        )
+    let sent: Vec<SentMessage> = conductors[1]
+        .call(&carol.zome("messaging"), "send_role_message", open_case("after-revocation", "the kettle again"))
         .await;
     let reached = agents_of(&sent);
     assert!(
         reached.contains(alice.agent_pubkey()),
         "Alice still administers, so the case reaches her; copies went to {reached:?}"
     );
+    assert!(reached.contains(carol.agent_pubkey()), "the sender keeps her own copy");
     assert!(
-        reached.contains(carol.agent_pubkey()),
-        "the sender keeps her own copy"
-    );
-    assert!(
-        !reached.contains(bob.agent_pubkey()),
-        "no copy is sealed to Bob, whose grant is revoked; copies went to {reached:?}"
+        !reached.contains(mallory.agent_pubkey()),
+        "no copy is sealed to Mallory, whose grant is revoked; copies went to {reached:?}"
     );
 }
 
@@ -1432,7 +1454,7 @@ async fn a_roster_emptied_by_a_member_still_reaches_the_administrators() {
             .await;
     }
     await_consistency_s(15, [alice, &mallory]).await.unwrap();
-    for (i, cell) in [(0usize, alice), (1, &mallory)] {
+    for (i, cell) in [(1usize, &mallory)] {
         let user = user_hash_of(&conductors[i], cell).await;
         accept_entity(&conductors[0], alice, ENTITY_USERS, user).await;
     }
@@ -1497,6 +1519,39 @@ async fn a_roster_emptied_by_a_member_still_reaches_the_administrators() {
 
 // -- the third door: a member put on the roster by a modified client --
 
+/// The index of an integrity zome, read from the DNA, so a forged write lands in the
+/// zome it is aimed at.
+async fn zome_index(conductor: &SweetConductor, mallory: &SweetCell, name: &str) -> u8 {
+    let names: Vec<String> = conductor
+        .call(&mallory.zome("forge"), "integrity_zome_names", ())
+        .await;
+    names
+        .iter()
+        .position(|n| n == name)
+        .unwrap_or_else(|| panic!("{name} is not an integrity zome; got {names:?}")) as u8
+}
+
+/// Mallory writes an entry of the given type with the bytes as given.
+async fn forge_entry<E: TryInto<SerializedBytes>>(
+    conductor: &SweetConductor,
+    mallory: &SweetCell,
+    zome_index: u8,
+    entry_index: u8,
+    entry: E,
+) -> ActionHash
+where
+    E::Error: std::fmt::Debug,
+{
+    let bytes: SerializedBytes = entry.try_into().expect("the entry should serialize");
+    conductor
+        .call(
+            &mallory.zome("forge"),
+            "forge_entry",
+            serde_json::json!({ "zome_index": zome_index, "entry_index": entry_index, "entry": bytes }),
+        )
+        .await
+}
+
 /// A member put on the roster by a modified client is sent no case.
 ///
 /// A roster link is valid when its tag carries an admin grant its author wrote
@@ -1529,7 +1584,7 @@ async fn a_member_put_on_the_roster_by_a_modified_client_is_sent_no_case() {
     for (i, cell) in everyone.iter().enumerate() {
         users.push(user_hash_of(&conductors[i], cell).await);
     }
-    for user in &users {
+    for user in &users[1..] {
         accept_entity(&conductors[0], alice, ENTITY_USERS, user.clone()).await;
     }
     await_consistency_s(15, everyone).await.unwrap();

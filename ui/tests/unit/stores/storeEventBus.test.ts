@@ -93,7 +93,7 @@ describe('StoreEventBus', () => {
     mockOrganization = {
       name: 'Test Organization',
       description: 'A test organization',
-      full_legal_name: 'Test Organization Inc.',
+      also_known_as: null,
       logo: new Uint8Array(),
       email: 'org@example.com',
       urls: [],

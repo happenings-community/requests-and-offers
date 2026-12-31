@@ -87,6 +87,10 @@ export interface AdministrationService {
   readonly updateEntityStatus: (
     input: UpdateEntityStatusInput
   ) => E.Effect<Record, AdministrationError, never>;
+  /** A coordinator closes their organisation: its status moves to archived (ruling 60). */
+  readonly closeOrganization: (
+    organization: ActionHash
+  ) => E.Effect<Record, AdministrationError, never>;
   readonly getLatestStatusRecordForEntity: (
     input: GetEntityStatusInput
   ) => E.Effect<Record | null, AdministrationError, never>;
@@ -219,6 +223,11 @@ export const AdministrationServiceLive = Layer.effect(
     ): E.Effect<Record, AdministrationError, never> =>
       wrapZomeCall('administration', 'update_entity_status', input);
 
+    const closeOrganization = (
+      organization: ActionHash
+    ): E.Effect<Record, AdministrationError, never> =>
+      wrapZomeCall('administration', 'close_organization', organization);
+
     const getLatestStatusRecordForEntity = (
       input: GetEntityStatusInput
     ): E.Effect<Record | null, AdministrationError, never> =>
@@ -247,6 +256,7 @@ export const AdministrationServiceLive = Layer.effect(
       checkIfAgentIsAdministrator,
       getAllRevisionsForStatus,
       updateEntityStatus,
+      closeOrganization,
       getLatestStatusRecordForEntity,
       getAcceptedEntities
     });

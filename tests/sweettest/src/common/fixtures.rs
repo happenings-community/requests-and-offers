@@ -53,7 +53,8 @@ pub struct UpdateUserInput {
 pub struct OrganizationInput {
     pub name: String,
     pub description: String,
-    pub full_legal_name: String,
+    #[serde(default)]
+    pub also_known_as: Option<String>,
     pub logo: Option<SerializedBytes>,
     pub email: String,
     pub urls: Vec<String>,
@@ -65,12 +66,18 @@ pub fn sample_organization(name: impl Into<String>) -> OrganizationInput {
     OrganizationInput {
         name: name.into(),
         description: "Lorem ipsum dolor sit amet, consectetur adipiscing elit.".to_string(),
-        full_legal_name: "Organization Inc.".to_string(),
+        also_known_as: None,
         logo: None,
         email: "abc@abc.com".to_string(),
         urls: vec!["https://example.com".to_string()],
         location: "here".to_string(),
     }
+}
+
+/// An edit of an organisation: its name never changes, so an edit keeps `name` and
+/// says what it changes in the description.
+pub fn sample_organization_described(name: impl Into<String>, description: impl Into<String>) -> OrganizationInput {
+    OrganizationInput { description: description.into(), ..sample_organization(name) }
 }
 
 // ── Administration fixtures ───────────────────────────────────

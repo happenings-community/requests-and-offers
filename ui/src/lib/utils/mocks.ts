@@ -46,7 +46,7 @@ export async function createMockedOrganizations(count: number = 1): Promise<Orga
     organizations.push({
       name: faker.company.name(),
       description: faker.company.catchPhrase(),
-      full_legal_name: `${faker.company.name()} ${faker.helpers.arrayElement(['Inc.', 'LLC', 'Corp.', 'Ltd.', 'Co.', 'Foundation'])}`,
+      also_known_as: faker.helpers.maybe(() => faker.company.name()) ?? null,
       email: faker.internet.email(),
       urls: Array.from({ length: 3 }, () => faker.internet.url()),
       location: faker.location.city(),

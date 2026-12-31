@@ -52,7 +52,7 @@
   let formName = $state(organization?.name || '');
   let formDescription = $state(organization?.description || '');
   let descriptionTextarea: HTMLTextAreaElement | undefined = $state(undefined);
-  let formFullLegalName = $state(organization?.full_legal_name || '');
+  let formAlsoKnownAs = $state(organization?.also_known_as || '');
   let formEmail = $state(organization?.email || '');
   let formLocation = $state(organization?.location || '');
   let formUrls = $state(organization?.urls?.join(', ') || '');
@@ -197,7 +197,7 @@
       const organizationData: OrganizationInDHT = {
         name: formName,
         description: formDescription,
-        full_legal_name: formFullLegalName.trim(),
+        also_known_as: formAlsoKnownAs.trim() || null,
         email: formEmail,
         location: formLocation,
         urls,
@@ -274,19 +274,33 @@
   {/if}
 
   <label class="label">
-    <span>Name*</span>
-    <input class="input" type="text" name="name" bind:value={formName} required />
-  </label>
-
-  <label class="label">
-    <span>Full Legal Name*</span>
+    <span>Organisation name{mode === 'create' ? '*' : ''}</span>
     <input
       class="input"
       type="text"
-      name="fullLegalName"
-      bind:value={formFullLegalName}
-      placeholder="Official legal name of your organization"
+      name="name"
+      bind:value={formName}
+      readonly={mode === 'edit'}
       required
+    />
+    <span class="text-sm opacity-70">
+      {#if mode === 'create'}
+        The organisation's official name. It cannot be changed once proposed; to correct it before
+        approval, withdraw the proposal and propose again.
+      {:else}
+        The official name never changes. A new name is a new organisation.
+      {/if}
+    </span>
+  </label>
+
+  <label class="label">
+    <span>Also known as / Trading as</span>
+    <input
+      class="input"
+      type="text"
+      name="alsoKnownAs"
+      bind:value={formAlsoKnownAs}
+      placeholder="Another name the organisation goes by (optional)"
     />
   </label>
 

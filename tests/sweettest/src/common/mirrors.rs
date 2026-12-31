@@ -36,7 +36,8 @@ holochain_serialized_bytes::holochain_serial!(User);
 pub struct Organization {
     pub name: String,
     pub description: String,
-    pub full_legal_name: String,
+    #[serde(default)]
+    pub also_known_as: Option<String>,
     pub logo: Option<SerializedBytes>,
     pub email: String,
     pub urls: Vec<String>,
@@ -57,6 +58,9 @@ pub struct Status {
     pub suspended_until: Option<i64>,
     #[serde(default)]
     pub grant: Option<ActionHash>,
+    /// The original record of the user or organisation the status belongs to.
+    #[serde(default)]
+    pub entity: Option<ActionHash>,
 }
 holochain_serialized_bytes::holochain_serial!(Status);
 

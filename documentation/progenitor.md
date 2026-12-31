@@ -68,7 +68,8 @@ So the progenitor can make themselves the first administrator before any adminis
 `progenitor_pubkey` is `~` (null) in `workdir/happ.yaml`.
 
 - Nobody becomes admin by creating a profile: the first administrator ticks "I am creating this network" on the profile form (`claim_first_administrator`, #600).
-- Every user, the first administrator included, starts with `Pending` status.
+- Every user starts with `Pending` status. The first administrator's profile is accepted in the call that seats them (by the progenitor key at profile creation, or by the claim), because a grant counts only while its holder is accepted.
+- The seat opens once: the claim is offered only while the network has never had an administrator, so suspending or rejecting every administrator does not reopen it.
 - Useful for local development and integration tests where pre-generating a key adds friction.
 - **It is the mode of a build with no key**, which every desktop release was until releases were keyed with the steward key (see [Release builds](#release-builds-the-steward-key)), so on a network without one the creator installs first, creates the first profile with the box ticked, and appoints two or three further administrators on separate devices before the link goes to anyone else. The first admin's only unique power is that first grant; once others hold admin, the chain of grants carries on without them.
 - **What it does not protect.** The "no admins yet" check is a DHT read, not a lock: two people who both tick the box before either's administrator grant has reached the other can both become admin.

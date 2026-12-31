@@ -27,12 +27,18 @@ export type StatusInDHT = {
   reason?: string;
   /** When a temporary suspension ends: a Holochain timestamp, in microseconds. */
   suspended_until?: number | null;
+  /**
+   * The original record of the user or organisation the status belongs to. Written by
+   * the coordinator zome; a client never sets it.
+   */
+  entity?: Uint8Array | null;
 };
 
 export type OrganizationInDHT = {
   name: string;
   description: string;
-  full_legal_name: string;
+  /** Also known as, or trading as (#107). The official name, `name`, never changes. */
+  also_known_as?: string | null;
   logo?: Uint8Array;
   email: string;
   urls: string[];

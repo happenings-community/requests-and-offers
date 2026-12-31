@@ -33,7 +33,6 @@ async fn alice_ready() -> (SweetConductorBatch, SweetCell, SweetCell, ActionHash
         .call(&alice.zome("users_organizations"), "get_agent_user", alice.agent_pubkey().clone())
         .await;
     let alice_user_hash = alice_links[0].target.clone().into_action_hash().unwrap();
-    accept_entity(&conductors[0], &alice, ENTITY_USERS, alice_user_hash.clone()).await;
     await_consistency_s(15, [&alice, &bob]).await.unwrap();
 
     let st_record: Record = conductors[0]
@@ -369,11 +368,11 @@ async fn an_organisation_read_through_its_first_revision_is_its_latest() {
         )
         .await;
     let root = hash_of(&created);
-    let edit = |original: &ActionHash, previous: &ActionHash, name: &str| {
+    let edit = |original: &ActionHash, previous: &ActionHash, description: &str| {
         serde_json::json!({
             "original_action_hash": original,
             "previous_action_hash": previous,
-            "updated_organization": sample_organization(name)
+            "updated_organization": sample_organization_described("Created", description)
         })
     };
     let first: Record = conductors[0]
@@ -395,7 +394,7 @@ async fn an_organisation_read_through_its_first_revision_is_its_latest() {
         .await;
     let latest: Organization =
         latest.expect("found").entry().to_app_option().unwrap().expect("entry");
-    assert_eq!(latest.name, "Second edit", "read from a revision, the latest is the second edit");
+    assert_eq!(latest.description, "Second edit", "read from a revision, the latest is the second edit");
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -44,7 +44,7 @@
     </div>
 
     {#if administrators && administrators.length > 0}
-      <UsersTable users={administrators} />
+      <UsersTable users={administrators} roles />
     {/if}
   </div>
 </section>

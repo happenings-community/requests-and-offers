@@ -52,6 +52,7 @@ const ERROR_CONTEXTS = {
   CREATE_STATUS: 'Failed to create status',
   GET_STATUS: 'Failed to get status',
   UPDATE_STATUS: 'Failed to update status',
+  CLOSE_ORGANIZATION: 'Failed to close the organisation',
   GET_STATUS_REVISIONS: 'Failed to get status revisions',
   APPROVE_USER: 'Failed to approve user',
   REJECT_USER: 'Failed to reject user',
@@ -102,7 +103,9 @@ export type AdministrationStore = {
     agent_pubkeys: AgentPubKey[]
   ) => E.Effect<boolean, AdministrationError>;
   /** Invites an accepted user to be an administrator; they become one when they accept. */
-  addNetworkAdministrator: (entity_original_action_hash: ActionHash) => E.Effect<boolean, AdministrationError>;
+  addNetworkAdministrator: (
+    entity_original_action_hash: ActionHash
+  ) => E.Effect<boolean, AdministrationError>;
   removeNetworkAdministrator: (
     entity_original_action_hash: ActionHash,
     agent_pubkeys: AgentPubKey[]
@@ -126,6 +129,8 @@ export type AdministrationStore = {
     status_previous_action_hash: ActionHash,
     new_status: StatusInDHT
   ) => E.Effect<HolochainRecord, AdministrationError>;
+  /** A coordinator closes their organisation; an administrator or steward reopens it. */
+  closeOrganization: (organization: ActionHash) => E.Effect<HolochainRecord, AdministrationError>;
   approveUser: (user: UIUser) => E.Effect<HolochainRecord, AdministrationError>;
   rejectUser: (user: UIUser) => E.Effect<HolochainRecord, AdministrationError>;
   suspendUser: (
@@ -868,7 +873,9 @@ export const createAdministrationStore = (): E.Effect<
         )
       )(setters);
 
-    const addNetworkAdministrator = (entity_original_action_hash: ActionHash): E.Effect<boolean, AdministrationError> =>
+    const addNetworkAdministrator = (
+      entity_original_action_hash: ActionHash
+    ): E.Effect<boolean, AdministrationError> =>
       withLoadingState(() =>
         pipe(
           // First, verify the target user has "accepted" status
@@ -1103,6 +1110,19 @@ export const createAdministrationStore = (): E.Effect<
           }),
           E.catchAll((error) =>
             E.fail(AdministrationError.fromError(error, ERROR_CONTEXTS.UPDATE_STATUS))
+          )
+        )
+      )(setters);
+
+    const closeOrganization = (
+      organization: ActionHash
+    ): E.Effect<HolochainRecord, AdministrationError> =>
+      withLoadingState(() =>
+        pipe(
+          administrationService.closeOrganization(organization),
+          E.tap((record) => rememberWrite(organization, record)),
+          E.catchAll((error) =>
+            E.fail(AdministrationError.fromError(error, ERROR_CONTEXTS.CLOSE_ORGANIZATION))
           )
         )
       )(setters);
@@ -1753,6 +1773,7 @@ export const createAdministrationStore = (): E.Effect<
       getLatestStatusForEntity,
       updateUserStatus,
       updateOrganizationStatus,
+      closeOrganization,
       approveUser,
       rejectUser,
       suspendUser,

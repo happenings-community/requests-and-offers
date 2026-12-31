@@ -205,7 +205,7 @@ async fn world() -> World {
             .await;
     }
     await_consistency_s(30, [&alice, &bob, &carol]).await.unwrap();
-    for (i, cell) in [&alice, &bob, &carol].into_iter().enumerate() {
+    for (i, cell) in [&alice, &bob, &carol].into_iter().enumerate().skip(1) {
         let user = member_hash(&conductors[i], cell).await;
         accept_entity(&conductors[0], &alice, ENTITY_USERS, user).await;
     }

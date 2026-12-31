@@ -37,7 +37,7 @@ const createMockRecord = (
   const dhtEntry: OrganizationInDHT = {
     name: org.name,
     description: org.description,
-    full_legal_name: org.full_legal_name,
+    also_known_as: org.also_known_as,
     email: org.email,
     urls: org.urls || [],
     location: org.location
@@ -164,7 +164,7 @@ describe('OrganizationsStore', () => {
       expect(result[0]).toMatchObject({
         name: testOrganizations.main.name,
         description: testOrganizations.main.description,
-        full_legal_name: testOrganizations.main.full_legal_name,
+        also_known_as: testOrganizations.main.also_known_as,
         email: testOrganizations.main.email
       });
     });
@@ -312,11 +312,11 @@ describe('OrganizationsStore', () => {
   });
 
   describe('createOrganization', () => {
-    it('should create organization with required full_legal_name field', async () => {
+    it('should create organization with an also-known-as name', async () => {
       const newOrg: OrganizationInDHT = {
         name: 'New Test Organization',
         description: 'A new test organization',
-        full_legal_name: 'New Test Organization LLC', // Required field
+        also_known_as: 'New Test Org', // Optional
         email: 'new@test.com',
         urls: ['https://new-test.com'],
         location: 'Test City'
@@ -343,11 +343,11 @@ describe('OrganizationsStore', () => {
   });
 
   describe('updateOrganization', () => {
-    it('should update organization with all fields including full_legal_name', async () => {
+    it('should update organization with all fields including also_known_as', async () => {
       const updatedOrg: OrganizationInDHT = {
-        name: 'Updated Organization',
+        name: testOrganizations.main.name, // The name never changes
         description: 'Updated description',
-        full_legal_name: 'Updated Organization Corp', // Updated legal name
+        also_known_as: 'Updated Trading Name',
         email: 'updated@test.com',
         urls: ['https://updated.com'],
         location: 'Updated City'

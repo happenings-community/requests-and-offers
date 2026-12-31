@@ -1,4 +1,5 @@
 <script lang="ts">
+  import NotCountingBadge from '$lib/components/shared/status/NotCountingBadge.svelte';
   import { Avatar, getModalStore, getToastStore } from '@skeletonlabs/skeleton';
   import type { ModalComponent } from '@skeletonlabs/skeleton';
   import ConfirmModal from '$lib/components/shared/dialogs/ConfirmModal.svelte';
@@ -210,6 +211,7 @@
                   {#if isContact(coordinator)}
                     <span class="variant-soft-primary badge ml-2">Contact</span>
                   {/if}
+                  <NotCountingBadge status={coordinator.status} />
                 </button>
               </td>
               <td class="whitespace-nowrap">
@@ -253,6 +255,7 @@
                 {#if isContact(coordinator)}
                   <span class="variant-soft-primary badge ml-1">Contact</span>
                 {/if}
+                <NotCountingBadge status={coordinator.status} />
               </h3>
               <p class="text-sm opacity-80">
                 {coordinator.user_type.charAt(0).toUpperCase() + coordinator.user_type.slice(1)}

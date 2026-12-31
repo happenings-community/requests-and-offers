@@ -190,7 +190,8 @@ fn answering_grant(agreement: &Agreement, me: &ActionHash) -> ExternResult<Optio
   Ok(Some(my_listing_grant(&agreement.listing)?.ok_or(AdministrationError::Unauthorized)?))
 }
 
-/// A removed listing takes no new interest and no new proposal (ruling 51). Its
+/// A removed listing takes no new interest and no new proposal (ruling 51), and nor
+/// does one whose organisation is not accepted. Its
 /// latest revision is read from the zome that holds it; validation sees only the
 /// record a link or entry names, not which revision is latest, so this is the
 /// coordinator's rule.
@@ -202,7 +203,23 @@ fn refuse_if_removed(listing: &ActionHash, kind: &ListingType) -> ExternResult<(
   if utils::listing_authority::listing_is_removed(zome, listing.clone())? {
     return Err(CommonError::InvalidData("This listing has been removed".to_string()).into());
   }
+  // Nor does one whose organisation is suspended or closed: it has left the public
+  // lists until the organisation is accepted again.
+  if !utils::listing_authority::revision_shown_publicly(listing)? {
+    return Err(utils::errors::OrganizationsError::ListingsPaused.into());
+  }
   Ok(())
+}
+
+/// The same for a proposal's return offer, when it names one: nothing is agreed on an
+/// offer since removed, or one whose organisation is suspended or closed (Sam, 30
+/// December). Asked on accepting and countering; proposing asks it of the giver's
+/// offers directly.
+fn refuse_if_return_gone(offer: &Option<ActionHash>) -> ExternResult<()> {
+  match offer {
+    Some(offer) => refuse_if_removed(offer, &ListingType::Offer),
+    None => Ok(()),
+  }
 }
 
 fn record_at(hash: ActionHash, what: &str) -> ExternResult<Record> {
@@ -557,6 +574,11 @@ pub fn create_agreement(input: CreateAgreementInput) -> ExternResult<Record> {
       if !active.contains(&offer) {
         return Err(CommonError::InvalidData("the return's offer is not one of the giver's active offers".to_string()).into());
       }
+      // The giver's own list shows them everything, a paused organisation's offers
+      // included, so whether the return's offer is shown publicly is asked here.
+      if !utils::listing_authority::revision_shown_publicly(&offer)? {
+        return Err(utils::errors::OrganizationsError::ListingsPaused.into());
+      }
       Some(offer)
     }
   };
@@ -599,6 +621,7 @@ pub fn counter_agreement(input: CounterAgreementInput) -> ExternResult<Record> {
   let listing_grant = answering_grant(&countered, &me)?;
   // A counter is a new proposal, which a removed listing does not take (ruling 51).
   refuse_if_removed(&countered.listing, &countered.listing_type)?;
+  refuse_if_return_gone(&countered.reciprocal_offer)?;
   if !links_from(countered_hash.clone(), LinkTypes::AgreementResponses)?.is_empty() {
     return Err(CommonError::InvalidData("this proposal already has a response".to_string()).into());
   }
@@ -682,6 +705,7 @@ pub fn respond_to_agreement(input: RespondInput) -> ExternResult<Record> {
   // can still be declined, which closes it, but not accepted.
   if input.accepted {
     refuse_if_removed(&agreement.listing, &agreement.listing_type)?;
+    refuse_if_return_gone(&agreement.reciprocal_offer)?;
   }
   let hash = create_entry(&EntryTypes::Response(Response {
     agreement: agreement_hash.clone(),

@@ -367,6 +367,13 @@ const MAX_CONSENT_DEPTH: usize = 8;
 /// write a fresh invitation on it, to themselves, and accept that: the fresh
 /// invitation is open and its grant unrevoked, and the laundered grant counts.
 fn inviter_grant_counted(grant_hash: &ActionHash, at: Timestamp, depth: usize) -> ExternResult<bool> {
+  grant_counted_as(grant_hash, at, depth, false)
+}
+
+/// As [`inviter_grant_counted`]; with `while_organisation_out`, the grant's own
+/// organisation is not asked (its holder still is). Grants further up the chain are
+/// always asked in full.
+fn grant_counted_as(grant_hash: &ActionHash, at: Timestamp, depth: usize, while_organisation_out: bool) -> ExternResult<bool> {
   if depth > MAX_CONSENT_DEPTH {
     return Ok(false);
   }
@@ -388,7 +395,23 @@ fn inviter_grant_counted(grant_hash: &ActionHash, at: Timestamp, depth: usize) -
   if revocations.iter().any(|link| link.timestamp <= at) {
     return Ok(false);
   }
+  // Its holder, and its organisation for a scoped grant, were accepted then: a
+  // suspended coordinator's invitation confers nothing (ruling 61).
+  let standing = if while_organisation_out {
+    crate::grants::holder_accepted_at(&grant.holder, at)?
+  } else {
+    crate::grants::in_standing_at(&grant, at)?
+  };
+  if !standing {
+    return Ok(false);
+  }
   consented(&grant, record.action().timestamp(), depth)
+}
+
+/// Whether a grant counted at `at`: not revoked by then, its holder and organisation
+/// accepted then, and consented to up the chain (ruling 61).
+pub(crate) fn grant_counted_at(grant: &ActionHash, at: Timestamp, while_organisation_out: bool) -> ExternResult<bool> {
+  grant_counted_as(grant, at, 1, while_organisation_out)
 }
 
 /// The consent rule for one grant written at `written`, `depth` invitations below

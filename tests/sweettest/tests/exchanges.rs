@@ -109,15 +109,10 @@ async fn setup_with_offer() -> (SweetConductorBatch, SweetCell, SweetCell, Actio
         .await;
     await_consistency_s(15, [&alice, &bob]).await.unwrap();
 
-    let alice_links: Vec<Link> = conductors[0]
-        .call(&alice.zome("users_organizations"), "get_agent_user", alice.agent_pubkey().clone())
-        .await;
-    let alice_user_hash = alice_links[0].target.clone().into_action_hash().unwrap();
     let bob_links: Vec<Link> = conductors[1]
         .call(&bob.zome("users_organizations"), "get_agent_user", bob.agent_pubkey().clone())
         .await;
     let bob_user_hash = bob_links[0].target.clone().into_action_hash().unwrap();
-    accept_entity(&conductors[0], &alice, ENTITY_USERS, alice_user_hash).await;
     accept_entity(&conductors[0], &alice, ENTITY_USERS, bob_user_hash).await;
     await_consistency_s(15, [&alice, &bob]).await.unwrap();
 
@@ -725,7 +720,7 @@ async fn three_members(carol_accepted: bool) -> Three {
             .await;
     }
     await_consistency_s(30, [&alice, &bob, &carol]).await.unwrap();
-    let mut accept = vec![(0, &alice), (1, &bob)];
+    let mut accept = vec![(1, &bob)];
     if carol_accepted {
         accept.push((2, &carol));
     }

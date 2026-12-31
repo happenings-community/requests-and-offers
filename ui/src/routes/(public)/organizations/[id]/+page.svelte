@@ -5,7 +5,13 @@
   import { untrack } from 'svelte';
   import { page } from '$app/state';
   import { getModalStore, getToastStore, TabGroup, Tab } from '@skeletonlabs/skeleton';
-  import type { ConfirmModalMeta, Revision, UIOrganization, UIRequest, UIOffer } from '$lib/types/ui';
+  import type {
+    ConfirmModalMeta,
+    Revision,
+    UIOrganization,
+    UIRequest,
+    UIOffer
+  } from '$lib/types/ui';
   import ExternalLink from '$lib/components/shared/ExternalLink.svelte';
   import organizationsStore from '$lib/stores/organizations.store.svelte';
   import requestsStore from '$lib/stores/requests.store.svelte';
@@ -28,6 +34,11 @@
   import OffersTable from '$lib/components/offers/OffersTable.svelte';
   import MarkdownRenderer from '$lib/components/shared/MarkdownRenderer.svelte';
   import { paths } from '$lib/paths';
+  import { escapeHtml } from '$lib/utils/safe-html';
+  import { useEffectTask } from '$lib/composables/ui/useEffectTask.svelte';
+  import { Exit, Option } from 'effect';
+  import type { Record as HolochainRecord } from '@holochain/client';
+  import type { AdministrationError } from '$lib/errors/administration.errors';
 
   const modalStore = getModalStore();
   const toastStore = getToastStore();
@@ -251,6 +262,43 @@
     }
   }
 
+  // A coordinator closes their organisation while it is accepted (ruling 60). It stays
+  // readable, with its members and history, and only an administrator or steward
+  // reopens it.
+  const canClose = $derived(agentIsCoordinator && organization?.status?.status_type === 'accepted');
+  // A fiber this page owns, so leaving mid-close cannot write into a destroyed page.
+  const closeTask = useEffectTask<HolochainRecord, AdministrationError>();
+  $effect(() => {
+    const exit = closeTask.exit;
+    if (Option.isNone(exit) || Exit.isInterrupted(exit.value)) return;
+    if (Exit.isSuccess(exit.value)) {
+      toastStore.trigger({ message: 'Organisation closed', background: 'variant-filled-success' });
+      void loadOrganization();
+    } else {
+      toastStore.trigger({
+        message: 'Failed to close the organisation',
+        background: 'variant-filled-error'
+      });
+    }
+  });
+
+  async function handleCloseOrganization() {
+    modalStore.trigger({
+      type: 'component',
+      component: { ref: ConfirmModal },
+      meta: {
+        id: 'close-organization',
+        message: `Close <b>${escapeHtml(organization?.name ?? '')}</b>? It stays readable, with its members and history, and leaves the public lists. Its coordinators can only remove its listings; only an administrator or steward can reopen it.`,
+        confirmLabel: 'Close organisation',
+        cancelLabel: 'Cancel'
+      } as ConfirmModalMeta,
+      response: (confirmed: boolean) => {
+        if (!confirmed || !organizationHash) return;
+        closeTask.run(administrationStore.closeOrganization(organizationHash));
+      }
+    });
+  }
+
   async function handleLeaveOrganization() {
     modalStore.trigger({
       type: 'component',
@@ -322,6 +370,11 @@
                   Edit Organization
                 </a>
               {/if}
+              {#if canClose}
+                <button class="variant-soft-error btn" onclick={handleCloseOrganization}>
+                  Close organisation
+                </button>
+              {/if}
               {#if currentUserIsAccepted && agentIsMember}
                 <button class="variant-filled-error btn" onclick={handleLeaveOrganization}>
                   Leave Organization
@@ -374,8 +427,8 @@
               - {organization.contact.role}
             </p>
           {/if}
-          {#if organization.full_legal_name}
-            <p><strong>Legal Name:</strong> {organization.full_legal_name}</p>
+          {#if organization.also_known_as}
+            <p><strong>Also known as:</strong> {organization.also_known_as}</p>
           {/if}
           <p><strong>Email:</strong> {organization.email}</p>
           <p><strong>Location:</strong> {organization.location}</p>

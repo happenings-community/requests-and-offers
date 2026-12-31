@@ -47,9 +47,14 @@ pub struct Status {
     pub status_type: String,
     pub reason: Option<String>,
     pub suspended_until: Option<Timestamp>, // when a temporary suspension ends
-    /// The admin or steward grant the change rests on. Absent only on the
+    /// The admin or steward grant the change rests on, or a coordinator's
+    /// Dissolve grant when they close their organisation. Absent only on the
     /// "pending" status an entity's own author writes at creation.
     pub grant: Option<ActionHash>,
+    /// The original record of the user or organisation the status belongs to.
+    /// Set by the coordinator zome, never the client, and the same on every
+    /// revision, so a grant scoped to one organisation can be checked against it.
+    pub entity: Option<ActionHash>,
 }
 ```
 
@@ -96,7 +101,7 @@ Writes the first administrators only, on the progenitor's root: to write a grant
 
 - To write a grant, requires the caller to be the progenitor, or the first user on a keyless network (above)
 - Idempotent: safe to call when already an administrator
-- Asks the grants, key by key: a key that already holds a live admin grant is left as it is, and a grant is written for each key that does not (so an administrator revoked through `revoke_role`, whom the roster still lists, can be appointed again)
+- Asks the grants, key by key: a key that already holds a live admin grant is left as it is, and a grant is written for each key that does not (so an administrator whose grant was revoked past the app, whom the roster still lists, can be appointed again)
 - Returns `true` when every key holds a live admin grant afterwards, whether or not this call wrote one
 
 ##### `remove_administrator`
@@ -106,7 +111,7 @@ pub fn remove_administrator(input: EntityActionHashAgents) -> ExternResult<bool>
 ```
 
 - Requires a grant that may give the admin role
-- Ensures at least one administrator remains, counted from the live admin grants and not from the roster links (`revoke_role` ends a role without touching the roster, so the two can differ). `revoke_role` applies the same rule to the last live admin grant, so neither call, on its own and from an honest client, leaves the network with none. Two administrators removing each other at the same moment, and a revocation forged by a removed administrator, still can (see *Not closed here*)
+- Ensures at least one administrator remains, counted from the live admin grants and not from the roster links (a revocation written past the app ends a role without touching the roster, so the two can differ). This is the only honest way an administrator leaves: `revoke_role` and `revoke_roles_of` refuse an admin network grant (`AdminLeavesByRemoval`), so the roster and the grants change together. Two administrators removing each other at the same moment, and a revocation forged by a removed administrator, still can (see *Not closed here*)
 - Revokes each agent's admin grant first, which is what ends the role
 - Then removes the roster links; one that is already gone is not an error
 - Returns success boolean
@@ -212,7 +217,7 @@ pub fn get_all_administrators_links(entity: String) -> ExternResult<Vec<Link>>
 pub fn check_if_entity_is_administrator(input: EntityActionHash) -> ExternResult<bool>
 ```
 
-- Reports whether the entity is on the administrator roster, which is a listing: it stays true after `revoke_role`. Whether an agent administers is `check_if_agent_is_administrator`
+- Reports whether the entity is on the administrator roster, which is a listing: it stays true after an admin grant is revoked past the app. Whether an agent administers is `check_if_agent_is_administrator`
 - Checks administrator links
 - Returns boolean status
 
@@ -247,10 +252,21 @@ pub fn create_status(input: EntityActionHash) -> ExternResult<Record>
 pub fn update_entity_status(input: UpdateEntityActionHash) -> ExternResult<Record>
 ```
 
-- Updates entity's status
+- Updates entity's status, on the caller's ChangeStatus grant
+- Sets the status's `entity` to the entity's original record, whatever the client sent
 - Creates status update links
 - Handles accepted status links
 - Returns updated record
+
+##### `close_organization`
+
+```rust
+pub fn close_organization(organization: ActionHash) -> ExternResult<Record>
+```
+
+- A coordinator closes their organisation (rulings 32 and 60): its status moves from `accepted` to `archived`, on their Dissolve grant for it
+- Refused for anyone without Dissolve for that organisation ("Unauthorized"), and for an organisation that is not accepted: one already closed ("This organisation is already closed"), one suspended ("This organisation is suspended, so it cannot be closed until the suspension is lifted"), so a suspension cannot be buried under a closure. A temporary suspension that has ended still blocks closing until an administrator or steward accepts the organisation again, though its grants and listings already count: closing replaces the latest status, and validation lets a coordinator replace only an accepted one, and one not yet approved ("This organisation is not approved yet, so there is nothing to close: withdraw the proposal instead")
+- The organisation stays readable, with its members and history, and leaves the public lists. Reopening it is an administrator's or steward's act: accepting it again through `update_entity_status`
 
 #### Status Query Functions
 
@@ -411,6 +427,10 @@ Grants and revocations are records: never updated, never deleted. The only way t
 
 `can(agent, ability, scope)` returns the agent's live grant that covers the ability, or none: it reads the holder's `AgentGrants` index, leaves out any grant that has been revoked or whose record it cannot fetch, and checks `grant_covers`. Coordinators call `require` before a write and put the grant on the record; integrity checks the record with `check_act`, which reloads the grant and confirms its holder is the author and its role covers the ability.
 
+**A grant counts only while its holder, and its organisation, are accepted** (stewarding step 4, rulings 59 and 60). `can` leaves out every grant of a holder whose profile is not accepted (their oldest profile, so a second one cannot help), and a grant scoped to an organisation while the organisation is not accepted; a temporary suspension whose end has passed counts as accepted. Nothing is revoked, so reinstating the person or reopening the organisation restores the grants as they were. The same rule decides the administrator roster (messaging's addressing, the last-administrator guard). Readers that say what someone holds (revoking, issuing member grants, the invitations list, `get_agent_grants`) see every grant. The first administrator's own profile is accepted in the call that seats them, on the grant just written, and the first-administrator seat on a keyless network opens only while no administrator has ever been seated. Because a grant stops counting when its holder's profile does, a status change that would leave no counting administrator is refused ("This would leave the network with no administrator"): the last administrator cannot be rejected or suspended, by anyone, themselves included.
+
+**An act counts only if its author counted when they wrote it** (ruling 61). `counted_at(grant, author, timestamp)` asks, as of the act's own timestamp: the grant was the author's and unrevoked, consented to up the chain, and its holder and organisation accepted (the status in effect then is the newest revision written at or before it). Readers that show the result of acts use it: an organisation's profile and a listing show their newest revision that passes, and an invitation written while its inviter was not in standing confers nothing. Other zomes ask through `grant_counted_at`, `entity_accepted_then` and `agent_accepted_then`.
+
 **Revocation is checked on the read side only, and it is a record, not a wall.** Validation can prove a grant exists; it cannot prove that no revocation names it. So a record written while a grant was live stays valid after the grant is revoked, and a holder whose grant has been revoked can still, with a modified client, write records that pass validation. `can` leaves out a grant that has itself been revoked, which is what an honest client asks before every gated write. It does not ask whether the grant *beneath* a grant was revoked: what a holder gave while they held a role stands when they lose it (removing a role never undoes past acts), and by the same reading a grant they write afterwards with a modified client, resting on their revoked one, is valid and is returned once they index it. A revocation records who was removed, by whom and when, for every honest reader and for the people who run the network; it does not stop a modified client. The case `a_removed_administrator_with_a_modified_client` shows the limit, so it is seen and not discovered.
 
 The remedy for a removed holder who goes on acting is with people, not with this zome: the graduated response of the stewarding module, where removal needs a second signature, and the founder's key as the last resort (beta 1).
@@ -438,7 +458,9 @@ Integrity zomes use `hdi::prelude::*`, which exposes `must_get_*` but not `get_l
 
 | Operation | Integrity guarantee |
 |-----------|---------------------|
-| Create `Status` past `pending`, or update any `Status` | carries a grant covering `ChangeStatus`, held by the author |
+| Create any `Status` | names its entity; a `pending` status is written by the entity's own author |
+| Update a `Status` | keeps the entity of the status it replaces |
+| Create `Status` past `pending`, or update any `Status` | carries a grant covering `ChangeStatus`, held by the author; or, for a move from `accepted` to `archived`, a Dissolve grant for the entity, held by the author (a coordinator closing their organisation) |
 | Delete `Status` | refused |
 | Create `RoleGrant` | role available on this network; scope fits the role; authority is a valid root or a grant above it held by the author that may grant this role |
 | Create `RoleRevocation` | names a grant held by the author that may grant the revoked role |
@@ -451,11 +473,12 @@ Integrity zomes use `hdi::prelude::*`, which exposes `must_get_*` but not `get_l
 | Create `AcceptedEntity` | tag carries a `ChangeStatus` grant (admin or steward) held by the author |
 | Create `StatusUpdates` | both ends are statuses (the chain rule is on #400's list) |
 
-Forged-client coverage lives in `tests/sweettest/tests/grants.rs`, where one conductor carries the `forge` zome and writes past the coordinator. It covers: a status is never deleted; the root on a keyed and a keyless network; a steward grant without the stewarding module; the grant indexes are never tombstoned; a grant is never updated, by its holder or its issuer; a status change carries a grant its author holds; a revocation link points at a real revocation; the create rules of the grant indexes and the administrator roster (written by the granter, from the holder, tag and target the same grant, the right role); the four rules for who may write a grant (borrowed authority, a member granting, a scope on an admin grant, the progenitor's signature on anything but an admin grant); a forged roster link gives no permission, and, in the same case, the stated limit: a removed administrator's fresh grant is returned by `can`; the last administrator, counted from the grants, by both calls that could remove one; removal with the roster link gone; a second appointment after `revoke_role`; a new user registering after the roster has been emptied by a forged tombstone; and, through the honest calls, an administrator removing the one who appointed them. From #378, in the same file: a request, an offer and an interest carry the member grant their author holds; a listing is changed by its author or an administrator; a service type and a medium of exchange are changed on an admin grant only; a revoked grant still validates and the app refuses its holder; approval makes the creator coordinator, of that organisation only, and once; an organisation is deleted by a coordinator alone and by nobody outside it; an update link is never deleted and points at a real update by its author. An agreement's grant is in `exchanges_attacks.rs`, through the exchanges probe. The ops an update or a delete sends to the original's authorities, and a delete of an entry that is not this zome's, are unit tests in `administration_integrity` (`record_op_tests`), because a conductor refuses its own commit on the record op first and a Sweettest never reaches the other. Not covered by any test, honest or forged: the refusals inside `validate_role_revocation` (the revoker does not hold the authority, may not revoke), the two refusals of `validate_grant_revocation_link` about its author and its base, and forged creates of `AllAdministrators`, `AcceptedEntity` and `EntityStatus`.
+Forged-client coverage lives in `tests/sweettest/tests/grants.rs`, where one conductor carries the `forge` zome and writes past the coordinator. It covers: a status is never deleted; the root on a keyed and a keyless network; a steward grant without the stewarding module; the grant indexes are never tombstoned; a grant is never updated, by its holder or its issuer; a status change carries a grant its author holds; a revocation link points at a real revocation; the create rules of the grant indexes and the administrator roster (written by the granter, from the holder, tag and target the same grant, the right role); the four rules for who may write a grant (borrowed authority, a member granting, a scope on an admin grant, the progenitor's signature on anything but an admin grant); a forged roster link gives no permission, and, in the same case, the stated limit: a removed administrator's fresh grant is returned by `can`; the last administrator, counted from the grants, and `revoke_role` and `revoke_roles_of` refusing an admin network grant; removal with the roster link gone; a second appointment after a revocation written past the app; a new user registering after the roster has been emptied by a forged tombstone; and, through the honest calls, an administrator removing the one who appointed them. From #378, in the same file: a request, an offer and an interest carry the member grant their author holds; a listing is changed by its author or an administrator; a service type and a medium of exchange are changed on an admin grant only; a revoked grant still validates and the app refuses its holder; approval makes the creator coordinator, of that organisation only, and once; an organisation is deleted by a coordinator alone and by nobody outside it; an update link is never deleted and points at a real update by its author. An agreement's grant is in `exchanges_attacks.rs`, through the exchanges probe. The ops an update or a delete sends to the original's authorities, and a delete of an entry that is not this zome's, are unit tests in `administration_integrity` (`record_op_tests`), because a conductor refuses its own commit on the record op first and a Sweettest never reaches the other. Not covered by any test, honest or forged: the refusals inside `validate_role_revocation` (the revoker does not hold the authority, may not revoke), the two refusals of `validate_grant_revocation_link` about its author and its base, and forged creates of `AllAdministrators`, `AcceptedEntity` and `EntityStatus`.
 
 ### Calls for other zomes
 
-- **`revoke_roles_of`** `{ holder, role, scope, reason } -> usize`: withdraws every live grant of one role an agent holds in a scope, and returns how many. The organisations zome calls it when a coordinator is removed or an organisation is deleted. Each revocation goes through `revoke_role`, so the caller needs a grant that could have given the role.
+- **`revoke_roles_of`** `{ holder, role, scope, reason } -> usize`: withdraws every live grant of one role an agent holds in a scope, and returns how many. The organisations zome calls it when a coordinator is removed or an organisation is deleted. Each revocation is checked as `revoke_role` checks it, so the caller needs a grant that could have given the role. Refuses `admin` with no scope (`AdminLeavesByRemoval`): an administrator leaves only by `remove_administrator`.
+- **`revoke_role`** `{ grant, reason } -> ActionHash`: revokes one grant, on a grant of the caller's that could have given the role, and links the revocation from the grant. Refuses an admin network grant (`AdminLeavesByRemoval`, "An administrator leaves only by remove_administrator"), so the administrator roster and the admin grants are only changed together. Validation still accepts such a revocation, which is how the forged-client tests write one past the app.
 
 ### What a status change issues
 

@@ -300,18 +300,52 @@ pub fn get_latest_organization_record(
     LinkQuery::new(original_action_hash.clone(), link_type_filter),
     GetStrategy::Network,
   )?;
-  let latest_link = links
-    .into_iter()
-    .max_by(|link_a, link_b| link_a.timestamp.cmp(&link_b.timestamp));
-  let latest_organization_hash = match latest_link {
-    Some(link) => link
-      .target
-      .clone()
-      .into_action_hash()
-      .ok_or(CommonError::ActionHashNotFound("organization".to_string()))?,
-    None => original_action_hash.clone(),
+  // The newest revision whose author counted when they wrote it (ruling 61): an edit
+  // written past the app by someone suspended, revoked or no longer a coordinator is
+  // valid but not shown. The original create always stands.
+  let revisions: Vec<ActionHash> = links.into_iter().filter_map(|link| link.target.into_action_hash()).collect();
+  let mut dated = Vec::with_capacity(revisions.len());
+  for hash in revisions {
+    if let Some(record) = get(hash, GetOptions::default())? {
+      dated.push(record);
+    }
+  }
+  dated.sort_by_key(|record| std::cmp::Reverse(record.action().timestamp()));
+  let creator = get(original_action_hash.clone(), GetOptions::default())?.map(|r| r.action().author().clone());
+  for record in dated {
+    if revision_counted(&original_action_hash, creator.as_ref(), &record)? {
+      return Ok(Some(record));
+    }
+  }
+  get(original_action_hash, GetOptions::default())
+}
+
+/// Whether a revision of an organisation counts for its readers (ruling 61). One
+/// carrying a grant counts if its author held that grant, in standing, when they
+/// wrote it. One without a grant is its creator editing a proposal, which counts
+/// only while the organisation had not had a coordinator: the app's own rule
+/// (`update_organization`), which validation cannot see.
+fn revision_counted(root: &ActionHash, creator: Option<&AgentPubKey>, record: &Record) -> ExternResult<bool> {
+  let Ok(Some(organization)) = record.entry().to_app_option::<Organization>() else {
+    return Ok(false);
   };
-  get(latest_organization_hash, GetOptions::default())
+  let author = record.action().author();
+  let at = record.action().timestamp();
+  match organization.grant {
+    Some(grant) => utils::grants::author_counted_at(&grant, author, at),
+    None => {
+      if Some(author) != creator {
+        return Ok(false);
+      }
+      let filter = LinkTypes::OrganizationCoordinators
+        .try_into_filter()
+        .map_err(|e| CommonError::LinkError(e.to_string()))?;
+      let seated_by_then = get_links(LinkQuery::new(root.clone(), filter), GetStrategy::Network)?
+        .iter()
+        .any(|link| link.timestamp <= at);
+      Ok(!seated_by_then)
+    }
+  }
 }
 
 #[hdk_extern]
@@ -659,6 +693,7 @@ pub fn invite_coordinator_to_organization(input: OrganizationUserInput) -> Exter
           agent,
           ability: Ability::Dissolve,
           scope: scope.clone(),
+          while_organisation_out: false,
         },
       )?;
       all_hold &= holds.is_some();
@@ -765,6 +800,7 @@ fn holds_coordinator_grant(user: &ActionHash, organization: &ActionHash) -> Exte
         agent,
         ability: Ability::Dissolve,
         scope: Some(organization.clone()),
+        while_organisation_out: false,
       },
     )?;
     if holds.is_some() {

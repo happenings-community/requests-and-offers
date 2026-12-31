@@ -201,14 +201,16 @@ pub struct SocialLink {
 #[hdk_entry_helper]
 #[derive(Clone, PartialEq)]
 pub struct Organization {
-    /// Display name of the organization
+    /// The organisation's official name ("Organisation name"). Required, and never
+    /// changes once written: a new name is a new organisation
     pub name: String,
 
     /// Organization's vision and mission statement (UI: "Vision/Mission")
     pub description: String,
 
-    /// Full legal name for business registration compliance
-    pub full_legal_name: String,
+    /// Also known as, or trading as (#107). Optional and editable
+    #[serde(default)]
+    pub also_known_as: Option<String>,
 
     /// Optional organization logo (serialized)
     pub logo: Option<SerializedBytes>,

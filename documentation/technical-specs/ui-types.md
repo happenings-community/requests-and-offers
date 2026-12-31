@@ -207,7 +207,7 @@ A typical data flow through the type system:
 | Requests          | ✅ Complete         | ✅ Complete           | Full type safety with schemas       |
 | Offers            | ✅ Complete         | ✅ Complete           | Full Effect-TS implementation       |
 | Users             | ✅ Complete         | ✅ Complete           | Full type safety with schemas       |
-| Organizations     | ✅ Complete         | ✅ Complete           | Enhanced with full_legal_name field |
+| Organizations     | ✅ Complete         | ✅ Complete           | Fixed `name`, optional `also_known_as` |
 | Administration    | ✅ Complete         | ✅ Complete           | Full type safety with schemas       |
 | Exchanges         | ✅ Complete         | ✅ Complete           | Full Effect-TS implementation       |
 | MediumsOfExchange | ✅ Complete         | ✅ Complete           | Full Effect-TS implementation       |

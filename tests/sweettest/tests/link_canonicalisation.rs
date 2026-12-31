@@ -67,7 +67,6 @@ async fn links_created_via_revision_hash_anchor_at_chain_root() {
         .await;
 
     // Accept both users so they can suggest and create requests.
-    accept_entity(&conductors[0], &alice, ENTITY_USERS, alice_user_hash).await;
     accept_entity(&conductors[0], &alice, ENTITY_USERS, bob_user_hash).await;
 
     await_consistency_s(15, [&alice, &bob]).await.unwrap();

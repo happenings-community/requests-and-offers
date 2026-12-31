@@ -1,4 +1,5 @@
 <script lang="ts">
+  import NotCountingBadge from '$lib/components/shared/status/NotCountingBadge.svelte';
   import { Avatar, getModalStore, type ModalComponent } from '@skeletonlabs/skeleton';
   import { page } from '$app/state';
   import type { UIUser } from '$lib/types/ui';
@@ -12,9 +13,11 @@
   type Props = {
     users: UIUser[];
     title?: string;
+    /** The table lists role holders: mark those whose role does not count while suspended. */
+    roles?: boolean;
   };
 
-  const { users, title }: Props = $props();
+  const { users, title, roles = false }: Props = $props();
   const modalStore = getModalStore();
   const modalComponent: ModalComponent = { ref: UserDetailsModal };
 
@@ -68,7 +71,10 @@
                   alt={`Avatar of ${formatUserName(user.name)}`}
                 />
               </td>
-              <td class="whitespace-nowrap"><UserName {user} /></td>
+              <td class="whitespace-nowrap">
+                <UserName {user} />
+                {#if roles}<NotCountingBadge status={user.status} />{/if}
+              </td>
               <td class="whitespace-nowrap">
                 {#if user.user_type}
                   {user.user_type.charAt(0).toUpperCase() + user.user_type.slice(1)}
@@ -103,7 +109,10 @@
           <div class="flex items-center gap-4">
             <Avatar src={getUserPictureUrl(user)} width="w-16" />
             <div class="min-w-0 flex-1">
-              <h3 class="h4 truncate font-bold"><UserName {user} /></h3>
+              <h3 class="h4 truncate font-bold">
+                <UserName {user} />
+                {#if roles}<NotCountingBadge status={user.status} />{/if}
+              </h3>
               <p class="text-sm opacity-80">
                 {user.user_type.charAt(0).toUpperCase() + user.user_type.slice(1)}
               </p>

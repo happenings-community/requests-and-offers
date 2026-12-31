@@ -30,9 +30,12 @@ export const OrganizationInDHTSchema = S.Struct({
     S.minLength(1, { message: () => 'Vision/Mission must not be empty' }),
     S.maxLength(1000, { message: () => 'Vision/Mission must be at most 1000 characters' })
   ),
-  full_legal_name: S.String.pipe(
-    S.minLength(1, { message: () => 'Full legal name must not be empty' }),
-    S.maxLength(200, { message: () => 'Full legal name must be at most 200 characters' })
+  also_known_as: S.optional(
+    S.NullOr(
+      S.String.pipe(
+        S.maxLength(200, { message: () => 'Also known as must be at most 200 characters' })
+      )
+    )
   ),
   logo: S.optional(S.Uint8Array),
   email: S.String.pipe(
@@ -211,7 +214,7 @@ export const createOrganizationInput = (
   const defaultOrganization: OrganizationInDHT = {
     name: data.organization?.name || '',
     description: data.organization?.description || '',
-    full_legal_name: data.organization?.full_legal_name || '',
+    also_known_as: data.organization?.also_known_as ?? null,
     logo: data.organization?.logo,
     email: data.organization?.email || '',
     urls: data.organization?.urls || [],
@@ -230,7 +233,7 @@ export const createUIOrganization = (data: Partial<UIOrganization>): UIOrganizat
   const defaultOrganization: OrganizationInDHT = {
     name: data.name || '',
     description: data.description || '',
-    full_legal_name: data.full_legal_name || '',
+    also_known_as: data.also_known_as ?? null,
     logo: data.logo,
     email: data.email || '',
     urls: data.urls || [],

@@ -281,6 +281,99 @@ async fn dev_mode_the_first_administrator_claims_the_seat() {
     assert!(!is_admin(&conductors[1], &bob, &bob).await, "the refused claim leaves Bob a member");
 }
 
+async fn profile_status(conductor: &SweetConductor, cell: &SweetCell, who: &SweetCell) -> String {
+    let links: Vec<Link> = conductor
+        .call(&cell.zome("users_organizations"), "get_agent_user", who.agent_pubkey().clone())
+        .await;
+    let user = links[0].target.clone().into_action_hash().expect("a profile");
+    let status: Option<Status> = conductor
+        .call(
+            &cell.zome("administration"),
+            "get_latest_status_for_entity",
+            serde_json::json!({ "entity": ENTITY_USERS, "entity_original_action_hash": user }),
+        )
+        .await;
+    status.expect("a status").status_type
+}
+
+/// A grant counts only while its holder is accepted (ruling 59), and only an accepted
+/// administrator accepts anyone, so the first administrator's own profile is accepted
+/// in the call that seats them: by the progenitor key at profile creation, and by the
+/// claim on a network with no key.
+///
+/// **To make this go red:** drop `accept_own_profile` from `add_administrator`: both
+/// stay pending, and neither is an administrator.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_first_administrator_is_accepted_when_seated() {
+    let (conductors, alice, bob) = setup_two_agents_with_alice_as_progenitor().await;
+    conductors[0]
+        .call::<_, Record>(&alice.zome("users_organizations"), "create_user", sample_user("Alice"))
+        .await;
+    await_consistency_s(15, [&alice, &bob]).await.unwrap();
+    assert_eq!(profile_status(&conductors[1], &bob, &alice).await, "accepted", "the progenitor is accepted");
+    assert!(is_admin(&conductors[1], &bob, &alice).await, "and administers the network");
+
+    let (conductors, alice, bob) = setup_two_agents_no_progenitor_configured().await;
+    conductors[0]
+        .call::<_, Record>(&alice.zome("users_organizations"), "create_user", sample_user("Alice"))
+        .await;
+    let _: bool = conductors[0]
+        .call(&alice.zome("users_organizations"), "claim_first_administrator", ())
+        .await;
+    await_consistency_s(15, [&alice, &bob]).await.unwrap();
+    assert_eq!(profile_status(&conductors[1], &bob, &alice).await, "accepted", "the claimant is accepted");
+    assert!(is_admin(&conductors[1], &bob, &alice).await, "and administers the network");
+}
+
+/// The last administrator cannot be rejected or suspended: their grant counts only while
+/// their profile is accepted (ruling 59), so either would leave the network with nobody
+/// to accept, reinstate or appoint anyone, and the first-administrator seat never
+/// reopens. Alice, the only administrator, rejects and suspends her own profile, as
+/// someone might by mistake: both are refused, and she still administers the network.
+///
+/// **To make this go red:** drop the `LeavesNoAdministrator` check from `write_status`
+/// (`administration/src/status.rs`): her rejection goes through.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_last_administrator_cannot_be_rejected_or_suspended() {
+    let (conductors, alice, bob) = setup_two_agents_no_progenitor_configured().await;
+    let alice_user: Record = conductors[0]
+        .call(&alice.zome("users_organizations"), "create_user", sample_user("Alice"))
+        .await;
+    let _: bool = conductors[0]
+        .call(&alice.zome("users_organizations"), "claim_first_administrator", ())
+        .await;
+    let entity = alice_user.action_address().clone();
+    let status: Option<Record> = conductors[0]
+        .call(
+            &alice.zome("administration"),
+            "get_latest_status_record_for_entity",
+            serde_json::json!({ "entity": ENTITY_USERS, "entity_original_action_hash": entity }),
+        )
+        .await;
+    let status = status.expect("Alice has a status").action_address().clone();
+
+    for (status_type, suspended_until) in [("rejected", None), ("suspended indefinitely", None::<i64>)] {
+        let refused = conductors[0]
+            .call_fallible::<_, Record>(
+                &alice.zome("administration"),
+                "update_entity_status",
+                serde_json::json!({
+                    "entity": ENTITY_USERS,
+                    "entity_original_action_hash": entity,
+                    "status_original_action_hash": status,
+                    "status_previous_action_hash": status,
+                    "new_status": { "status_type": status_type, "reason": "stepping away", "suspended_until": suspended_until }
+                }),
+            )
+            .await;
+        let text = format!("{:?}", refused.expect_err("the last administrator's profile stays accepted"));
+        assert!(text.contains("This would leave the network with no administrator"), "{status_type}: {text}");
+    }
+    await_consistency_s(15, [&alice, &bob]).await.unwrap();
+    assert_eq!(profile_status(&conductors[1], &bob, &alice).await, "accepted");
+    assert!(is_admin(&conductors[1], &bob, &alice).await, "Alice still administers the network");
+}
+
 /// A claim needs a profile: the administrator seat hangs from the user entry.
 #[tokio::test(flavor = "multi_thread")]
 async fn dev_mode_a_claim_without_a_profile_is_refused() {

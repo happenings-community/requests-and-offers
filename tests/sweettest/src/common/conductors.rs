@@ -252,6 +252,20 @@ pub async fn accept_entity(
 
     let status_record =
         status_record.unwrap_or_else(|| panic!("No status record found for entity {entity}"));
+    // Tests act as the app does: it offers Accept only for what is not accepted, and the
+    // first administrator is accepted when seated, so nobody accepts their own profile.
+    // Accepting what is already accepted proves nothing and hides a broken real path.
+    let current = status_record
+        .entry()
+        .to_app_option::<super::mirrors::Status>()
+        .ok()
+        .flatten()
+        .map(|status| status.status_type);
+    assert_ne!(
+        current.as_deref(),
+        Some("accepted"),
+        "{entity} {entity_hash} is already accepted: the app offers no Accept here, so a test must not do it"
+    );
     let status_hash = status_record.signed_action.hashed.hash.clone();
 
     let _: Record = admin_conductor
@@ -268,6 +282,44 @@ pub async fn accept_entity(
                     "reason": null,
                     "suspended_until": null
                 }
+            }),
+        )
+        .await;
+}
+
+/// Suspend an entity indefinitely, as an admin does in the app: a plain status update,
+/// which is what the interface sends (`update_entity_status`), not the
+/// `suspend_entity_indefinitely` extern it never calls.
+pub async fn suspend_entity(
+    admin_conductor: &SweetConductor,
+    admin_cell: &SweetCell,
+    entity: &str,
+    entity_hash: ActionHash,
+    reason: &str,
+) {
+    let status_record: Option<Record> = admin_conductor
+        .call(
+            &admin_cell.zome("administration"),
+            "get_latest_status_record_for_entity",
+            serde_json::json!({ "entity": entity, "entity_original_action_hash": entity_hash }),
+        )
+        .await;
+    let status_hash = status_record
+        .unwrap_or_else(|| panic!("no status record for {entity}, so it cannot be suspended"))
+        .signed_action
+        .hashed
+        .hash
+        .clone();
+    let _: Record = admin_conductor
+        .call(
+            &admin_cell.zome("administration"),
+            "update_entity_status",
+            serde_json::json!({
+                "entity": entity,
+                "entity_original_action_hash": entity_hash,
+                "status_original_action_hash": status_hash,
+                "status_previous_action_hash": status_hash,
+                "new_status": { "status_type": "suspended indefinitely", "reason": reason, "suspended_until": null }
             }),
         )
         .await;

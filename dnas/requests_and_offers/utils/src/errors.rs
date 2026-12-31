@@ -113,6 +113,9 @@ pub enum OrganizationsError {
 
   #[error("an accepted coordinator role carries its grant")]
   CoordinatorRoleWithoutGrant,
+
+  #[error("This organisation is suspended or closed: its listings can only be removed until it is accepted again")]
+  ListingsPaused,
 }
 
 #[derive(Debug, Error)]
@@ -151,6 +154,9 @@ pub enum AdministrationError {
 
   #[error("An invitation from this grant would be too many invitations from the start of the network to count: invite from a grant nearer to it")]
   InvitationTooDeep,
+
+  #[error("An administrator leaves only by remove_administrator")]
+  AdminLeavesByRemoval,
 }
 
 #[derive(Debug, Error)]
@@ -160,6 +166,15 @@ pub enum StatusError {
 
   #[error("Invalid status change")]
   InvalidStatusChange,
+
+  #[error("This organisation is already closed")]
+  AlreadyClosed,
+  #[error("This would leave the network with no administrator")]
+  LeavesNoAdministrator,
+  #[error("This organisation is not approved yet, so there is nothing to close: withdraw the proposal instead")]
+  CloseNotApproved,
+  #[error("This organisation is suspended, so it cannot be closed until the suspension is lifted")]
+  CloseWhileSuspended,
 
   #[error("Duration in days not provided")]
   DurationInDaysNotProvided,
@@ -590,8 +605,11 @@ pub enum UserValidationError {
 
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 pub enum OrganizationValidationError {
-  #[error("Full legal name must not be empty")]
-  LegalNameEmpty,
+  #[error("An organisation needs a name")]
+  NameEmpty,
+
+  #[error("An organisation's name never changes")]
+  NameChanged,
 
   #[error("Organization logo must be a valid image")]
   LogoInvalid,
@@ -667,6 +685,15 @@ pub enum StatusValidationError {
 
   #[error("a status change is a role act: {0}")]
   ChangeIsRoleAct(String),
+
+  #[error("a status names the record it belongs to")]
+  EntityMissing,
+
+  #[error("a status keeps the record it belongs to")]
+  EntityChanged,
+
+  #[error("an entity's first status is written by the entity's author")]
+  PendingForAnothersEntity,
 
   #[error("An EntityStatus link points at a status record")]
   EntityStatusLinkTarget,
@@ -1249,6 +1276,9 @@ pub enum ListingValidationError {
 
   #[error("A listing may be linked only to the organisation its entry names")]
   LinkedToAnotherOrganisation,
+
+  #[error("A listing's creator changes it with no grant, or with their moderation grant: {0}")]
+  CreatorGrantNotModeration(String),
 }
 
 /// Every validation reason keeps the exact text it had when each zome built
@@ -1327,10 +1357,8 @@ mod validation_reason_tests {
       OrganizationValidationError::DeleteNotByCreator,
       "an organisation is deleted only by its creator",
     );
-    reads(
-      OrganizationValidationError::LegalNameEmpty,
-      "Full legal name must not be empty",
-    );
+    reads(OrganizationValidationError::NameEmpty, "An organisation needs a name");
+    reads(OrganizationValidationError::NameChanged, "An organisation's name never changes");
     reads(
       OrganizationValidationError::LogoInvalid,
       "Organization logo must be a valid image",
@@ -1347,6 +1375,12 @@ mod validation_reason_tests {
 
   #[test]
   fn status_reasons_keep_their_text() {
+    reads(StatusValidationError::EntityMissing, "a status names the record it belongs to");
+    reads(StatusValidationError::EntityChanged, "a status keeps the record it belongs to");
+    reads(
+      StatusValidationError::PendingForAnothersEntity,
+      "an entity's first status is written by the entity's author",
+    );
     reads(
       StatusValidationError::InvalidStatusType("bogus".into()),
       "Invalid status type: bogus",
@@ -1692,6 +1726,7 @@ mod validation_reason_tests {
       "You have already taken up that invitation: returning needs a new one",
     );
     reads(A::CoordinatorRoleNeedsOrganisation, "a coordinator role names its organisation");
+    reads(A::AdminLeavesByRemoval, "An administrator leaves only by remove_administrator");
     reads(
       A::AdminComesByInvitation,
       "An administrator accepts the role from an invitation: invite them instead",
@@ -1707,6 +1742,10 @@ mod validation_reason_tests {
     reads(
       OrganizationsError::CoordinatorRoleWithoutGrant,
       "an accepted coordinator role carries its grant",
+    );
+    reads(
+      OrganizationsError::ListingsPaused,
+      "This organisation is suspended or closed: its listings can only be removed until it is accepted again",
     );
   }
 
@@ -2240,6 +2279,10 @@ mod validation_reason_tests {
       "A listing a moderator removed is restored only by a moderator: a member grant does not cover it",
     );
     reads(L::LinkedToAnotherOrganisation, "A listing may be linked only to the organisation its entry names");
+    reads(
+      L::CreatorGrantNotModeration(why()),
+      "A listing's creator changes it with no grant, or with their moderation grant: a member grant does not cover it",
+    );
   }
 
   #[test]

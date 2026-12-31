@@ -40,6 +40,9 @@
     <MenuLink href={paths.adminMediumsOfExchange()} className="variant-filled-secondary">
       Mediums of Exchange
     </MenuLink>
+    <MenuLink href={paths.adminRetiredListings()} className="variant-filled-secondary">
+      Retired items
+    </MenuLink>
     <MenuLink href={paths.adminRequests()} className="variant-filled-secondary">Requests</MenuLink>
     <MenuLink href={paths.adminOffers()} className="variant-filled-secondary">Offers</MenuLink>
   </div>

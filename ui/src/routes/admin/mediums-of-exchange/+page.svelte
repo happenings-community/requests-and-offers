@@ -54,7 +54,7 @@
       component: { ref: ConfirmModal },
       meta: {
         id: 'retire-medium-of-exchange',
-        message: `Retire "${escapeHtml(mediumOfExchange.name)}" (${escapeHtml(mediumOfExchange.code)})? It leaves every list, and listings that name it keep it.`,
+        message: `Retire "${escapeHtml(mediumOfExchange.name)}" (${escapeHtml(mediumOfExchange.code)})? It leaves every list, and listings that name it keep it but take no new proposals, and are listed under Retired items.`,
         confirmLabel: 'Retire',
         cancelLabel: 'Cancel'
       } as ConfirmModalMeta,

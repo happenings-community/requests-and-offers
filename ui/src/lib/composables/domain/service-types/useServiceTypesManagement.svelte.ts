@@ -198,7 +198,7 @@ export function useServiceTypesManagement(): UseServiceTypesManagement {
       E.tryPromise({
         try: () =>
           modal.confirm(
-            'Retire this service type?<br/>It leaves every list, and listings that name it keep it.',
+            'Retire this service type?<br/>It leaves every list, and listings that name it keep it but take no new proposals, and are listed under Retired items.',
             { confirmLabel: 'Retire', cancelLabel: 'Cancel' }
           ),
         catch: (error) =>

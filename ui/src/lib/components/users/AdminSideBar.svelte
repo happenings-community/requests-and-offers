@@ -20,6 +20,7 @@
       <MenuLink href={paths.adminOffers()}>Offers</MenuLink>
       <MenuLink href={paths.adminServiceTypes()}>Service Types</MenuLink>
       <MenuLink href={paths.adminMediumsOfExchange()}>Mediums of Exchange</MenuLink>
+      <MenuLink href={paths.adminRetiredListings()}>Retired items</MenuLink>
     </NavGroup>
 
     <NavGroup title="Users & Groups">

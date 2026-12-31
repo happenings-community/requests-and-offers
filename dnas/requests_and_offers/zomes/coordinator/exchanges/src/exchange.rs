@@ -9,7 +9,7 @@ use utils::{
 
 use crate::external_calls::{
   check_if_entity_is_accepted, get_agent_user, get_latest_medium_of_exchange_record, get_latest_offer_record,
-  get_latest_request_record, get_user_active_offers,
+  get_latest_request_record, get_user_active_offers, is_medium_of_exchange_approved, is_service_type_approved,
 };
 
 // ---------------------------------------------------------------------------
@@ -257,6 +257,28 @@ fn terms_moved(agreement: &Agreement) -> ExternResult<Option<ExchangeError>> {
     }
   }
   Ok(None)
+}
+
+/// A proposal or counter is new business, which a retired catalogue item takes no more
+/// of (Sam, 31 December): the listing's service type, and the medium it is settled in,
+/// must still be approved. Open exchanges finish as they are.
+fn refuse_if_retired(listing: &ActionHash, listing_type: &ListingType, medium: &ActionHash) -> ExternResult<()> {
+  let latest = match listing_type {
+    ListingType::Offer => get_latest_offer_record(listing.clone())?,
+    ListingType::Request => get_latest_request_record(listing.clone())?,
+  };
+  let service_type = latest
+    .and_then(|record| record.entry().to_app_option::<utils::listings::ListingServiceType>().ok().flatten())
+    .and_then(|named| named.service_type_hash);
+  if let Some(service_type) = service_type {
+    if !is_service_type_approved(service_type)? {
+      return Err(ExchangeError::ServiceTypeRetired.into());
+    }
+  }
+  if !is_medium_of_exchange_approved(medium.clone())? {
+    return Err(ExchangeError::MediumRetired.into());
+  }
+  Ok(())
 }
 
 fn refuse_if_return_gone(offer: &Option<ActionHash>) -> ExternResult<()> {
@@ -607,6 +629,7 @@ pub fn create_agreement(input: CreateAgreementInput) -> ExternResult<Record> {
   };
 
   let medium_hash = root(input.medium_hash)?;
+  refuse_if_retired(&listing, &input.listing_type, &medium_hash)?;
   // The label names the revision whose name it shows: the latest, as the page reads
   // it. A label that is not the latest name was read before a rename.
   let latest_medium = get_latest_medium_of_exchange_record(medium_hash.clone())?;
@@ -692,6 +715,7 @@ pub fn counter_agreement(input: CounterAgreementInput) -> ExternResult<Record> {
   refuse_if_return_gone(&countered.reciprocal_offer)?;
   // A counter keeps the proposal's terms, so it cannot go ahead on terms that moved.
   refuse_if_terms_moved(&countered)?;
+  refuse_if_retired(&countered.listing, &countered.listing_type, &countered.medium_hash)?;
   if !links_from(countered_hash.clone(), LinkTypes::AgreementResponses)?.is_empty() {
     return Err(CommonError::InvalidData("this proposal already has a response".to_string()).into());
   }

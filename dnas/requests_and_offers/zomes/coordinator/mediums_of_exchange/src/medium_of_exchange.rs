@@ -582,6 +582,14 @@ pub fn get_medium_of_exchange_for_entity(
 /// Create a bidirectional link between a medium of exchange and a request or offer
 #[hdk_extern]
 pub fn link_to_medium_of_exchange(input: MediumOfExchangeLinkInput) -> ExternResult<()> {
+  link_medium_of_exchange(input, true)
+}
+
+/// Writes the two links between a medium of exchange and a request or offer. With
+/// `check_approval`, only an approved medium is linked; an edit relinking a medium its
+/// listing already names skips that, so a listing naming a retired medium can still be
+/// edited (#687 review, point 2).
+fn link_medium_of_exchange(input: MediumOfExchangeLinkInput, check_approval: bool) -> ExternResult<()> {
   // Canonicalise at receipt: links must anchor at the chain root regardless
   // of which revision hash the caller holds.
   let mut input = input;
@@ -600,7 +608,7 @@ pub fn link_to_medium_of_exchange(input: MediumOfExchangeLinkInput) -> ExternRes
   };
 
   // Check if the medium of exchange is approved
-  let is_approved = is_medium_of_exchange_approved(input.medium_of_exchange_hash.0.clone())?;
+  let is_approved = !check_approval || is_medium_of_exchange_approved(input.medium_of_exchange_hash.0.clone())?;
   if !is_approved {
     return Err(
       CommonError::InvalidData(
@@ -733,14 +741,32 @@ pub fn update_medium_of_exchange_links(
     }
   }
 
+  // What the listing's original already names is kept whatever its state now: a
+  // retired medium stays on a listing being edited. Only a new one must be approved.
+  let named_by_original: Vec<ActionHash> = get_links(
+    LinkQuery::new(
+      resolve_chain_root(input.action_hash.0.clone()),
+      entity_to_medium_link_type
+        .try_into_filter()
+        .map_err(|e| wasm_error!(WasmErrorInner::Guest(e.to_string())))?,
+    ),
+    GetStrategy::Network,
+  )?
+  .into_iter()
+  .filter_map(|link| link.target.into_action_hash())
+  .collect();
+
   // Add new links
   for new_hash in &input.new_medium_of_exchange_hashes {
     if !existing_medium_of_exchange_hashes.contains(new_hash) {
-      link_to_medium_of_exchange(MediumOfExchangeLinkInput {
-        medium_of_exchange_hash: OriginalActionHash(new_hash.clone()),
-        action_hash: input.action_hash.clone(),
-        entity: input.entity.clone(),
-      })?;
+      link_medium_of_exchange(
+        MediumOfExchangeLinkInput {
+          medium_of_exchange_hash: OriginalActionHash(new_hash.clone()),
+          action_hash: input.action_hash.clone(),
+          entity: input.entity.clone(),
+        },
+        !named_by_original.contains(new_hash),
+      )?;
     }
   }
 
@@ -772,6 +798,13 @@ pub fn get_mediums_of_exchange_for_entity(
     .collect();
 
   Ok(medium_of_exchange_hashes)
+}
+
+/// The state of a medium of exchange: pending, approved, rejected or retired. The listing
+/// page reads it to tell a listing's author that a medium they name was retired.
+#[hdk_extern]
+pub fn get_medium_of_exchange_status(medium_of_exchange_hash: ActionHash) -> ExternResult<String> {
+  Ok(current_state(&resolve_chain_root(medium_of_exchange_hash))?.as_str().to_string())
 }
 
 /// Delete all medium of exchange links for a request or offer (used when deleting the entity)
@@ -833,4 +866,57 @@ fn without_removed(records: Vec<Record>, zome: &str) -> ExternResult<Vec<Record>
   }
   // And one of an organisation that is not accepted, as every public list does.
   Ok(utils::listing_authority::keep_public(kept))
+}
+
+/// Each retired medium of exchange, when it was retired, and the active listings that still name
+/// it (#687 review, point 2): what administrators and stewards review after a retirement.
+/// Their authors are told on the listing; after `RETIREMENT_GRACE_DAYS` the listing may be
+/// removed. Every medium of exchange ever approved keeps its index link, so the retired ones are
+/// found among them. A listing whose state cannot be read is left out, as the lists do.
+#[hdk_extern]
+pub fn get_listings_naming_retired_mediums_of_exchange(_: ()) -> ExternResult<Vec<utils::listings::RetiredItemListings>> {
+  let filter = |link_type: LinkTypes| {
+    link_type
+      .try_into_filter()
+      .map_err(|e| wasm_error!(WasmErrorInner::Guest(e.to_string())))
+  };
+  let mut seen: Vec<ActionHash> = Vec::new();
+  let mut retired = Vec::new();
+  let approved = get_links(
+    LinkQuery::new(get_status_path_hash(APPROVED_MEDIUMS_OF_EXCHANGE_PATH)?, filter(LinkTypes::AllMediumsOfExchange)?),
+    GetStrategy::Network,
+  )?;
+  for link in approved {
+    let Some(item) = link.target.into_action_hash() else { continue };
+    if seen.contains(&item) {
+      continue;
+    }
+    seen.push(item.clone());
+    let decisions = get_links(LinkQuery::new(item.clone(), filter(LinkTypes::MediumOfExchangeStatusUpdates)?), GetStrategy::Network)?;
+    let Some((CatalogueState::Retired, retired_at)) = utils::links::latest_catalogue_decision_at(&decisions) else {
+      continue;
+    };
+    let mut listings = |link_type: LinkTypes, zome: &str| -> ExternResult<Vec<ActionHash>> {
+      let mut roots: Vec<ActionHash> = Vec::new();
+      for link in get_links(LinkQuery::new(item.clone(), filter(link_type)?), GetStrategy::Network)? {
+        let Some(hash) = link.target.into_action_hash() else { continue };
+        let root = resolve_chain_root(hash);
+        if roots.contains(&root) {
+          continue;
+        }
+        match utils::listing_authority::listing_is_active(zome, root.clone()) {
+          Ok(true) => roots.push(root),
+          Ok(false) => {}
+          Err(e) => warn!("leaving out a listing in {zome} whose state could not be read ({root}): {e:?}"),
+        }
+      }
+      Ok(roots)
+    };
+    let offers = listings(LinkTypes::MediumOfExchangeToOffer, "offers")?;
+    let requests = listings(LinkTypes::MediumOfExchangeToRequest, "requests")?;
+    if !offers.is_empty() || !requests.is_empty() {
+      retired.push(utils::listings::RetiredItemListings { item, retired_at, offers, requests });
+    }
+  }
+  Ok(retired)
 }

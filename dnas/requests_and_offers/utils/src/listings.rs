@@ -320,6 +320,21 @@ pub struct MediumName {
   pub name: String,
 }
 
+/// How long the authors of listings that name a retired service type or medium are given
+/// to act before an administrator or steward may be expected to remove the listings
+/// (Sam, 31 December). Shown to both; an administrator may remove one earlier, with a reason.
+pub const RETIREMENT_GRACE_DAYS: i64 = 14;
+
+/// A retired service type or medium of exchange, when it was retired, and the active
+/// listings that still name it, by their originals (#687 review, point 2).
+#[derive(Serialize, Deserialize, Debug, Clone, SerializedBytes)]
+pub struct RetiredItemListings {
+  pub item: ActionHash,
+  pub retired_at: Timestamp,
+  pub offers: Vec<ActionHash>,
+  pub requests: Vec<ActionHash>,
+}
+
 /// The title of an offer, which a service return names.
 #[derive(Serialize, Deserialize, Debug, Clone, Default, SerializedBytes)]
 pub struct OfferTitle {

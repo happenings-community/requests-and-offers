@@ -158,6 +158,19 @@ pub fn latest_catalogue_decision(links: &[Link]) -> Option<(CatalogueState, Acti
     .map(|(_, decision)| decision)
 }
 
+/// When the latest decision among a catalogue item's status-update links was written, and
+/// what it was: the moment an item was retired, for the review of listings that name it.
+pub fn latest_catalogue_decision_at(links: &[Link]) -> Option<(CatalogueState, Timestamp)> {
+  links
+    .iter()
+    .filter_map(|link| {
+      let state = catalogue_state_from_tag(&link.tag).ok()?;
+      Some(((link.timestamp, link.create_link_hash.clone()), state))
+    })
+    .max_by(|(a, _), (b, _)| a.cmp(b))
+    .map(|((at, _), state)| (state, at))
+}
+
 /// What one end of a link must be.
 #[derive(Debug, Clone, Copy)]
 pub enum End {

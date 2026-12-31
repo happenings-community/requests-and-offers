@@ -203,6 +203,10 @@ pub enum ExchangeError {
   ListingRevised,
   #[error("The offer named as the return has changed since this proposal was made: propose again on its new terms")]
   ReturnOfferRevised,
+  #[error("This listing's service type has been retired, so it takes no new proposals")]
+  ServiceTypeRetired,
+  #[error("This medium of exchange has been retired: choose another the listing names")]
+  MediumRetired,
 }
 
 impl From<ExchangeError> for WasmError {
@@ -1569,6 +1573,8 @@ mod validation_reason_tests {
     reads(ExchangeError::ReturnOfferChanged, "The offer you named as the return has changed since the page loaded: reload and propose again");
     reads(ExchangeError::ListingRevised, "The listing has changed since this proposal was made: both of you need to agree its new terms, so propose again");
     reads(ExchangeError::ReturnOfferRevised, "The offer named as the return has changed since this proposal was made: propose again on its new terms");
+    reads(ExchangeError::ServiceTypeRetired, "This listing's service type has been retired, so it takes no new proposals");
+    reads(ExchangeError::MediumRetired, "This medium of exchange has been retired: choose another the listing names");
     reads(E::MediumRevisionOfOtherMedium, "an agreement's medium revision is a revision of its medium of exchange");
     reads(E::MediumLabelMismatch, "an agreement's medium label is the name of the medium revision it names");
     reads(E::ReturnOfferRevisionOfOtherOffer, "a service return's offer revision is a revision of its offer");

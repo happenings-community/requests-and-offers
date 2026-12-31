@@ -32,6 +32,16 @@ pub fn get_latest_medium_of_exchange_record(medium: ActionHash) -> ExternResult<
   external_local_call("get_latest_medium_of_exchange_record", "mediums_of_exchange", medium)
 }
 
+/// Whether a service type is approved now: not pending, rejected or retired.
+pub fn is_service_type_approved(service_type: ActionHash) -> ExternResult<bool> {
+  external_local_call("is_service_type_approved", "service_types", service_type)
+}
+
+/// Whether a medium of exchange is approved now: not pending, rejected or retired.
+pub fn is_medium_of_exchange_approved(medium: ActionHash) -> ExternResult<bool> {
+  external_local_call("is_medium_of_exchange_approved", "mediums_of_exchange", medium)
+}
+
 /// A user's active offers, each at its latest revision.
 pub fn get_user_active_offers(user: ActionHash) -> ExternResult<Vec<Record>> {
   external_local_call("get_user_active_offers", "offers", user)

@@ -550,6 +550,14 @@ pub fn get_service_type_for_entity(
 /// Create a bidirectional link between a service type and a request, offer, or user
 #[hdk_extern]
 pub fn link_to_service_type(input: ServiceTypeLinkInput) -> ExternResult<()> {
+  link_service_type(input, true)
+}
+
+/// Writes the two links between a service type and a request, offer or user. With
+/// `check_approval`, a listing may name only an approved one; an edit relinking the
+/// service type its listing already names skips that, so a listing whose service type
+/// was retired can still be edited (#687 review, point 2).
+fn link_service_type(input: ServiceTypeLinkInput, check_approval: bool) -> ExternResult<()> {
   // Canonicalise at receipt: links must anchor at the chain root regardless
   // of which revision hash the caller holds.
   let mut input = input;
@@ -568,7 +576,7 @@ pub fn link_to_service_type(input: ServiceTypeLinkInput) -> ExternResult<()> {
   };
 
   // For requests and offers, check if the service type is approved
-  if input.entity == "request" || input.entity == "offer" {
+  if check_approval && (input.entity == "request" || input.entity == "offer") {
     let is_approved = is_service_type_approved(input.service_type_hash.0.clone())?;
     if !is_approved {
       return Err(
@@ -702,14 +710,36 @@ pub fn update_service_type_links(input: UpdateServiceTypeLinksInput) -> ExternRe
     }
   }
 
+  // What the listing's original already names is kept whatever its state now: a
+  // retired service type stays on a listing being edited. Only a new one must be approved.
+  let named_by_original = if input.entity == "user" {
+    Vec::new()
+  } else {
+    get_links(
+      LinkQuery::new(
+        resolve_chain_root(input.action_hash.0.clone()),
+        entity_to_service_link_type
+          .try_into_filter()
+          .map_err(|e| wasm_error!(WasmErrorInner::Guest(e.to_string())))?,
+      ),
+      GetStrategy::Network,
+    )?
+    .into_iter()
+    .filter_map(|link| link.target.into_action_hash())
+    .collect::<Vec<_>>()
+  };
+
   // Add new links
   for new_hash in &input.new_service_type_hashes {
     if !existing_service_type_hashes.contains(new_hash) {
-      link_to_service_type(ServiceTypeLinkInput {
-        service_type_hash: OriginalActionHash(new_hash.clone()),
-        action_hash: input.action_hash.clone(),
-        entity: input.entity.clone(),
-      })?;
+      link_service_type(
+        ServiceTypeLinkInput {
+          service_type_hash: OriginalActionHash(new_hash.clone()),
+          action_hash: input.action_hash.clone(),
+          entity: input.entity.clone(),
+        },
+        !named_by_original.contains(new_hash),
+      )?;
     }
   }
 
@@ -779,4 +809,57 @@ fn without_removed(records: Vec<Record>, zome: &str) -> ExternResult<Vec<Record>
   }
   // And one of an organisation that is not accepted, as every public list does.
   Ok(utils::listing_authority::keep_public(kept))
+}
+
+/// Each retired service type, when it was retired, and the active listings that still name
+/// it (#687 review, point 2): what administrators and stewards review after a retirement.
+/// Their authors are told on the listing; after `RETIREMENT_GRACE_DAYS` the listing may be
+/// removed. Every service type ever approved keeps its index link, so the retired ones are
+/// found among them. A listing whose state cannot be read is left out, as the lists do.
+#[hdk_extern]
+pub fn get_listings_naming_retired_service_types(_: ()) -> ExternResult<Vec<utils::listings::RetiredItemListings>> {
+  let filter = |link_type: LinkTypes| {
+    link_type
+      .try_into_filter()
+      .map_err(|e| wasm_error!(WasmErrorInner::Guest(e.to_string())))
+  };
+  let mut seen: Vec<ActionHash> = Vec::new();
+  let mut retired = Vec::new();
+  let approved = get_links(
+    LinkQuery::new(get_status_path_hash(APPROVED_SERVICE_TYPES_PATH)?, filter(LinkTypes::AllServiceTypes)?),
+    GetStrategy::Network,
+  )?;
+  for link in approved {
+    let Some(item) = link.target.into_action_hash() else { continue };
+    if seen.contains(&item) {
+      continue;
+    }
+    seen.push(item.clone());
+    let decisions = get_links(LinkQuery::new(item.clone(), filter(LinkTypes::ServiceTypeStatusUpdates)?), GetStrategy::Network)?;
+    let Some((CatalogueState::Retired, retired_at)) = utils::links::latest_catalogue_decision_at(&decisions) else {
+      continue;
+    };
+    let mut listings = |link_type: LinkTypes, zome: &str| -> ExternResult<Vec<ActionHash>> {
+      let mut roots: Vec<ActionHash> = Vec::new();
+      for link in get_links(LinkQuery::new(item.clone(), filter(link_type)?), GetStrategy::Network)? {
+        let Some(hash) = link.target.into_action_hash() else { continue };
+        let root = resolve_chain_root(hash);
+        if roots.contains(&root) {
+          continue;
+        }
+        match utils::listing_authority::listing_is_active(zome, root.clone()) {
+          Ok(true) => roots.push(root),
+          Ok(false) => {}
+          Err(e) => warn!("leaving out a listing in {zome} whose state could not be read ({root}): {e:?}"),
+        }
+      }
+      Ok(roots)
+    };
+    let offers = listings(LinkTypes::ServiceTypeToOffer, "offers")?;
+    let requests = listings(LinkTypes::ServiceTypeToRequest, "requests")?;
+    if !offers.is_empty() || !requests.is_empty() {
+      retired.push(utils::listings::RetiredItemListings { item, retired_at, offers, requests });
+    }
+  }
+  Ok(retired)
 }

@@ -896,7 +896,7 @@ pub fn get_listings_naming_retired_mediums_of_exchange(_: ()) -> ExternResult<Ve
     let Some((CatalogueState::Retired, retired_at)) = utils::links::latest_catalogue_decision_at(&decisions) else {
       continue;
     };
-    let mut listings = |link_type: LinkTypes, zome: &str| -> ExternResult<Vec<ActionHash>> {
+    let listings = |link_type: LinkTypes, zome: &str| -> ExternResult<Vec<ActionHash>> {
       let mut roots: Vec<ActionHash> = Vec::new();
       for link in get_links(LinkQuery::new(item.clone(), filter(link_type)?), GetStrategy::Network)? {
         let Some(hash) = link.target.into_action_hash() else { continue };

@@ -429,6 +429,17 @@ pub fn holds_strict(
   Ok(covering(live_grants_of(agent)?, ability, scope))
 }
 
+/// As [`holds_strict`], leaving out any grant whose record can't be fetched. For
+/// listing who holds a role (the administrator roster), read on any node: one grant
+/// out of reach must not fail the whole list.
+pub fn holds_unrevoked(
+  agent: &AgentPubKey,
+  ability: &Ability,
+  scope: &Option<ActionHash>,
+) -> ExternResult<Option<ActionHash>> {
+  Ok(covering(held_grants_of(agent)?, ability, scope))
+}
+
 /// The first of these grants that covers an ability in a scope.
 fn covering(
   grants: Vec<(ActionHash, RoleGrant)>,

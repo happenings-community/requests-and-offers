@@ -8,7 +8,7 @@ use utils::{
 
 use crate::external_calls::get_user_agents;
 use crate::grants::{
-  authority_for, can_local, holds_strict, refuse_to_leave_no_administrator, require,
+  authority_for, can_local, holds_strict, holds_unrevoked, refuse_to_leave_no_administrator, require,
   revoke_all, write_grant,
 };
 
@@ -153,7 +153,7 @@ fn names_an_administrator(link: &Link) -> ExternResult<bool> {
     return Ok(false);
   };
   for agent in get_user_agents(user)? {
-    if holds_strict(&agent, &Ability::Administer, &None)?.is_some() {
+    if holds_unrevoked(&agent, &Ability::Administer, &None)?.is_some() {
       return Ok(true);
     }
   }

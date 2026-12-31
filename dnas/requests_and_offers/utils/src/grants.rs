@@ -611,6 +611,47 @@ pub fn author_counted_at(grant: &ActionHash, author: &AgentPubKey, at: Timestamp
   )
 }
 
+/// The one field a catalogue reader needs of a revision: the grant it carries.
+#[derive(Serialize, Deserialize, Debug, Clone, SerializedBytes)]
+pub struct GrantOnly {
+  #[serde(default)]
+  pub grant: Option<ActionHash>,
+}
+
+/// The revision readers take as a catalogue item's latest (a service type, a medium of
+/// exchange): of the revisions its update links point at, the newest by when it was
+/// written whose author counted, on the grant it carries, just before writing it
+/// (ruling 61); else the original. Validation lets an update link point only at a
+/// revision of the same item, written by that revision's author, and a revision needs
+/// an admin grant; it cannot see whether the grant still counted, so a revision written
+/// by an administrator since removed or suspended is passed over here. A revision whose
+/// grant has not arrived on this node yet does not count either, so until it does the
+/// reader shows the revision before it (or the original).
+pub fn latest_counted_revision(original: ActionHash, links: Vec<Link>) -> ExternResult<ActionHash> {
+  let mut seen = std::collections::HashSet::new();
+  let mut revisions = Vec::new();
+  for link in links {
+    let Some(hash) = link.target.into_action_hash() else { continue };
+    if !seen.insert(hash.clone()) {
+      continue;
+    }
+    let Some(record) = get(hash.clone(), GetOptions::default())? else { continue };
+    if matches!(record.action().data, ActionData::Update(_)) {
+      revisions.push((record.action().timestamp(), hash, record));
+    }
+  }
+  revisions.sort_by_key(|(at, _, _)| std::cmp::Reverse(*at));
+  for (at, hash, record) in revisions {
+    let carried: Option<GrantOnly> = record.entry().to_app_option().ok().flatten();
+    let Some(grant) = carried.and_then(|carried| carried.grant) else { continue };
+    let just_before = Timestamp::from_micros(at.as_micros().saturating_sub(1));
+    if author_counted_at(&grant, record.action().author(), just_before)? {
+      return Ok(hash);
+    }
+  }
+  Ok(original)
+}
+
 /// As [`author_counted_at`], for a removal of an organisation's listing: the
 /// grant's organisation need not have been accepted then, its holder must.
 pub fn author_counted_for_removal_at(grant: &ActionHash, author: &AgentPubKey, at: Timestamp) -> ExternResult<bool> {

@@ -271,8 +271,8 @@ pub fn get_latest_medium_of_exchange_record(
   get(latest_action_hash, GetOptions::default())
 }
 
-/// The hash of the latest revision of a medium of exchange: the newest `MediumOfExchangeUpdates` target, or the
-/// original hash when it was never updated.
+/// The hash of the latest revision of a medium of exchange that counts
+/// (`utils::grants::latest_counted_revision`), or the original hash.
 fn latest_medium_of_exchange_action_hash(
   original_action_hash: ActionHash,
 ) -> ExternResult<ActionHash> {
@@ -283,19 +283,8 @@ fn latest_medium_of_exchange_action_hash(
     LinkQuery::new(original_action_hash.clone(), link_type_filter),
     GetStrategy::Network,
   )?;
-  let latest_link = links
-    .into_iter()
-    .max_by(|link_a, link_b| link_a.timestamp.cmp(&link_b.timestamp));
-  Ok(match latest_link {
-    Some(link) => link
-      .target
-      .clone()
-      .into_action_hash()
-      .ok_or(CommonError::ActionHashNotFound(
-        "medium_of_exchange".to_string(),
-      ))?,
-    None => original_action_hash,
-  })
+  // The newest revision that counts, not the newest link (`latest_counted_revision`).
+  utils::grants::latest_counted_revision(original_action_hash, links)
 }
 
 /// Resolve each link target to its latest revision, then fetch them all in one batched

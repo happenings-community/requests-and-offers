@@ -155,7 +155,13 @@ pub fn validate_create_link(
     LinkTypes::ServiceTypeToRequest => listing_link(link_type, author, base, target, tag, target, base, REQUESTS_INTEGRITY_ZOME),
     LinkTypes::OfferToServiceType => listing_link(link_type, author, base, target, tag, base, target, OFFERS_INTEGRITY_ZOME),
     LinkTypes::ServiceTypeToOffer => listing_link(link_type, author, base, target, tag, target, base, OFFERS_INTEGRITY_ZOME),
-    other => check_create(&spec(other), author, base, target, tag),
+    // The update chain: the revision's author links it, and it must be a revision of
+    // this very item (`check_update_link`). Without the second, a member could create an
+    // item of their own and link it as the latest revision of an approved one.
+    LinkTypes::ServiceTypeUpdates => match check_create(&spec(link_type), author, base, target, tag)? {
+      ValidateCallbackResult::Valid => utils::listing_authority::check_update_link(base, target, "ServiceTypeUpdates", "a service type"),
+      other => Ok(other),
+    },
   }
 }
 

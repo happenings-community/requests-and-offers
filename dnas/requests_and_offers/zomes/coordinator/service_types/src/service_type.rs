@@ -198,17 +198,8 @@ fn latest_service_type_record(original_action_hash: ActionHash) -> ExternResult<
     LinkQuery::new(original_action_hash.clone(), link_type_filter),
     GetStrategy::Network,
   )?;
-  let latest_link = links
-    .into_iter()
-    .max_by(|link_a, link_b| link_a.timestamp.cmp(&link_b.timestamp));
-  let latest_action_hash = match latest_link {
-    Some(link) => link
-      .target
-      .clone()
-      .into_action_hash()
-      .ok_or(CommonError::ActionHashNotFound("service_type".to_string()))?,
-    None => original_action_hash.clone(),
-  };
+  // The newest revision that counts, not the newest link (`latest_counted_revision`).
+  let latest_action_hash = utils::grants::latest_counted_revision(original_action_hash, links)?;
   get(latest_action_hash, GetOptions::default())
 }
 
@@ -319,8 +310,12 @@ fn get_service_types_by_status(status_path: &str) -> ExternResult<Vec<Record>> {
       if !seen.insert(target_hash.clone()) || current_state(&target_hash)? != wanted {
         continue;
       }
-      if let Some(record) = latest_service_type_record(target_hash.clone())? {
-        records.push(record);
+      // One whose latest revision can't be read here is left out, rather than failing
+      // the list, as the mediums list does.
+      match latest_service_type_record(target_hash.clone()) {
+        Ok(Some(record)) => records.push(record),
+        Ok(None) => {}
+        Err(error) => warn!("service type {target_hash} left out of the list: {error:?}"),
       }
     }
   }

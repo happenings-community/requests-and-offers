@@ -281,11 +281,35 @@ pub fn check_if_agent_is_organization_coordinator(organization_original_action_h
 - Verifies if current agent is coordinator
 - Returns boolean status
 
+##### `am_i_member_of`
+
+```rust
+pub fn am_i_member_of(organization: ActionHash) -> ExternResult<bool>
+```
+
+- Whether the caller is a member of the organisation. The administration zome asks it to leave a membership invitation out of `get_my_invitations` once its invitee is already a member.
+
+##### `get_my_device`
+
+```rust
+pub fn get_my_device(_: ()) -> ExternResult<MyDevice>
+```
+
+- The caller's User record and the `UserAgents` link that proves this device is theirs: what an acceptance of an invitation, and a leaving, carry as proof.
+
+##### `membership_ended_between`
+
+```rust
+pub fn membership_ended_between(input: MembershipEndedInput) -> ExternResult<bool>
+```
+
+- Whether a member's membership of an organisation was ended, by a removal or by leaving, after `since` and at or before `until`. The administration zome reads it so that an invitation written before its invitee was removed is spent with the removal: they return only by a new invitation.
+
 ### Roles and grants
 
 A coordinator is whoever holds a live `org_coordinator` grant scoped to the organisation (see [administration](administration.md), "The chain of grants"). The `OrganizationCoordinators` link is the listing the interface reads; permission is the grant.
 
-**The abilities** (stewarding step 1). The coordinator grant covers six abilities, each scoped to the organisation: ManageOrganisation (profile, contact person), AddMembers, RemoveMembers, PostForOrganisation and ManageListings (enforced on listings from stewarding step 3), and Dissolve, which only the organisation's own coordinators hold: it marks the coordinator role, and is the ability to close the organisation (`close_organization`; no one deletes an approved organisation). Stewards (where the stewarding module is on) and administrators hold the first five for every organisation. Giving the role is `Grant(OrgCoordinator)`.
+**The abilities** (stewarding step 1). The coordinator grant covers six abilities, each scoped to the organisation: ManageOrganisation (profile, contact person), AddMembers, RemoveMembers, PostForOrganisation and ManageListings (enforced on listings from stewarding step 3), and Dissolve, which only the organisation's own coordinators hold: it marks the coordinator role, and is the ability to close the organisation (`close_organization`; no one deletes an approved organisation). Stewards (where the stewarding module is on) and administrators hold the first five for every organisation, and ModerateListings besides, a network ability no coordinator holds: removing or restoring any listing with a reason (stewarding step 3). Giving the role is `Grant(OrgCoordinator)`.
 
 **How the role is given.** The first coordinator is the creator, and the grant is issued by the administrator or steward who approves the organisation, on the first approval only. After that a coordinator, a steward or an administrator invites someone with `invite_coordinator_to_organization`, and they take it up themselves. The creator's powers over a proposal end at its first approval for good.
 

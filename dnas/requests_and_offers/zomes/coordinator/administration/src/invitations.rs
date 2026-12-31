@@ -405,10 +405,7 @@ fn grant_counted_as(grant_hash: &ActionHash, at: Timestamp, depth: usize, while_
   if !standing {
     return Ok(false);
   }
-  // Consent is judged when the grant was written, but never later than `at`: the
-  // grant's timestamp is its author's to write, and a reader judging a status at `at`
-  // must ask only about earlier moments, or the walk could come back to itself.
-  consented(&grant, record.action().timestamp().min(at), depth)
+  consented(&grant, record.action().timestamp(), depth)
 }
 
 /// Whether a grant counted at `at`: not revoked by then, its holder and organisation
@@ -438,9 +435,6 @@ fn consented(grant: &RoleGrant, written: Timestamp, depth: usize) -> ExternResul
       let Some((invitation, invited_at)) = open_at_with_time(invitation, written)? else {
         return Ok(false);
       };
-      // Never later than the moment being judged: an invitation's timestamp is its
-      // author's to write, and could be set after the acceptance.
-      let invited_at = invited_at.min(written);
       // Spent by a removal between the invitation and its acceptance.
       if ended_since_invited(&invitation, invited_at, written)? {
         return Ok(false);
@@ -497,11 +491,7 @@ pub fn grant_stood_when_linked(input: GrantAtInput) -> ExternResult<bool> {
   if revocations.iter().any(|link| link.timestamp <= input.at) {
     return Ok(false);
   }
-  // Consent strictly before the link: a removal or link may share its timestamp with
-  // the grant it cites (one chain allows equal timestamps), and the consent walk can
-  // come back here through `ended_since_invited`; strictly earlier each time, it ends.
-  let before = Timestamp::from_micros(input.at.as_micros().saturating_sub(1));
-  accepted_in_time(&input.grant, &grant, Some(before))
+  accepted_in_time(&input.grant, &grant)
 }
 
 /// For the grant readers: whether a grant counts as consented to (ruling 46).
@@ -515,18 +505,14 @@ pub fn grant_stood_when_linked(input: GrantAtInput) -> ExternResult<bool> {
 ///   (with a modified client: no call does it) confers nothing.
 /// - Every other grant passes: the progenitor's root, and member grants issued on
 ///   acceptance.
-///
-/// `ceiling`, when given, is the moment the caller is judging: consent is never asked
-/// about a later one, whatever the grant's own timestamp says.
-pub fn accepted_in_time(grant_hash: &ActionHash, grant: &RoleGrant, ceiling: Option<Timestamp>) -> ExternResult<bool> {
+pub fn accepted_in_time(grant_hash: &ActionHash, grant: &RoleGrant) -> ExternResult<bool> {
   if let Authority::Grant(_) | Authority::Progenitor { .. } = &grant.authority {
     return consented(grant, Timestamp::from_micros(0), 0);
   }
   let Some(record) = get(grant_hash.clone(), GetOptions::default())? else {
     return Ok(false);
   };
-  let written = record.action().timestamp();
-  consented(grant, ceiling.map_or(written, |ceiling| written.min(ceiling)), 0)
+  consented(grant, record.action().timestamp(), 0)
 }
 
 /// Whether a coordinator grant's holder is a device of the person who created the

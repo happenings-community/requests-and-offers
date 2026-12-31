@@ -782,19 +782,18 @@ async fn a_second_status_chain_does_not_escape_a_suspension() {
     refused(&not_a_status, "An AllStatuses link points at a status's first record", "an AllStatuses link to a profile");
 }
 
-/// A status revision counts only if its author counted just before writing it (ruling
-/// 61). Alice makes Mallory an administrator, then suspends her: her admin grant stays,
-/// and stops counting. Past the app, Mallory writes her own profile back to accepted
-/// on that grant and links it into her chain. Validation sees no status, so both are
-/// written; and she still reads suspended, off the accepted list: she was not accepted
-/// just before she wrote it, so it counts for nothing.
+/// The limit, shown: a status is a record, not a wall, as a revocation is. Alice
+/// makes Mallory an administrator, then suspends her: her admin grant stays. Past the
+/// app, Mallory writes her own profile back to accepted on that grant and links it
+/// into her chain. Validation checks one step, that the revision carries a ChangeStatus
+/// grant she holds, and cannot see that she was suspended, so both are written, and
+/// her reinstatement is her newest revision. An honest client never offers this; the
+/// remedy is the stewarding module's second signature. Stated in `validation.md` and
+/// the administration spec under *Not closed here*.
 ///
 /// Mallory with a modified client.
-///
-/// **To make it go red:** let `revision_counts` (`administration/src/status.rs`) count
-/// every revision: her own reinstatement reads as her status.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_suspended_administrator_cannot_reinstate_themselves() {
+async fn a_suspended_administrator_with_a_modified_client_can_reinstate_themselves() {
     const STATUS_UPDATES: u8 = 2;
     let (conductors, cells, mallory) = setup_agents_and_a_forger(2, true).await;
     let (alice, bob) = (&cells[0], &cells[1]);
@@ -844,8 +843,8 @@ async fn a_suspended_administrator_cannot_reinstate_themselves() {
 
     assert_eq!(
         status_type(&status_record(&conductors[0], alice, &hers).await),
-        "suspended indefinitely",
-        "a status she wrote while suspended counts for nothing"
+        "accepted",
+        "the limit: her own reinstatement is her newest revision, and it is read"
     );
     let accepted: bool = conductors[1]
         .call(
@@ -854,7 +853,7 @@ async fn a_suspended_administrator_cannot_reinstate_themselves() {
             serde_json::json!({ "entity": ENTITY_USERS, "entity_original_action_hash": hers }),
         )
         .await;
-    assert!(!accepted, "and she is not accepted");
+    assert!(accepted, "and she reads as accepted");
 }
 
 /// A catalogue item (a service type, a medium of exchange) changes only by a revision

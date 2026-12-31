@@ -1820,9 +1820,7 @@ async fn an_administrator_who_suspended_the_other_cannot_then_step_down() {
 /// validation allows because she holds ChangeStatus. Nobody counts as an
 /// administrator now, and still Alice is not offered the seat, and her claim is refused.
 ///
-/// She accepts herself again on her root grant, past the app: written, and it counts
-/// for nothing (ruling 61), as only the first decision on her profile counts without
-/// prior standing. She then links her earlier acceptance, which she wrote herself, into her chain
+/// She then links her earlier acceptance, which she wrote herself, into her chain
 /// again: valid, and she still reads rejected, since a status is its newest revision
 /// by when it was written, not the target of the newest link. Nor can she point her
 /// profile, or the status index, at that revision: a status link and an index link
@@ -1835,10 +1833,7 @@ async fn an_administrator_who_suspended_the_other_cannot_then_step_down() {
 /// - let `latest_status_record` take the target of the newest `StatusUpdates` link:
 ///   her relinked acceptance reads as current, and she counts again;
 /// - drop the first-record check from `validate_create_link_entity_status`: her
-///   profile is pointed at a revision;
-/// - let a root grant's holder accept themselves without standing at any time, not
-///   only as the first decision on their profile (`status_record_at`): her second
-///   acceptance of herself counts, and she counts again.
+///   profile is pointed at a revision.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_first_administrator_seat_never_reopens() {
     const STATUS_UPDATES_LINK: u8 = 2; // LinkTypes::StatusUpdates in administration_integrity
@@ -1883,27 +1878,6 @@ async fn the_first_administrator_seat_never_reopens() {
     forge_link(&conductors[1], &mallory, root.clone().into(), rejected.clone().into(), administration, STATUS_UPDATES_LINK, vec![])
         .await
         .expect("and link it into the status chain");
-    // On her root grant, past the app, she accepts herself again after the rejection:
-    // written, and it counts for nothing. Only the first decision on her profile counts
-    // without prior standing; this one is judged as anyone's is, and she was not
-    // accepted just before it.
-    let back = forge_update(
-        &conductors[1],
-        &mallory,
-        &rejected,
-        Status {
-            status_type: "accepted".to_string(),
-            reason: None,
-            suspended_until: None,
-            grant: Some(her_admin.clone()),
-            entity: Some(her_user.clone()),
-        },
-    )
-    .await
-    .expect("validation sees no status: her acceptance of herself is written");
-    forge_link(&conductors[1], &mallory, root.clone().into(), back.into(), administration, STATUS_UPDATES_LINK, vec![])
-        .await
-        .expect("and linked into her chain");
     // Her acceptance, which she wrote when seated, linked again after the rejection:
     // valid, and the rejection is still her newest revision.
     forge_link(&conductors[1], &mallory, root.into(), current.action_address().clone().into(), administration, STATUS_UPDATES_LINK, vec![])

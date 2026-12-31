@@ -782,24 +782,23 @@ async fn a_second_status_chain_does_not_escape_a_suspension() {
     refused(&not_a_status, "An AllStatuses link points at a status's first record", "an AllStatuses link to a profile");
 }
 
-/// The limit, shown: a status is a record, not a wall, as a revocation is. Alice
-/// makes Mallory an administrator, then suspends her: her admin grant stays. Past the
-/// app, Mallory writes her own profile back to accepted on that grant and links it
-/// into her chain. Validation checks one step, that the revision carries a ChangeStatus
-/// grant she holds, and cannot see that she was suspended, so both are written, and
-/// her reinstatement is her newest revision. An honest client never offers this; the
-/// remedy is the stewarding module's second signature. Stated in `validation.md` and
-/// the administration spec under *Not closed here*.
+/// Nobody raises their own profile (validation, rule 8). Alice makes Mallory an
+/// administrator, then suspends her: her admin grant stays on the DHT, and validation
+/// cannot see that it was revoked. Past the app, Mallory writes her own profile back to
+/// accepted on that grant: refused, as only someone else accepts a profile. So is a
+/// temporary suspension of her own, which would lapse into accepted. She stays
+/// suspended, and not accepted.
 ///
 /// Mallory with a modified client.
+///
+/// **To make it go red:** drop the own-profile check from `validate_status`
+/// (`administration_integrity/src/status.rs`): her reinstatement is written.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_suspended_administrator_with_a_modified_client_can_reinstate_themselves() {
-    const STATUS_UPDATES: u8 = 2;
+async fn a_suspended_administrator_cannot_reinstate_themselves() {
     let (conductors, cells, mallory) = setup_agents_and_a_forger(2, true).await;
     let (alice, bob) = (&cells[0], &cells[1]);
     let users = everyone_accepted(&conductors, &[alice, bob, &mallory]).await;
     let hers = users[2].clone();
-    let administration = zome_index(&conductors[2], &mallory, "administration_integrity").await;
     let everyone = [alice, bob, &mallory];
     invite_administrator((&conductors[0], alice), &hers, (&conductors[2], &mallory), &everyone).await;
     let grants: Vec<Record> = conductors[2]
@@ -815,36 +814,41 @@ async fn a_suspended_administrator_with_a_modified_client_can_reinstate_themselv
     await_consistency_s(15, [alice, bob, &mallory]).await.unwrap();
     let suspension = status_record(&conductors[2], &mallory, &hers).await;
     assert_eq!(status_type(&suspension), "suspended indefinitely");
-    let her_root = status_link(&conductors[2], &mallory, &hers).await.target;
 
+    let raise = |status_type: &str, reason: Option<String>, suspended_until: Option<i64>| {
+        serde_json::json!({
+            "original_action_hash": suspension.action_address(),
+            "entry": SerializedBytes::try_from(Status {
+                status_type: status_type.into(),
+                reason,
+                suspended_until,
+                grant: Some(her_admin.clone()),
+                entity: Some(hers.clone()),
+            })
+            .unwrap(),
+        })
+    };
     let reinstated = conductors[2]
+        .call_fallible::<_, ActionHash>(&mallory.zome("forge"), "forge_update", raise("accepted", None, None))
+        .await
+        .map_err(|e| format!("{e:?}"));
+    refused(&reinstated, "only by someone else", "an administrator accepting their own profile");
+    let a_day_on = Timestamp::now().as_micros() + 86_400_000_000;
+    let lapsing = conductors[2]
         .call_fallible::<_, ActionHash>(
             &mallory.zome("forge"),
             "forge_update",
-            serde_json::json!({
-                "original_action_hash": suspension.action_address(),
-                "entry": SerializedBytes::try_from(Status {
-                    status_type: "accepted".into(),
-                    reason: None,
-                    suspended_until: None,
-                    grant: Some(her_admin),
-                    entity: Some(hers.clone()),
-                })
-                .unwrap(),
-            }),
+            raise("suspended temporarily", Some("A break".into()), Some(a_day_on)),
         )
         .await
-        .map_err(|e| format!("{e:?}"))
-        .expect("validation sees no status, and she holds a ChangeStatus grant: her reinstatement is written");
-    forge_link(&conductors[2], &mallory, her_root, reinstated.into(), administration, STATUS_UPDATES, vec![])
-        .await
-        .expect("and linked into her chain, by its author");
+        .map_err(|e| format!("{e:?}"));
+    refused(&lapsing, "only by someone else", "an administrator giving their own profile a temporary suspension");
     await_consistency_s(15, [alice, bob, &mallory]).await.unwrap();
 
     assert_eq!(
         status_type(&status_record(&conductors[0], alice, &hers).await),
-        "accepted",
-        "the limit: her own reinstatement is her newest revision, and it is read"
+        "suspended indefinitely",
+        "she is still suspended"
     );
     let accepted: bool = conductors[1]
         .call(
@@ -853,7 +857,54 @@ async fn a_suspended_administrator_with_a_modified_client_can_reinstate_themselv
             serde_json::json!({ "entity": ENTITY_USERS, "entity_original_action_hash": hers }),
         )
         .await;
-    assert!(accepted, "and she reads as accepted");
+    assert!(!accepted, "and she is not accepted");
+}
+
+/// In the app, an administrator who is not the network's first cannot give their own
+/// profile a temporary suspension, which would lapse into accepted: the call is refused
+/// before anything is revoked or written, and their status stays accepted.
+///
+/// **To make it go red:** drop the own-profile check from `write_status`
+/// (`administration/src/status.rs`): validation refuses the write instead, with its
+/// own text.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_administrator_cannot_suspend_their_own_profile_for_a_while() {
+    let (conductors, cells, mallory) = setup_agents_and_a_forger(2, true).await;
+    let (alice, bob) = (&cells[0], &cells[1]);
+    let users = everyone_accepted(&conductors, &[alice, bob, &mallory]).await;
+    let his = users[1].clone();
+    let everyone = [alice, bob, &mallory];
+    invite_administrator((&conductors[0], alice), &his, (&conductors[1], bob), &everyone).await;
+    let current = status_record(&conductors[1], bob, &his).await;
+    let root = status_link(&conductors[1], bob, &his).await.target.into_action_hash().expect("a status record");
+    let a_day_on = Timestamp::now().as_micros() + 86_400_000_000;
+    let outcome = conductors[1]
+        .call_fallible::<_, Record>(
+            &bob.zome("administration"),
+            "update_entity_status",
+            serde_json::json!({
+                "entity": ENTITY_USERS,
+                "entity_original_action_hash": his,
+                "status_original_action_hash": root,
+                "status_previous_action_hash": current.action_address(),
+                "new_status": Status {
+                    status_type: "suspended temporarily".into(),
+                    reason: Some("A break".into()),
+                    suspended_until: Some(a_day_on),
+                    grant: None,
+                    entity: None,
+                },
+            }),
+        )
+        .await
+        .map(|record| record.action_address().clone())
+        .map_err(|e| format!("{e:?}"));
+    refused(
+        &outcome,
+        "Only another administrator or steward can accept your profile",
+        "an administrator suspending their own profile for a while",
+    );
+    assert_eq!(status_type(&status_record(&conductors[0], alice, &his).await), "accepted");
 }
 
 /// A catalogue item (a service type, a medium of exchange) changes only by a revision

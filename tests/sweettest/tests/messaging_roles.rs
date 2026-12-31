@@ -1342,13 +1342,13 @@ fn agents_of(sent: &[SentMessage]) -> Vec<AgentPubKey> {
 /// An administrator whose grant was revoked past the app is sent no case.
 ///
 /// Mallory, the second administrator, revokes her own admin grant with a modified
-/// client, which leaves the `AllAdministrators` roster listing her (`revoke_role` once
-/// did the same through the app; it now refuses admin grants). Who receives a role
-/// message is read from the grants, as `holds_role` reads who may act as one, so Carol's
-/// report reaches Alice and Carol's own agent, and no copy is sealed to Mallory.
+/// client. Her roster link stays, as every roster link does (#234), and the roster
+/// leaves her out, as it lists only those whose admin grant stands. Who receives a
+/// role message is read from the grants, as `holds_role` reads who may act as one, so
+/// Carol's report reaches Alice and Carol's own agent, and no copy is sealed to Mallory.
 ///
-/// **To make this go red:** have `role_holders` read the roster links again
-/// (`get_all_administrators_links`): Mallory's agent is back among the copies.
+/// **To make this go red:** have `role_holders` count a revoked grant
+/// as standing: Mallory's agent is back among the copies.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_revoked_administrator_is_sent_no_case() {
     const ROLE_REVOCATION: u8 = 2; // utils::grants::ROLE_REVOCATION_ENTRY_INDEX
@@ -1412,7 +1412,7 @@ async fn a_revoked_administrator_is_sent_no_case() {
     let roster: Vec<Link> = conductors[1]
         .call(&carol.zome("administration"), "get_all_administrators_links", ENTITY_NETWORK.to_string())
         .await;
-    assert_eq!(roster.len(), 2, "the roster still lists Mallory, which is the disagreement this case is about");
+    assert_eq!(roster.len(), 1, "the roster leaves her out too: it lists only those whose admin grant stands");
 
     let sent: Vec<SentMessage> = conductors[1]
         .call(&carol.zome("messaging"), "send_role_message", open_case("after-revocation", "the kettle again"))
@@ -1429,18 +1429,19 @@ async fn a_revoked_administrator_is_sent_no_case() {
     );
 }
 
-/// A roster emptied by a member does not stop a case reaching the administrators.
+/// A member cannot empty the roster, and a case reaches the administrators.
 ///
-/// A tombstone on an `AllAdministrators` link carries no grant, so any member may write
-/// one (who may is #234's open question). Mallory, an ordinary member, tombstones every
-/// roster link. Reading holders from the roster, her report then failed with
-/// `RoleHasNoHolders`, and so would every member's; read from the grants, it reaches
-/// Alice, and Alice finds the case in her role inbox.
+/// Mallory, an ordinary member with a modified client, tries to tombstone every
+/// `AllAdministrators` link. Each tombstone is refused: the roster is an index whose
+/// links stay (#234). Her report reaches Alice, who holds the role, and Alice finds the
+/// case in her role inbox.
 ///
-/// **To make this go red:** have `role_holders` read the roster links again: the send
-/// fails with "That role has no holders".
+/// Mallory with a modified client.
+///
+/// **To make this go red:** drop the `RosterTombstoneRefused` arm from the
+/// administration integrity zome: her tombstones are written and the roster reads empty.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_roster_emptied_by_a_member_still_reaches_the_administrators() {
+async fn a_member_cannot_empty_the_roster_and_a_case_reaches_the_administrators() {
     let (conductors, cells, mallory) = setup_agents_and_a_forger(1, true).await;
     let alice = &cells[0];
 
@@ -1474,14 +1475,14 @@ async fn a_roster_emptied_by_a_member_still_reaches_the_administrators() {
         )
         .await;
     assert!(!roster.is_empty(), "Alice is on the roster to begin with");
-    for link in roster {
-        let _: ActionHash = conductors[1]
-            .call(
-                &mallory.zome("forge"),
-                "forge_delete_link",
-                link.create_link_hash,
-            )
+    for link in &roster {
+        let gone = conductors[1]
+            .call_fallible::<_, ActionHash>(&mallory.zome("forge"), "forge_delete_link", link.create_link_hash.clone())
             .await;
+        assert!(
+            gone.as_ref().is_err_and(|e| format!("{e:?}").contains("an administrator roster link is never tombstoned")),
+            "Mallory's tombstone on a roster link is refused: {gone:?}"
+        );
     }
     await_consistency_s(15, [alice, &mallory]).await.unwrap();
     let roster_after: Vec<Link> = conductors[1]
@@ -1491,10 +1492,7 @@ async fn a_roster_emptied_by_a_member_still_reaches_the_administrators() {
             ENTITY_NETWORK.to_string(),
         )
         .await;
-    assert!(
-        roster_after.is_empty(),
-        "Mallory's tombstones empty the roster, as no rule refuses them yet"
-    );
+    assert_eq!(roster_after.len(), roster.len(), "the roster still lists Alice");
 
     let sent: Vec<SentMessage> = conductors[1]
         .call(
@@ -1506,7 +1504,7 @@ async fn a_roster_emptied_by_a_member_still_reaches_the_administrators() {
     let reached = agents_of(&sent);
     assert!(
         reached.contains(alice.agent_pubkey()),
-        "the case reaches Alice, who holds the role, though the roster is empty; copies went to {reached:?}"
+        "the case reaches Alice, who holds the role; copies went to {reached:?}"
     );
     await_consistency_s(15, [alice, &mallory]).await.unwrap();
     let cases = role_inbox(&conductors[0], alice).await;
@@ -1560,10 +1558,11 @@ where
 /// roster link with that grant in its tag, from the real roster's base to Bob, an
 /// ordinary member who holds no admin grant. Reading holders from the roster, Carol's report
 /// then reached Bob: this door leaks a case rather than stopping one. Read from the
-/// grants, no copy is sealed to Bob.
+/// grants, no copy is sealed to Bob. The roster itself lists only those whose admin
+/// grant stands, so it leaves Bob out too.
 ///
-/// **To make this go red:** have `role_holders` read the roster links again
-/// (`get_all_administrators_links`): Bob's agent is among the copies.
+/// **To make this go red:** have `get_all_administrators_links` return every link,
+/// unfiltered: the roster lists Bob.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_member_put_on_the_roster_by_a_modified_client_is_sent_no_case() {
     let (conductors, cells, mallory) = setup_agents_and_a_forger(3, true).await;
@@ -1633,8 +1632,8 @@ async fn a_member_put_on_the_roster_by_a_modified_client_is_sent_no_case() {
         )
         .await;
     assert!(
-        listed.iter().any(|link| link.target == users[1].clone().into()),
-        "the roster lists Bob, read from Carol's node: the link is valid"
+        !listed.iter().any(|link| link.target == users[1].clone().into()),
+        "the forged link is valid, and the roster leaves Bob out, read from Carol's node: he holds no admin grant"
     );
     assert_eq!(
         admin_grant_of(&conductors[2], carol, bob.agent_pubkey()).await,

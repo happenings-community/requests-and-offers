@@ -12,7 +12,6 @@ use utils::{
 };
 
 use crate::{
-  administration::get_organization_status_link,
   external_calls::{
     check_if_entity_is_accepted, create_status, invite,
     revoke_roles_of, AcceptedInput, InvitationOpenInput, InviteInput, MyDevice, Offer,
@@ -261,7 +260,7 @@ pub fn register_approved_coordinator(input: ApprovedCoordinatorInput) -> ExternR
       LinkTypes::OrganizationMembers,
       grant_tag(&grant),
     )?;
-    let listed = get_user_organizations_links(input.user_original_action_hash.clone())?
+    let listed = organization_pointers(input.user_original_action_hash.clone())?
       .iter()
       .any(|link| {
         link.target.clone().into_action_hash() == Some(input.organization_original_action_hash.clone())
@@ -427,7 +426,7 @@ pub fn accept_membership(input: AcceptedInput) -> ExternResult<bool> {
 
 /// A person's own pointer to an organisation they belong to, once.
 fn point_to_organization(user: &ActionHash, organization: &ActionHash) -> ExternResult<()> {
-  let listed = get_user_organizations_links(user.clone())?
+  let listed = organization_pointers(user.clone())?
     .iter()
     .any(|link| link.target.clone().into_action_hash() == Some(organization.clone()));
   if !listed {
@@ -616,7 +615,7 @@ pub fn is_organization_member(input: OrganizationUserInput) -> ExternResult<bool
   });
 
   // Check UserOrganizations links
-  let user_org_links = get_user_organizations_links(input.user_original_action_hash.0.clone())?;
+  let user_org_links = organization_pointers(input.user_original_action_hash.0.clone())?;
 
   let is_user_org = user_org_links.iter().any(|link| {
     link.target.clone().into_action_hash() == Some(input.organization_original_action_hash.0.clone())
@@ -626,10 +625,10 @@ pub fn is_organization_member(input: OrganizationUserInput) -> ExternResult<bool
   Ok(is_org_member && is_user_org)
 }
 
-#[hdk_extern]
-pub fn get_user_organizations_links(
-  user_original_action_hash: ActionHash,
-) -> ExternResult<Vec<Link>> {
+/// Every `UserOrganizations` pointer from a person, whatever became of it. The
+/// pointers are never tombstoned (#234), so this is the index as written: the
+/// membership checks read it, and readers go through [`get_user_organizations_links`].
+fn organization_pointers(user_original_action_hash: ActionHash) -> ExternResult<Vec<Link>> {
   let link_type_filter = LinkTypes::UserOrganizations
     .try_into_filter()
     .map_err(|e| wasm_error!(WasmErrorInner::Guest(e.to_string())))?;
@@ -637,6 +636,55 @@ pub fn get_user_organizations_links(
     LinkQuery::new(user_original_action_hash, link_type_filter),
     GetStrategy::Network,
   )
+}
+
+/// The organisations a person belongs to now, and their own proposals that never had
+/// a coordinator, one link each. A pointer is never tombstoned (#234): a membership
+/// ends with a removal record (ruling 47) and a proposal by being withdrawn, and this
+/// read leaves both out.
+#[hdk_extern]
+pub fn get_user_organizations_links(
+  user_original_action_hash: ActionHash,
+) -> ExternResult<Vec<Link>> {
+  let mut kept: Vec<Link> = Vec::new();
+  let mut theirs: Option<Vec<AgentPubKey>> = None;
+  for link in organization_pointers(user_original_action_hash.clone())? {
+    let Some(organization) = link.target.clone().into_action_hash() else {
+      continue;
+    };
+    if kept.iter().any(|seen| seen.target == link.target) || is_withdrawn(&organization)? {
+      continue;
+    }
+    let pair = OrganizationUserInput {
+      organization_original_action_hash: OriginalActionHash(organization.clone()),
+      user_original_action_hash: OriginalActionHash(user_original_action_hash.clone()),
+    };
+    if is_organization_member(pair)? {
+      kept.push(link);
+      continue;
+    }
+    if ever_had_a_coordinator(&organization)? {
+      continue;
+    }
+    let Some(record) = get(organization.clone(), GetOptions::default())? else {
+      continue;
+    };
+    if theirs.is_none() {
+      theirs = Some(get_user_agents(user_original_action_hash.clone())?);
+    }
+    if theirs.as_ref().is_some_and(|agents| agents.contains(record.action().author())) {
+      kept.push(link);
+    }
+  }
+  Ok(kept)
+}
+
+/// Whether an organisation was withdrawn: its creator deleted the proposal (ruling 32).
+pub(crate) fn is_withdrawn(organization: &ActionHash) -> ExternResult<bool> {
+  Ok(match get_details(organization.clone(), GetOptions::default())? {
+    Some(Details::Record(details)) => !details.deletes.is_empty(),
+    _ => false,
+  })
 }
 
 #[hdk_extern]
@@ -1028,19 +1076,9 @@ pub fn leave_organization(original_action_hash: ActionHash) -> ExternResult<bool
     }
   }
 
-  // Get both sets of links before deleting anything
-  let user_organizations_links = get_user_organizations_links(agent_user_action_hash.clone())?;
+  // Their pointer to the organisation stays (#234): the removals below end the
+  // membership, and readers leave the organisation out.
   let organization_members_links = get_organization_members_links(original_action_hash.clone())?;
-
-  // Delete UserOrganizations link
-  for link in user_organizations_links {
-    if let Some(hash) = link.target.clone().into_action_hash() {
-      if hash == original_action_hash {
-        delete_link(link.create_link_hash, GetOptions::default())?;
-        break;
-      }
-    }
-  }
 
   // End each of the leaver's OrganizationMembers links with their own removal: they
   // may hold more than one, and any left would keep them a member.
@@ -1066,7 +1104,7 @@ pub fn leave_organization(original_action_hash: ActionHash) -> ExternResult<bool
 }
 
 #[hdk_extern]
-pub fn remove_organization_member(input: OrganizationUserInput) -> ExternResult<ActionHash> {
+pub fn remove_organization_member(input: OrganizationUserInput) -> ExternResult<bool> {
   let grant = require_on(Ability::RemoveMembers, &input.organization_original_action_hash.0)?;
 
   if !is_organization_accepted(&input.organization_original_action_hash.0)? {
@@ -1112,20 +1150,9 @@ pub fn remove_organization_member(input: OrganizationUserInput) -> ExternResult<
     remove_link(&input.organization_original_action_hash.0, link, grant.clone(), None)?;
   }
 
-  let user_organizations_links =
-    get_user_organizations_links(input.user_original_action_hash.0.clone())?;
-  let this_user_organizations_link = user_organizations_links.into_iter().find(|link| {
-    link.target.clone().into_action_hash() == Some(input.organization_original_action_hash.0.clone())
-  });
-
-  if this_user_organizations_link.is_none() {
-    return Err(CommonError::LinkNotFound("member".to_string()).into());
-  }
-
-  delete_link(
-    this_user_organizations_link.unwrap().create_link_hash,
-    GetOptions::default(),
-  )
+  // Their pointer to the organisation stays (#234): the removals end the membership,
+  // and readers leave the organisation out.
+  Ok(true)
 }
 
 #[hdk_extern]
@@ -1265,48 +1292,9 @@ pub fn delete_organization(
 ) -> ExternResult<ActionHash> {
   require_withdrawable(&organization_original_action_hash)?;
 
-  // Only a proposal that never had a coordinator reaches here, so the member and
-  // coordinator clean-up below normally finds nothing; it stays until stewarding
-  // step 4 replaces it with closing by status (ruling 32). The member, coordinator
-  // and contact links are never tombstoned (ruling 47): only each member's own
-  // pointer to the organisation goes.
-  let mut removed_pointers: Vec<ActionHash> = Vec::new();
-  let members_links = get_organization_members_links(organization_original_action_hash.clone())?;
-  for link in members_links.clone() {
-    let user_hash = link
-      .target
-      .clone()
-      .into_action_hash()
-      .ok_or(CommonError::ActionHashNotFound("user".to_string()))?;
-
-    // Delete UserOrganizations link
-    let user_organizations_links = get_user_organizations_links(user_hash.clone())?;
-    for user_org_link in user_organizations_links {
-      if let Some(hash) = user_org_link.target.clone().into_action_hash() {
-        if hash == organization_original_action_hash {
-          delete_link(user_org_link.create_link_hash.clone(), GetOptions::default())?;
-          removed_pointers.push(user_org_link.create_link_hash);
-          break;
-        }
-      }
-    }
-  }
-
-  // The creator's own pointer to the organisation, written when they proposed
-  // it and not a membership: a proposal withdrawn before approval has no other.
-  if let Some(my_user) = get_agent_user(agent_info()?.agent_initial_pubkey)?
-    .first()
-    .and_then(|link| link.target.clone().into_action_hash())
-  {
-    for link in get_user_organizations_links(my_user)? {
-      if link.target.clone().into_action_hash() == Some(organization_original_action_hash.clone())
-        && !removed_pointers.contains(&link.create_link_hash)
-      {
-        delete_link(link.create_link_hash, GetOptions::default())?;
-      }
-    }
-  }
-
+  // Only a proposal that never had a coordinator reaches here. No link of it is
+  // tombstoned (rulings 47 and #234): the deleted record is what withdraws it, and
+  // readers leave a withdrawn organisation out.
   // Withdraw each coordinator's grant for this organisation; their links stay,
   // never tombstoned. The caller's own agents go last: each revocation rests on
   // the caller's grant, which must still be live when it is written.
@@ -1329,36 +1317,8 @@ pub fn delete_organization(
     })?;
   }
 
-  // Delete organization links
-  let link_type_filter = LinkTypes::AllOrganizations
-    .try_into_filter()
-    .map_err(|e| wasm_error!(WasmErrorInner::Guest(e.to_string())))?;
-  let all_organizations_links = get_links(
-    LinkQuery::new(
-      Path::from("organizations").path_entry_hash()?,
-      link_type_filter,
-    ),
-    GetStrategy::Network,
-  )?;
-
-  for link in all_organizations_links {
-    if let Some(hash) = link.target.clone().into_action_hash() {
-      if hash == organization_original_action_hash {
-        delete_link(link.create_link_hash, GetOptions::default())?;
-        break;
-      }
-    }
-  }
-
-  // Delete status links
-  let organization_status_links =
-    get_organization_status_link(organization_original_action_hash.clone())?;
-  if let Some(link) = organization_status_links {
-    delete_link(link.create_link_hash, GetOptions::default())?;
-  }
-
-  // Its status records and links stay: none of them is ever tombstoned, and readers of
-  // a withdrawn organisation find no record to show.
+  // Its index and status links stay, as its status records do: none of them is ever
+  // tombstoned, and readers leave a withdrawn organisation out.
 
   // Finally delete the organization entry
   delete_entry(organization_original_action_hash)

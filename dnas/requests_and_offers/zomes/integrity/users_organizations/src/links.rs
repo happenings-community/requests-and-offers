@@ -50,30 +50,31 @@ fn spec(link_type: &LinkTypes) -> Option<Spec> {
     },
     // Written by an organisation's creator for themselves, and by a
     // coordinator or administrator for a new member, with no grant in the
-    // tag; tombstoned by a member leaving, a coordinator, or the
-    // organisation's removal. Open until membership is held in entries.
+    // tag. Never tombstoned (#234): a membership ends with a removal record
+    // (ruling 47) and a proposal by being withdrawn, and readers leave both out.
     LinkTypes::UserOrganizations => Spec {
       name: "UserOrganizations",
       base: End::Record(&[USER]),
       target: End::Record(&[ORGANIZATION]),
       writer: Writer::Open,
-      tombstone: Tombstone::Open,
+      tombstone: Tombstone::Never,
     },
-    // Written by the creator; tombstoned by a coordinator removing the
-    // organisation.
+    // Written by the creator. Never tombstoned (#234): a withdrawn
+    // organisation's deleted record withdraws it, and readers leave it out.
     LinkTypes::AllOrganizations => Spec {
       name: "AllOrganizations",
       base: End::Path(&["organizations"]),
       target: End::Record(&[ORGANIZATION]),
       writer: Writer::AuthorOfTarget,
-      tombstone: Tombstone::Open,
+      tombstone: Tombstone::Never,
     },
+    // Never tombstoned: an organisation's status is read from its records.
     LinkTypes::OrganizationStatus => Spec {
       name: "OrganizationStatus",
       base: End::Record(&[ORGANIZATION]),
       target: End::Record(&[STATUS]),
       writer: Writer::AuthorOfBoth,
-      tombstone: Tombstone::Open,
+      tombstone: Tombstone::Never,
     },
     _ => return None,
   })

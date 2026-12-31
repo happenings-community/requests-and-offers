@@ -312,10 +312,13 @@ pub fn validate(op: Op) -> ExternResult<ValidateCallbackResult> {
       LinkTypes::EntityStatus => invalid(StatusValidationError::IndexTombstoneRefused("EntityStatus".into())),
       LinkTypes::AcceptedEntity => invalid(StatusValidationError::IndexTombstoneRefused("AcceptedEntity".into())),
       LinkTypes::AllStatuses => invalid(StatusValidationError::IndexTombstoneRefused("AllStatuses".into())),
-      // The administrator roster links are tombstoned by `remove_administrator`,
-      // by another administrator; a tombstone carries no grant, so who may
-      // write one is still open (#234's list). `can` does not read them.
-      _ => Ok(ValidateCallbackResult::Valid),
+      // The administrator roster is an index: removing an administrator revokes
+      // their grant and the roster lists only holders whose grant stands. A
+      // tombstone carries no grant, so one open to anyone could hide an
+      // administrator from the list; none is written (#234).
+      LinkTypes::AllAdministrators | LinkTypes::AgentAdministrators => {
+        invalid(GrantValidationError::RosterTombstoneRefused)
+      }
     },
     _ => Ok(ValidateCallbackResult::Valid),
   }

@@ -1110,6 +1110,9 @@ pub enum GrantValidationError {
 
   #[error("a grant index is a record and is never tombstoned")]
   IndexTombstoneRefused,
+
+  #[error("an administrator roster link is never tombstoned: removing an administrator revokes their grant, and the roster lists only those whose grant stands")]
+  RosterTombstoneRefused,
 }
 
 /// The reasons an invitation, or a grant or membership accepted from one, is refused

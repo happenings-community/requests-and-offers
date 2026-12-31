@@ -856,3 +856,116 @@ async fn a_suspended_administrator_cannot_reinstate_themselves() {
         .await;
     assert!(!accepted, "and she is not accepted");
 }
+
+/// A catalogue item (a service type, a medium of exchange) changes only by a revision
+/// that counts. Mallory, a member, suggests a service type and a medium of her own and
+/// links each as the latest revision of an approved one: refused, an update link points
+/// only at a revision of the item it starts at. Made an administrator and then removed,
+/// she writes a revision of the approved service type on her revoked grant and links it:
+/// both valid (validation cannot see a revocation), and readers still show the approved
+/// one, as her revision's author did not count when she wrote it (ruling 61).
+///
+/// Mallory with a modified client.
+///
+/// **To make it go red:**
+/// - drop `check_update_link` from `ServiceTypeUpdates` (or `MediumOfExchangeUpdates`)
+///   in its zome's `links.rs`: her own item is linked as the approved one's revision;
+/// - let `latest_counted_revision` (`utils/src/grants.rs`) take the newest revision
+///   without asking whether its author counted: her revision is read as the latest.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_catalogue_item_changes_only_by_a_revision_that_counts() {
+    const SERVICE_TYPE_UPDATES: u8 = 0;
+    const MEDIUM_UPDATES: u8 = 0;
+    let (conductors, cells, mallory) = setup_agents_and_a_forger(2, true).await;
+    let (alice, bob) = (&cells[0], &cells[1]);
+    let users = everyone_accepted(&conductors, &[alice, bob, &mallory]).await;
+    let hers = users[2].clone();
+    let everyone = [alice, bob, &mallory];
+    let approved = a_service_type(&conductors[0], alice, "Plumbing").await;
+    let medium = a_medium(&conductors[0], alice, "HOURS", "Hours").await;
+    await_consistency_s(15, everyone).await.unwrap();
+    let service_types = zome_index(&conductors[2], &mallory, "service_types_integrity").await;
+    let mediums = zome_index(&conductors[2], &mallory, "mediums_of_exchange_integrity").await;
+
+    // Her own items, linked as revisions of approved ones: refused.
+    let suggestion: Record = conductors[2]
+        .call(&mallory.zome("service_types"), "suggest_service_type", sample_service_type("Mallory's"))
+        .await;
+    let borrowed = forge_link(
+        &conductors[2],
+        &mallory,
+        approved.clone().into(),
+        suggestion.action_address().clone().into(),
+        service_types,
+        SERVICE_TYPE_UPDATES,
+        vec![],
+    )
+    .await;
+    refused(&borrowed, "ServiceTypeUpdates link points at an update of a service type", "her own service type linked as an approved one's revision");
+    let suggested: Record = conductors[2]
+        .call(&mallory.zome("mediums_of_exchange"), "suggest_medium_of_exchange", sample_medium_of_exchange("MINE", "Mallory's"))
+        .await;
+    let borrowed = forge_link(
+        &conductors[2],
+        &mallory,
+        medium.into(),
+        suggested.action_address().clone().into(),
+        mediums,
+        MEDIUM_UPDATES,
+        vec![],
+    )
+    .await;
+    refused(&borrowed, "MediumOfExchangeUpdates link points at an update of a medium of exchange", "her own medium linked as an approved one's revision");
+
+    // An administrator, then removed: her revision on the revoked grant is written, and
+    // not read.
+    invite_administrator((&conductors[0], alice), &hers, (&conductors[2], &mallory), &everyone).await;
+    let grants: Vec<Record> = conductors[2]
+        .call(&mallory.zome("administration"), "get_agent_grants", mallory.agent_pubkey().clone())
+        .await;
+    let her_admin = grants
+        .into_iter()
+        .find(|r| r.entry().to_app_option::<RoleGrant>().unwrap().is_some_and(|g| g.role == "admin"))
+        .expect("Mallory holds an admin grant")
+        .action_address()
+        .clone();
+    let _: bool = conductors[0]
+        .call(
+            &alice.zome("administration"),
+            "remove_administrator",
+            EntityActionHashAgents {
+                entity: ENTITY_NETWORK.to_string(),
+                entity_original_action_hash: hers.clone(),
+                agent_pubkeys: vec![mallory.agent_pubkey().clone()],
+            },
+        )
+        .await;
+    await_consistency_s(15, everyone).await.unwrap();
+    let hijack = conductors[2]
+        .call_fallible::<_, ActionHash>(
+            &mallory.zome("forge"),
+            "forge_update",
+            serde_json::json!({
+                "original_action_hash": approved,
+                "entry": SerializedBytes::try_from(ServiceType {
+                    name: "Hijacked".into(),
+                    description: "rewritten after removal".into(),
+                    technical: false,
+                    grant: Some(her_admin),
+                })
+                .unwrap(),
+            }),
+        )
+        .await
+        .map_err(|e| format!("{e:?}"))
+        .expect("validation cannot see the revocation: her revision is written");
+    forge_link(&conductors[2], &mallory, approved.clone().into(), hijack.into(), service_types, SERVICE_TYPE_UPDATES, vec![])
+        .await
+        .expect("and linked by its author, as a revision of this service type");
+    await_consistency_s(15, everyone).await.unwrap();
+    let latest: Option<Record> = conductors[1]
+        .call(&bob.zome("service_types"), "get_latest_service_type_record", approved)
+        .await;
+    let latest: ServiceType = latest.expect("the service type reads").entry().to_app_option().unwrap().expect("an entry");
+    assert_eq!(latest.name, "Plumbing", "a revision written on a revoked grant is not read");
+}

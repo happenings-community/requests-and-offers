@@ -102,7 +102,6 @@ jobs:
           - service_types_status
           - requests
           - offers
-          - listings_for_organisations
           - timeframes
           - exchanges
           - exchanges_attacks
@@ -129,7 +128,16 @@ jobs:
         # halves would reach the limit too, so it runs in thirds of at most 22. The cases
         # are dealt out in turn, so the slices stay even as cases are added. A
         # target that grows past about 25 cases per leg needs the same treatment.
+        # listings_for_organisations reached 25 with stewarding step 4, at about eight
+        # minutes a case upstream: 13 fitted before the limit (run 52961495842), so it
+        # runs in thirds too.
         include:
+          - target: listings_for_organisations
+            shard: '1/3'
+          - target: listings_for_organisations
+            shard: '2/3'
+          - target: listings_for_organisations
+            shard: '3/3'
           - target: grants
             shard: '1/3'
           - target: grants

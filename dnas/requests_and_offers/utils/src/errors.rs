@@ -343,6 +343,9 @@ pub enum LinkProblem {
   #[error("the link's {0} must be a create or an update")]
   NotACreateOrUpdate(String),
 
+  #[error("the link's {0} must be an original record, not a revision")]
+  NotAnOriginal(String),
+
   #[error("the link's {which} must be a {kinds}")]
   WrongKind { which: String, kinds: String },
 
@@ -757,6 +760,9 @@ pub enum OfferValidationError {
 /// rule is about ("listing", "agreement", "primary", ...).
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 pub enum ExchangeValidationError {
+  #[error("an agreement's listing side is its poster or holds ManageListings for the listing's organisation")]
+  ListingSideCannotStand,
+
   #[error("{0} must be referenced by its Create")]
   NotACreate(String),
 
@@ -876,6 +882,9 @@ pub enum ExchangeValidationError {
 
   #[error("only the counterparty responds to an agreement")]
   ResponseByNonCounterparty,
+
+  #[error("a member does not answer a proposal about their own interest, even standing for the listing")]
+  ResponseToOwnProposal,
 
   #[error("this member has already responded to this proposal")]
   AlreadyResponded,
@@ -1191,6 +1200,55 @@ pub enum ListingValidationError {
 
   #[error("A listing may be linked only to a medium of exchange its entry names")]
   LinkedToAnotherMedium,
+
+  // Who may post, change, remove and restore a listing (stewarding step 3).
+  #[error("{0}'s organisation grant needs an organisation")]
+  OrganisationGrantWithoutOrganisation(String),
+
+  #[error("{0}'s organisation must be the original record of an organisation")]
+  OrganisationNotAnOriginal(String),
+
+  #[error("Posting {what} for an organisation is a role act: {reason}")]
+  PostForOrganisationIsRoleAct { what: String, reason: String },
+
+  #[error("{0}'s organisation is set when it is posted and never changes")]
+  OrganisationChanged(String),
+
+  #[error("Changing {what} is a role act: {reason}")]
+  ChangeIsRoleAct { what: String, reason: String },
+
+  #[error("A new {0} cannot start removed")]
+  PostedRemoved(String),
+
+  #[error("{0}s are removed, never deleted")]
+  ListingTombstone(String),
+
+  #[error("Removing or restoring {what} someone else posted is a role act: {reason}")]
+  RemovalIsRoleAct { what: String, reason: String },
+
+  #[error("Removing or restoring a listing someone else posted needs a reason")]
+  StatusReasonRequired,
+
+  #[error("A listing's status reason cannot exceed 500 bytes")]
+  StatusReasonTooLong,
+
+  #[error("Removing a listing changes its status and nothing else")]
+  RemovalChangesContent,
+
+  #[error("A removed {0} takes no change but a restore to active")]
+  ChangeWhileRemoved(String),
+
+  #[error("A listing removed by someone else is restored only by someone who could remove it")]
+  RestoreOfAnothersRemoval,
+
+  #[error("A listing its creator removed is restored only by its creator")]
+  OwnRemovalRestoredByOther,
+
+  #[error("A listing a moderator removed is restored only by a moderator: {0}")]
+  ModeratorRemovalRestoredByOther(String),
+
+  #[error("A listing may be linked only to the organisation its entry names")]
+  LinkedToAnotherOrganisation,
 }
 
 /// Every validation reason keeps the exact text it had when each zome built
@@ -1514,6 +1572,10 @@ mod validation_reason_tests {
     reads(
       E::ResponseByNonCounterparty,
       "only the counterparty responds to an agreement",
+    );
+    reads(
+      E::ResponseToOwnProposal,
+      "a member does not answer a proposal about their own interest, even standing for the listing",
     );
     reads(
       E::AlreadyResponded,
@@ -1904,6 +1966,10 @@ mod validation_reason_tests {
       "X: the link's target must be a create or an update",
     );
     reads(
+      link(LinkProblem::NotAnOriginal("target".into())),
+      "X: the link's target must be an original record, not a revision",
+    );
+    reads(
       link(LinkProblem::WrongKind { which: "target".into(), kinds: "user or organization".into() }),
       "X: the link's target must be a user or organization",
     );
@@ -2134,6 +2200,53 @@ mod validation_reason_tests {
     reads(
       ListingValidationError::AmountWithoutUnit,
       "an amount must name its unit",
+    );
+  }
+
+  /// Stewarding step 3: who posts for an organisation, changes, removes and restores.
+  #[test]
+  fn listing_authority_reasons_keep_their_text() {
+    use ListingValidationError as L;
+    let why = || "a member grant does not cover it".to_string();
+    let offer = || "offer".to_string();
+    reads(L::OrganisationGrantWithoutOrganisation(offer()), "offer's organisation grant needs an organisation");
+    reads(L::OrganisationNotAnOriginal(offer()), "offer's organisation must be the original record of an organisation");
+    reads(
+      L::PostForOrganisationIsRoleAct { what: "an offer".into(), reason: why() },
+      "Posting an offer for an organisation is a role act: a member grant does not cover it",
+    );
+    reads(L::OrganisationChanged(offer()), "offer's organisation is set when it is posted and never changes");
+    reads(
+      L::ChangeIsRoleAct { what: "an offer".into(), reason: why() },
+      "Changing an offer is a role act: a member grant does not cover it",
+    );
+    reads(L::PostedRemoved(offer()), "A new offer cannot start removed");
+    reads(L::ListingTombstone(offer()), "offers are removed, never deleted");
+    reads(
+      L::RemovalIsRoleAct { what: "an offer".into(), reason: why() },
+      "Removing or restoring an offer someone else posted is a role act: a member grant does not cover it",
+    );
+    reads(L::StatusReasonRequired, "Removing or restoring a listing someone else posted needs a reason");
+    reads(L::StatusReasonTooLong, "A listing's status reason cannot exceed 500 bytes");
+    reads(L::RemovalChangesContent, "Removing a listing changes its status and nothing else");
+    reads(L::ChangeWhileRemoved(offer()), "A removed offer takes no change but a restore to active");
+    reads(
+      L::RestoreOfAnothersRemoval,
+      "A listing removed by someone else is restored only by someone who could remove it",
+    );
+    reads(L::OwnRemovalRestoredByOther, "A listing its creator removed is restored only by its creator");
+    reads(
+      L::ModeratorRemovalRestoredByOther(why()),
+      "A listing a moderator removed is restored only by a moderator: a member grant does not cover it",
+    );
+    reads(L::LinkedToAnotherOrganisation, "A listing may be linked only to the organisation its entry names");
+  }
+
+  #[test]
+  fn listing_side_reason_keeps_its_text() {
+    reads(
+      ExchangeValidationError::ListingSideCannotStand,
+      "an agreement's listing side is its poster or holds ManageListings for the listing's organisation",
     );
   }
 }

@@ -131,3 +131,7 @@ path = "tests/grants.rs"
 [[test]]
 name = "link_rules"
 path = "tests/link_rules.rs"
+
+[[test]]
+name = "listings_for_organisations"
+path = "tests/listings_for_organisations.rs"

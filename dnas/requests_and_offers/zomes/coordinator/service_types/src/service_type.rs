@@ -491,7 +491,8 @@ pub fn get_requests_for_service_type(service_type_hash: ActionHash) -> ExternRes
     GetStrategy::Network,
   )?;
 
-  get_records_for_service_type(links)
+  // A removed listing leaves every public list (ruling 51).
+  without_removed(get_records_for_service_type(links)?, "requests")
 }
 
 /// Get offers linked to a service type
@@ -505,7 +506,8 @@ pub fn get_offers_for_service_type(service_type_hash: ActionHash) -> ExternResul
     GetStrategy::Network,
   )?;
 
-  get_records_for_service_type(links)
+  // A removed listing leaves every public list (ruling 51).
+  without_removed(get_records_for_service_type(links)?, "offers")
 }
 
 /// Get users linked to a service type
@@ -765,4 +767,20 @@ pub fn delete_all_service_type_links_for_entity(
   }
 
   Ok(())
+}
+
+/// Leaves out each listing whose latest revision is removed (ruling 51).
+fn without_removed(records: Vec<Record>, zome: &str) -> ExternResult<Vec<Record>> {
+  let mut kept = Vec::new();
+  for record in records {
+    let root = utils::resolve_chain_root(record.action_address().clone());
+    // One listing that cannot be read is left out, as the listing readers do,
+    // rather than failing the whole list.
+    match utils::listing_authority::listing_is_removed(zome, root.clone()) {
+      Ok(false) => kept.push(record),
+      Ok(true) => {}
+      Err(e) => warn!("leaving out a listing in {zome} whose state could not be read ({root}): {e:?}"),
+    }
+  }
+  Ok(kept)
 }

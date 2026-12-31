@@ -270,19 +270,25 @@ test.describe.serial('04 — offers: full lifecycle through the UI', () => {
     await expect(page.locator(`text=${OFFER_TITLE}`)).toBeHidden({ timeout: 15_000 });
   });
 
-  test('user deletes the archived offer', async ({ page }) => {
+  test('user removes the archived offer', async ({ page }) => {
+    // A listing is removed, never deleted (#234): it is kept, with who removed it and
+    // why, and moves from Archived to Removed.
     await openMyListings(page);
     await page.getByRole('button', { name: /Archived/ }).click();
     await expect(page.locator(`text=${OFFER_TITLE}`).first()).toBeVisible({
       timeout: 15_000
     });
 
-    await page.getByRole('button', { name: 'Delete', exact: true }).first().click();
-    await expect(
-      page.locator('text=Are you sure you want to delete this offer?').first()
-    ).toBeVisible({ timeout: 10_000 });
-    await page.getByRole('button', { name: 'Delete', exact: true }).last().click();
+    await page.getByRole('button', { name: 'Remove', exact: true }).first().click();
+    await expect(page.locator('text=Remove this offer?').first()).toBeVisible({ timeout: 10_000 });
+    // The reason is optional for your own listing; given here, it is kept and shown.
+    await page.getByLabel('Reason (optional)').fill('No longer offered');
+    await page.getByRole('button', { name: 'Submit', exact: true }).click();
 
     await expect(page.locator(`text=${OFFER_TITLE}`)).toBeHidden({ timeout: 15_000 });
+    await page.getByRole('button', { name: /Removed/ }).click();
+    await expect(page.locator(`text=${OFFER_TITLE}`).first()).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByTestId('removed-badge').first()).toBeVisible();
+    await expect(page.getByText('Reason: No longer offered').first()).toBeVisible();
   });
 });

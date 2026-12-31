@@ -35,7 +35,7 @@ The headlines:
 - 9 coordinator zomes and 8 integrity zomes: `misc` is coordinator-only
 - Progenitor pattern — secure designated network creator for trusted bootstrapping
 - Action hash type safety — compile-time distinct types preventing hash kind confusion
-- Active/Archived/Deleted listing status management across requests and offers
+- Active/Archived/Removed listing status management across requests and offers (a listing is removed, never deleted)
 - Sweettest integration tests (177 cases across 25 files, 5 of them under `administration/`; replaced Tryorama in v0.5.0)
 
 **Frontend (SvelteKit + Effect-TS):**

@@ -526,7 +526,8 @@ pub fn get_requests_for_medium_of_exchange(
     GetStrategy::Network,
   )?;
 
-  get_records_for_medium_of_exchange(links)
+  // A removed listing leaves every public list (ruling 51).
+  without_removed(get_records_for_medium_of_exchange(links)?, "requests")
 }
 
 /// Get offers linked to a medium of exchange
@@ -542,7 +543,8 @@ pub fn get_offers_for_medium_of_exchange(
     GetStrategy::Network,
   )?;
 
-  get_records_for_medium_of_exchange(links)
+  // A removed listing leaves every public list (ruling 51).
+  without_removed(get_records_for_medium_of_exchange(links)?, "offers")
 }
 
 // Helper function to get records for a medium of exchange
@@ -825,4 +827,20 @@ pub fn get_medium_of_exchange_approval(medium_of_exchange_hash: ActionHash) -> E
     Some((CatalogueState::Approved, status)) => Some(status),
     _ => None,
   })
+}
+
+/// Leaves out each listing whose latest revision is removed (ruling 51).
+fn without_removed(records: Vec<Record>, zome: &str) -> ExternResult<Vec<Record>> {
+  let mut kept = Vec::new();
+  for record in records {
+    let root = utils::resolve_chain_root(record.action_address().clone());
+    // One listing that cannot be read is left out, as the listing readers do,
+    // rather than failing the whole list.
+    match utils::listing_authority::listing_is_removed(zome, root.clone()) {
+      Ok(false) => kept.push(record),
+      Ok(true) => {}
+      Err(e) => warn!("leaving out a listing in {zome} whose state could not be read ({root}): {e:?}"),
+    }
+  }
+  Ok(kept)
 }

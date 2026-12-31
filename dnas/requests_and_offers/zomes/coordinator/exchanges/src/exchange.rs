@@ -3,7 +3,8 @@ use hdk::prelude::*;
 use utils::{
   errors::{AdministrationError, CommonError},
   find_original_action_hash,
-  grants::{require_grant, Ability},
+  grants::{can_i, require_grant, Ability},
+  listing_authority::ListingOrganisation,
 };
 
 use crate::external_calls::{check_if_entity_is_accepted, get_agent_user, get_user_active_offers};
@@ -171,6 +172,39 @@ fn entry_of<T: TryFrom<SerializedBytes, Error = SerializedBytesError>>(
     .ok_or(CommonError::EntryNotFound(what.to_string()).into())
 }
 
+/// Who may answer a proposal, by responding or countering: the member it was sent
+/// to, or, when it was sent to an organisation's listing, anyone standing for that
+/// listing (ruling 52), except the member whose interest it is about, who would be
+/// answering their own proposal. The grant to carry, if standing for the listing.
+fn answering_grant(agreement: &Agreement, me: &ActionHash) -> ExternResult<Option<ActionHash>> {
+  if *me == agreement.counterparty {
+    return Ok(None);
+  }
+  if &agreement.counterparty != listing_side_of(agreement) {
+    return Err(AdministrationError::Unauthorized.into());
+  }
+  let interest = entry_of::<Interest>(&record_at(agreement.interest.clone(), "interest")?, "interest")?;
+  if interest.user == *me {
+    return Err(CommonError::InvalidData("You proposed this: someone else answers for the listing".to_string()).into());
+  }
+  Ok(Some(my_listing_grant(&agreement.listing)?.ok_or(AdministrationError::Unauthorized)?))
+}
+
+/// A removed listing takes no new interest and no new proposal (ruling 51). Its
+/// latest revision is read from the zome that holds it; validation sees only the
+/// record a link or entry names, not which revision is latest, so this is the
+/// coordinator's rule.
+fn refuse_if_removed(listing: &ActionHash, kind: &ListingType) -> ExternResult<()> {
+  let zome = match kind {
+    ListingType::Offer => "offers",
+    ListingType::Request => "requests",
+  };
+  if utils::listing_authority::listing_is_removed(zome, listing.clone())? {
+    return Err(CommonError::InvalidData("This listing has been removed".to_string()).into());
+  }
+  Ok(())
+}
+
 fn record_at(hash: ActionHash, what: &str) -> ExternResult<Record> {
   get(hash, GetOptions::default())?.ok_or(CommonError::RecordNotFound(what.to_string()).into())
 }
@@ -181,18 +215,80 @@ fn agreement_at(hash: &ActionHash) -> ExternResult<(Record, Agreement)> {
   Ok((record, agreement))
 }
 
-/// Which party the caller is, or an error if neither.
-fn my_party(agreement: &Agreement) -> ExternResult<ActionHash> {
-  let me = my_accepted_user()?;
-  if me == agreement.provider || me == agreement.receiver {
-    Ok(me)
-  } else {
-    Err(AdministrationError::Unauthorized.into())
+/// The user an agreement names for its listing's side.
+fn listing_side_of(agreement: &Agreement) -> &ActionHash {
+  match agreement.listing_type {
+    ListingType::Offer => &agreement.provider,
+    ListingType::Request => &agreement.receiver,
   }
 }
 
-fn by_author(records: &[Record], author: &AgentPubKey) -> Option<Record> {
-  records.iter().find(|r| r.action().author() == author).cloned()
+/// The caller's ManageListings grant for the organisation a listing names, if
+/// the caller holds one: what lets them stand for an organisation's listing in
+/// its exchanges (ruling 52). `None` for a personal listing.
+fn my_listing_grant(listing: &ActionHash) -> ExternResult<Option<ActionHash>> {
+  let record = must_get_valid_record(listing.clone())?;
+  let named: Option<ListingOrganisation> = record.entry().to_app_option().ok().flatten();
+  match named.and_then(|n| n.organization) {
+    Some(org) => can_i(Ability::ManageListings, Some(org)),
+    None => Ok(None),
+  }
+}
+
+/// Which side the caller writes for, and the grant they carry to do it.
+pub struct MySide {
+  pub user: ActionHash,
+  pub listing_side: bool,
+  /// Set when the caller writes for the listing's side without being its named
+  /// party: their ManageListings grant for the listing's organisation.
+  pub listing_grant: Option<ActionHash>,
+}
+
+/// The caller's side of an agreement: a named party, or someone standing for an
+/// organisation's listing in its named party's place (ruling 52).
+fn my_side(agreement: &Agreement) -> ExternResult<MySide> {
+  let me = my_accepted_user()?;
+  let listing_user = listing_side_of(agreement).clone();
+  if me == listing_user {
+    return Ok(MySide { user: me, listing_side: true, listing_grant: None });
+  }
+  if me == agreement.provider || me == agreement.receiver {
+    return Ok(MySide { user: me, listing_side: false, listing_grant: None });
+  }
+  match my_listing_grant(&agreement.listing)? {
+    Some(grant) => Ok(MySide { user: me, listing_side: true, listing_grant: Some(grant) }),
+    None => Err(AdministrationError::Unauthorized.into()),
+  }
+}
+
+/// Of `records` (completions or reviews), the one written for a side. The
+/// interest's side writes its own; anything else validation accepted was written
+/// for the listing's side, by its named party or someone standing for it.
+///
+/// The earliest of a side's records, by timestamp and then action hash. Validation
+/// cannot see a side's other entries, so a second completion or review on the same
+/// side is written; every reader takes the same one.
+fn for_side(records: &[Record], interest_agent: &AgentPubKey, listing_side: bool) -> Option<Record> {
+  earliest(records.iter().filter(|r| (r.action().author() != interest_agent) == listing_side))
+}
+
+/// The earliest record, by timestamp and then action hash, so every reader agrees
+/// whatever order links come back in.
+fn earliest<'a>(records: impl Iterator<Item = &'a Record>) -> Option<Record> {
+  records
+    .min_by(|a, b| {
+      (a.action().timestamp(), a.action_address()).cmp(&(b.action().timestamp(), b.action_address()))
+    })
+    .cloned()
+}
+
+/// The agent behind an agreement's interest side.
+fn interest_agent_of(agreement: &Agreement) -> ExternResult<AgentPubKey> {
+  let user = match agreement.listing_type {
+    ListingType::Offer => &agreement.receiver,
+    ListingType::Request => &agreement.provider,
+  };
+  Ok(record_at(user.clone(), "party")?.action().author().clone())
 }
 
 /// Completion and review presuppose an accepted agreement that has not been
@@ -281,8 +377,8 @@ fn assemble(agreement_record: Record) -> ExternResult<Exchange> {
   let countered_by = links_from(hash, LinkTypes::AgreementCounters)?
     .into_iter()
     .find_map(|link| link.target.into_action_hash());
-  let response = responses.into_iter().next();
-  let cancellation = cancellations.into_iter().next();
+  let response = earliest(responses.iter());
+  let cancellation = earliest(cancellations.iter());
   // Completions and reviews are authored by agents; the parties are user
   // hashes. Split them by the agents behind the party records so readers
   // see roles, not keys.
@@ -294,10 +390,17 @@ fn assemble(agreement_record: Record) -> ExternResult<Exchange> {
     .action()
     .author()
     .clone();
-  let provider_completion = by_author(&completions, &provider_agent);
-  let receiver_completion = by_author(&completions, &receiver_agent);
-  let provider_review = by_author(&reviews, &provider_agent);
-  let receiver_review = by_author(&reviews, &receiver_agent);
+  // The listing's side may be written for by someone standing in for its named
+  // party (ruling 52), so entries are sorted by side: the interest's side by its
+  // own agent, the listing's side by everything else.
+  let (interest_agent, provider_is_listing) = match agreement.listing_type {
+    ListingType::Offer => (receiver_agent.clone(), true),
+    ListingType::Request => (provider_agent.clone(), false),
+  };
+  let provider_completion = for_side(&completions, &interest_agent, provider_is_listing);
+  let receiver_completion = for_side(&completions, &interest_agent, !provider_is_listing);
+  let provider_review = for_side(&reviews, &interest_agent, provider_is_listing);
+  let receiver_review = for_side(&reviews, &interest_agent, !provider_is_listing);
   let status = derive_status(
     response.as_ref(),
     cancellation.as_ref(),
@@ -326,6 +429,7 @@ fn assemble(agreement_record: Record) -> ExternResult<Exchange> {
 pub fn create_interest(input: CreateInterestInput) -> ExternResult<Record> {
   let me = my_accepted_user()?;
   let listing = root(input.listing)?;
+  refuse_if_removed(&listing, &input.listing_type)?;
   let listing_record = must_get_valid_record(listing.clone())?;
   if listing_record.action().author() == &my_pubkey()? {
     return Err(CommonError::InvalidData("a member cannot register interest in their own listing".to_string()).into());
@@ -412,21 +516,27 @@ pub fn create_agreement(input: CreateAgreementInput) -> ExternResult<Record> {
   if interest_entry.listing != listing {
     return Err(CommonError::InvalidData("interest is for a different listing".to_string()).into());
   }
+  refuse_if_removed(&listing, &interest_entry.listing_type)?;
   let interest_author = interest_record.action().author().clone();
 
-  let other_agent = if me == listing_author {
-    interest_author.clone()
-  } else if me == interest_author {
-    listing_author.clone()
+  // The caller writes for the interest's side, or for the listing's: as its
+  // poster, or, on an organisation's listing, holding ManageListings there
+  // (ruling 52). The interest's side names the poster as the listing's party.
+  let (other_agent, listing_grant) = if me == interest_author {
+    (listing_author.clone(), None)
+  } else if me == listing_author {
+    (interest_author.clone(), None)
+  } else if let Some(grant) = my_listing_grant(&listing)? {
+    (interest_author.clone(), Some(grant))
   } else {
     return Err(AdministrationError::Unauthorized.into());
   };
   let other_user = user_for_agent(other_agent)?;
 
-  let (listing_author_user, interested_user) = if me == listing_author {
-    (my_user.clone(), other_user.clone())
-  } else {
+  let (listing_author_user, interested_user) = if me == interest_author {
     (other_user.clone(), my_user.clone())
+  } else {
+    (my_user.clone(), other_user.clone())
   };
   let (provider, receiver) = match input.listing_type {
     ListingType::Offer => (listing_author_user, interested_user),
@@ -467,6 +577,7 @@ pub fn create_agreement(input: CreateAgreementInput) -> ExternResult<Record> {
     delivery_timeframe: input.delivery_timeframe,
     counters: None,
     grant: Some(grant),
+    listing_grant,
   }))?;
   create_link(listing, hash.clone(), LinkTypes::ListingAgreements, ())?;
   create_link(my_user, hash.clone(), LinkTypes::UserAgreements, ())?;
@@ -485,9 +596,9 @@ pub fn counter_agreement(input: CounterAgreementInput) -> ExternResult<Record> {
   let countered_hash = root(input.agreement)?;
   let (_, countered) = agreement_at(&countered_hash)?;
   let me = my_accepted_user()?;
-  if me != countered.counterparty {
-    return Err(AdministrationError::Unauthorized.into());
-  }
+  let listing_grant = answering_grant(&countered, &me)?;
+  // A counter is a new proposal, which a removed listing does not take (ruling 51).
+  refuse_if_removed(&countered.listing, &countered.listing_type)?;
   if !links_from(countered_hash.clone(), LinkTypes::AgreementResponses)?.is_empty() {
     return Err(CommonError::InvalidData("this proposal already has a response".to_string()).into());
   }
@@ -503,12 +614,13 @@ pub fn counter_agreement(input: CounterAgreementInput) -> ExternResult<Record> {
     agreement: countered_hash.clone(),
     accepted: false,
     note: COUNTERED_NOTE.to_string(),
+    listing_grant: listing_grant.clone(),
   }))?;
 
   // The counter is the very next action after the decline: validation requires
   // it, so one decline can only ever back one counter. Links come after both.
   // The proposal's author becomes the one this counter is sent to.
-  let other_user = countered_writer(&countered, &me);
+  let other_user = countered_writer(&countered, &countered.counterparty);
   let hash = create_entry(&EntryTypes::Agreement(Agreement {
     listing: countered.listing.clone(),
     listing_type: countered.listing_type.clone(),
@@ -530,6 +642,7 @@ pub fn counter_agreement(input: CounterAgreementInput) -> ExternResult<Record> {
     terms: countered.terms.clone(),
     delivery_timeframe: input.delivery_timeframe,
     grant: Some(grant),
+    listing_grant,
     counters: Some(Countering {
       agreement: countered_hash.clone(),
       decline: decline.clone(),
@@ -558,19 +671,23 @@ pub fn respond_to_agreement(input: RespondInput) -> ExternResult<Record> {
   let agreement_hash = root(input.agreement)?;
   let (_, agreement) = agreement_at(&agreement_hash)?;
   let me = my_accepted_user()?;
-  if me != agreement.counterparty {
-    return Err(AdministrationError::Unauthorized.into());
-  }
+  let listing_grant = answering_grant(&agreement, &me)?;
   if !links_from(agreement_hash.clone(), LinkTypes::AgreementResponses)?.is_empty() {
     return Err(CommonError::InvalidData("this agreement already has a response".to_string()).into());
   }
   if !links_from(agreement_hash.clone(), LinkTypes::AgreementCancellations)?.is_empty() {
     return Err(CommonError::InvalidData("this proposal was withdrawn".to_string()).into());
   }
+  // Nothing new is agreed on a removed listing (Sam, 30 December): an open proposal
+  // can still be declined, which closes it, but not accepted.
+  if input.accepted {
+    refuse_if_removed(&agreement.listing, &agreement.listing_type)?;
+  }
   let hash = create_entry(&EntryTypes::Response(Response {
     agreement: agreement_hash.clone(),
     accepted: input.accepted,
     note: input.note,
+    listing_grant,
   }))?;
   create_link(agreement_hash, hash.clone(), LinkTypes::AgreementResponses, ())?;
   record_at(hash, "response")
@@ -580,14 +697,15 @@ pub fn respond_to_agreement(input: RespondInput) -> ExternResult<Record> {
 pub fn complete_agreement(agreement: ActionHash) -> ExternResult<Record> {
   let agreement_hash = root(agreement)?;
   let (_, agreement) = agreement_at(&agreement_hash)?;
-  my_party(&agreement)?;
+  let side = my_side(&agreement)?;
   require_accepted(&agreement_hash)?;
   let existing = records_from(agreement_hash.clone(), LinkTypes::AgreementCompletions)?;
-  if by_author(&existing, &my_pubkey()?).is_some() {
-    return Err(CommonError::InvalidData("you have already marked this exchange done".to_string()).into());
+  if for_side(&existing, &interest_agent_of(&agreement)?, side.listing_side).is_some() {
+    return Err(CommonError::InvalidData("your side has already marked this exchange done".to_string()).into());
   }
   let hash = create_entry(&EntryTypes::Completion(Completion {
     agreement: agreement_hash.clone(),
+    listing_grant: side.listing_grant,
   }))?;
   create_link(agreement_hash, hash.clone(), LinkTypes::AgreementCompletions, ())?;
   record_at(hash, "completion")
@@ -597,11 +715,11 @@ pub fn complete_agreement(agreement: ActionHash) -> ExternResult<Record> {
 pub fn review_agreement(input: ReviewInput) -> ExternResult<Record> {
   let agreement_hash = root(input.agreement)?;
   let (_, agreement) = agreement_at(&agreement_hash)?;
-  my_party(&agreement)?;
+  let side = my_side(&agreement)?;
   require_accepted(&agreement_hash)?;
   let existing = records_from(agreement_hash.clone(), LinkTypes::AgreementReviews)?;
-  if by_author(&existing, &my_pubkey()?).is_some() {
-    return Err(CommonError::InvalidData("you have already reviewed this exchange".to_string()).into());
+  if for_side(&existing, &interest_agent_of(&agreement)?, side.listing_side).is_some() {
+    return Err(CommonError::InvalidData("your side has already reviewed this exchange".to_string()).into());
   }
   let hash = create_entry(&EntryTypes::Review(Review {
     agreement: agreement_hash.clone(),
@@ -609,6 +727,7 @@ pub fn review_agreement(input: ReviewInput) -> ExternResult<Record> {
     on_time: input.on_time,
     as_agreed: input.as_agreed,
     comment: input.comment,
+    listing_grant: side.listing_grant,
   }))?;
   create_link(agreement_hash, hash.clone(), LinkTypes::AgreementReviews, ())?;
   record_at(hash, "review")
@@ -618,10 +737,11 @@ pub fn review_agreement(input: ReviewInput) -> ExternResult<Record> {
 pub fn cancel_agreement(input: CancelInput) -> ExternResult<Record> {
   let agreement_hash = root(input.agreement)?;
   let (_, agreement) = agreement_at(&agreement_hash)?;
-  my_party(&agreement)?;
+  let side = my_side(&agreement)?;
   let hash = create_entry(&EntryTypes::Cancellation(Cancellation {
     agreement: agreement_hash.clone(),
     note: input.note,
+    listing_grant: side.listing_grant,
   }))?;
   create_link(agreement_hash, hash.clone(), LinkTypes::AgreementCancellations, ())?;
   record_at(hash, "cancellation")

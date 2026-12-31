@@ -109,8 +109,8 @@ pub enum LinkTypes {
     AllRequests,                  // Legacy (still present for compatibility)
     ActiveRequests,               // Path("requests.active") -> Active requests only
     ArchivedRequests,             // Path("requests.archived") -> Archived requests only
-    UserRequests,                 // UserProfile -> Requests created by user
-    OrganizationRequests,         // Organization -> Requests associated with organization
+    UserRequests,                 // User -> Requests created by user (original record)
+    OrganizationRequests,         // Organization -> Requests posted for it (original record)
     RequestCreator,               // Request -> UserProfile (creator of request)
     RequestOrganization,          // Request -> Organization (if associated)
 }
@@ -120,7 +120,7 @@ pub enum LinkTypes {
 
 The application uses separate DHT paths for active and archived requests to optimize query performance:
 
-- **ActiveRequests**: `Path("requests.active")` → Request (for visible/active requests)
+- **ActiveRequests**: `Path("requests.active")` → Request (for visible/active requests); the request's original record, never a revision
 - **ArchivedRequests**: `Path("requests.archived")` → Request (for archived requests)
 
 **Benefits**:
@@ -194,8 +194,8 @@ pub enum LinkTypes {
     AllOffers,                    // Legacy (still present for compatibility)
     ActiveOffers,                 // Path("offers.active") -> Active offers only
     ArchivedOffers,               // Path("offers.archived") -> Archived offers only
-    UserOffers,                   // UserProfile -> Offers created by user
-    OrganizationOffers,           // Organization -> Offers associated with organization
+    UserOffers,                   // User -> Offers created by user (original record)
+    OrganizationOffers,           // Organization -> Offers posted for it (original record)
     OfferCreator,                 // Offer -> UserProfile (creator of offer)
     OfferOrganization,            // Offer -> Organization (if associated)
 }
@@ -205,7 +205,7 @@ pub enum LinkTypes {
 
 The application uses separate DHT paths for active and archived items to optimize query performance:
 
-- **ActiveOffers**: `Path("offers.active")` → Offer (for visible/active offers)
+- **ActiveOffers**: `Path("offers.active")` → Offer (for visible/active offers); the offer's original record, never a revision
 - **ArchivedOffers**: `Path("offers.archived")` → Offer (for archived offers)
 
 **Benefits**:

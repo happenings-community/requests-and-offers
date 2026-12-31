@@ -167,6 +167,10 @@ pub enum End {
   Path(&'static [&'static str]),
   /// A create or update action that writes one of these entry types.
   Record(&'static [EntryKind]),
+  /// A create action, the root of its chain, that writes one of these entry types.
+  /// For an index written once at creation: readers take the latest revision from
+  /// the root, and from a revision they would find none (stewarding step 3).
+  Original(&'static [EntryKind]),
 }
 
 /// The index of a named integrity zome in this DNA.
@@ -220,7 +224,7 @@ pub fn check_end(hash: &AnyLinkableHash, end: &End, which: &str) -> ExternResult
       }
       Ok(Err(LinkProblem::NotOneOfPaths { which: which.to_string(), paths: paths.join(", ") }))
     }
-    End::Record(kinds) => {
+    End::Record(kinds) | End::Original(kinds) => {
       let Some(action_hash) = hash.clone().into_action_hash() else {
         return Ok(Err(LinkProblem::NotARecord(which.to_string())));
       };
@@ -228,6 +232,9 @@ pub fn check_end(hash: &AnyLinkableHash, end: &End, which: &str) -> ExternResult
       let action = action.action();
       if !matches!(action.data, ActionData::Create(_) | ActionData::Update(_)) {
         return Ok(Err(LinkProblem::NotACreateOrUpdate(which.to_string())));
+      }
+      if matches!(end, End::Original(_)) && !matches!(action.data, ActionData::Create(_)) {
+        return Ok(Err(LinkProblem::NotAnOriginal(which.to_string())));
       }
       for kind in kinds.iter() {
         if writes(action, kind)? {

@@ -36,12 +36,26 @@ export interface OffersService {
   readonly getUserOffersRecords: (userHash: ActionHash) => E.Effect<Record[], OfferError>;
   readonly getUserActiveOffersRecords: (userHash: ActionHash) => E.Effect<Record[], OfferError>;
   readonly getUserArchivedOffersRecords: (userHash: ActionHash) => E.Effect<Record[], OfferError>;
+  /** A member's own removed offers, for their My Listings (ruling 51). */
+  readonly getUserRemovedOffersRecords: (userHash: ActionHash) => E.Effect<Record[], OfferError>;
   readonly getOrganizationOffersRecords: (
     organizationHash: ActionHash
   ) => E.Effect<Record[], OfferError>;
   readonly getOfferCreator: (offerHash: ActionHash) => E.Effect<ActionHash | null, OfferError>;
   readonly getOfferOrganization: (offerHash: ActionHash) => E.Effect<ActionHash | null, OfferError>;
-  readonly deleteOffer: (offerHash: ActionHash) => E.Effect<boolean, OfferError>;
+  /**
+   * Removes an offer: hidden from every public list, kept for its creator, nothing
+   * erased (ruling 51). `reason` is required when someone other than the creator removes it.
+   */
+  readonly removeOffer: (
+    offerHash: ActionHash,
+    reason?: string | null
+  ) => E.Effect<Record, OfferError>;
+  /** Restores a removed offer to active, with the same reason rule. */
+  readonly restoreOffer: (
+    offerHash: ActionHash,
+    reason?: string | null
+  ) => E.Effect<Record, OfferError>;
   readonly archiveOffer: (offerHash: ActionHash) => E.Effect<boolean, OfferError>;
   readonly getMyListings: (userHash: ActionHash) => E.Effect<Record[], OfferError>;
   readonly getOffersByTag: (tag: string) => E.Effect<Record[], OfferError>;
@@ -152,6 +166,9 @@ export const OffersServiceLive: Layer.Layer<OffersServiceTag, never, HolochainCl
       const getUserArchivedOffersRecords = (userHash: ActionHash): E.Effect<Record[], OfferError> =>
         wrapZomeCall('offers', 'get_user_archived_offers', userHash);
 
+      const getUserRemovedOffersRecords = (userHash: ActionHash): E.Effect<Record[], OfferError> =>
+        wrapZomeCall('offers', 'get_user_removed_offers', userHash);
+
       const getOrganizationOffersRecords = (
         organizationHash: ActionHash
       ): E.Effect<Record[], OfferError> =>
@@ -165,8 +182,23 @@ export const OffersServiceLive: Layer.Layer<OffersServiceTag, never, HolochainCl
       ): E.Effect<ActionHash | null, OfferError> =>
         wrapZomeCall('offers', 'get_offer_organization', offerHash);
 
-      const deleteOffer = (offerHash: ActionHash): E.Effect<boolean, OfferError> =>
-        wrapZomeCall('offers', 'delete_offer', offerHash);
+      const removeOffer = (
+        offerHash: ActionHash,
+        reason?: string | null
+      ): E.Effect<Record, OfferError> =>
+        wrapZomeCall('offers', 'remove_offer', {
+          original_action_hash: offerHash,
+          reason: reason ?? null
+        });
+
+      const restoreOffer = (
+        offerHash: ActionHash,
+        reason?: string | null
+      ): E.Effect<Record, OfferError> =>
+        wrapZomeCall('offers', 'restore_offer', {
+          original_action_hash: offerHash,
+          reason: reason ?? null
+        });
 
       const archiveOffer = (offerHash: ActionHash): E.Effect<boolean, OfferError> =>
         wrapZomeCall('offers', 'archive_offer', offerHash);
@@ -202,10 +234,12 @@ export const OffersServiceLive: Layer.Layer<OffersServiceTag, never, HolochainCl
         getUserOffersRecords,
         getUserActiveOffersRecords,
         getUserArchivedOffersRecords,
+        getUserRemovedOffersRecords,
         getOrganizationOffersRecords,
         getOfferCreator,
         getOfferOrganization,
-        deleteOffer,
+        removeOffer,
+        restoreOffer,
         archiveOffer,
         getMyListings,
         getOffersByTag,

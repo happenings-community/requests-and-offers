@@ -128,14 +128,22 @@ describe('Requests Store', () => {
     expect(result).toBeDefined();
   });
 
-  it('should delete a request', async () => {
+  it('removes a request, passing the reason on (ruling 51)', async () => {
     const mockRecord = await createMockRecord();
     const mockHash = mockRecord.signed_action.hashed.hash;
 
-    const effect = pipe(store.deleteRequest(mockHash));
+    const effect = pipe(store.removeRequest(mockHash, 'duplicate'));
 
     await runEffect(effect);
-    expect(mockRequestsService.deleteRequest).toHaveBeenCalledWith(mockHash);
+    expect(mockRequestsService.removeRequest).toHaveBeenCalledWith(mockHash, 'duplicate');
+  });
+
+  it('restores a request', async () => {
+    const mockRecord = await createMockRecord();
+    const mockHash = mockRecord.signed_action.hashed.hash;
+
+    await runEffect(store.restoreRequest(mockHash, null));
+    expect(mockRequestsService.restoreRequest).toHaveBeenCalledWith(mockHash, null);
   });
 
   /**
@@ -143,7 +151,7 @@ describe('Requests Store', () => {
    * hREA store could not tell which proposals an edit had noted under another hash. The
    * chain is read before the delete and travels with the event.
    */
-  it('reads the request chain before deleting it and hands it to the deleted event', async () => {
+  it('reads the request chain before removing it and hands it to the deleted event', async () => {
     const { storeEventBus } = await import('$lib/stores/storeEvents');
     const root = (await createMockRecord()).signed_action.hashed.hash;
     const latest = await createMockRecord();
@@ -160,19 +168,19 @@ describe('Requests Store', () => {
         return latest;
       })
     );
-    vi.spyOn(mockRequestsService, 'deleteRequest').mockImplementation(() =>
+    vi.spyOn(mockRequestsService, 'removeRequest').mockImplementation(() =>
       Effect.sync(() => {
-        order.push('delete');
-        return true;
+        order.push('remove');
+        return latest;
       })
     );
     const seen: unknown[] = [];
     const off = storeEventBus.on('request:deleted', (payload) => seen.push(payload));
 
-    await runEffect(store.deleteRequest(latestHash));
+    await runEffect(store.removeRequest(latestHash));
     off();
 
-    expect(order).toEqual(['read', 'delete']);
+    expect(order).toEqual(['read', 'remove']);
     expect(seen).toEqual([{ requestHash: latestHash, chainHashes: [latestHash, root] }]);
   });
 

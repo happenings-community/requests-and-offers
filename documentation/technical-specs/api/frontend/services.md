@@ -141,9 +141,14 @@ export interface RequestsService {
     hash: ActionHash,
     input: UpdateRequestInput,
   ) => Effect.Effect<UIRequest, RequestError>;
-  readonly deleteRequest: (
-    hash: ActionHash,
-  ) => Effect.Effect<void, RequestError>;
+  readonly removeRequest: (
+    requestHash: ActionHash,
+    reason?: string | null,
+  ) => Effect.Effect<Record, RequestError>;
+  readonly restoreRequest: (
+    requestHash: ActionHash,
+    reason?: string | null,
+  ) => Effect.Effect<Record, RequestError>;
   readonly fulfillRequest: (
     hash: ActionHash,
   ) => Effect.Effect<UIRequest, RequestError>;
@@ -178,7 +183,8 @@ export interface OffersService {
     hash: ActionHash,
     input: UpdateOfferInput,
   ) => Effect.Effect<UIOffer, OfferError>;
-  readonly deleteOffer: (hash: ActionHash) => Effect.Effect<void, OfferError>;
+  readonly removeOffer: (offerHash: ActionHash, reason?: string | null) => Effect.Effect<Record, OfferError>;
+  readonly restoreOffer: (offerHash: ActionHash, reason?: string | null) => Effect.Effect<Record, OfferError>;
   readonly acceptOffer: (
     hash: ActionHash,
   ) => Effect.Effect<UIOffer, OfferError>;

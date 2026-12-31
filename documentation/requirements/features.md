@@ -234,7 +234,7 @@ pub struct Request {
   pub interaction_type: InteractionType,
   /// Generic links related to the request
   pub links: Vec<String>,
-  /// The status of the request (Active, Archived, Deleted)
+  /// The status of the request (Active, Archived, Removed)
   pub status: ListingStatus,
 }
 ```
@@ -251,7 +251,7 @@ pub enum ContactPreference {
 pub enum ListingStatus {
   Active,
   Archived,
-  Deleted, // Soft delete
+  Removed, // never deleted; `Deleted` still reads
 }
 
 pub enum InteractionType {
@@ -303,7 +303,7 @@ _Note: Service Types integration is handled through separate linking mechanisms 
 - **`time_zone`**: (Optional String) Requester's time zone
 - **`interaction_type`**: (InteractionType enum) Whether virtual or in-person interaction
 - **`links`**: (Vec<String>) Generic links for extensibility and integration
-- **`status`**: (ListingStatus enum) Active, Archived, or Deleted (soft delete); defaults to Active
+- **`status`**: (ListingStatus enum) Active, Archived, or Removed (removed by status, never deleted); defaults to Active
 
 **Service Types Integration:**
 Service types are linked to requests through separate linking mechanisms rather than direct embedding, enabling flexible categorization and tag-based discovery.
@@ -336,7 +336,7 @@ pub struct Offer {
   pub interaction_type: InteractionType,
   /// Generic links related to the offer
   pub links: Vec<String>,
-  /// The status of the offer (Active, Archived, Deleted)
+  /// The status of the offer (Active, Archived, Removed)
   pub status: ListingStatus,
 }
 ```
@@ -358,7 +358,7 @@ _Note: Service Types integration is handled through separate linking mechanisms 
 - **`time_zone`**: (Optional String) Offerer's time zone
 - **`interaction_type`**: (InteractionType enum) Whether virtual or in-person interaction
 - **`links`**: (Vec<String>) Generic links for extensibility and integration
-- **`status`**: (ListingStatus enum) Active, Archived, or Deleted (soft delete); defaults to Active
+- **`status`**: (ListingStatus enum) Active, Archived, or Removed (removed by status, never deleted); defaults to Active
 
 **Service Types Integration:**
 Service types are linked to offers through separate linking mechanisms rather than direct embedding, enabling flexible categorization and tag-based discovery.

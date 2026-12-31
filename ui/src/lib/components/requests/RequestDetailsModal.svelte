@@ -17,11 +17,12 @@
   import administrationStore from '$lib/stores/administration.store.svelte';
   import requestsStore from '$lib/stores/requests.store.svelte';
   import type { ModalComponent, ModalSettings } from '@skeletonlabs/skeleton';
-  import ConfirmModal from '$lib/components/shared/dialogs/ConfirmModal.svelte';
+  import PromptModal from '$lib/components/shared/dialogs/PromptModal.svelte';
+  import { listingStatusPrompt, reasonFrom } from '$lib/utils/listing-removal';
   import MediumOfExchangeTag from '$lib/components/mediums-of-exchange/MediumOfExchangeTag.svelte';
   import ServiceTypeTag from '$lib/components/service-types/ServiceTypeTag.svelte';
   import ContactDisplay from '$lib/components/shared/listings/ContactDisplay.svelte';
-  import type { UIRequest, UIUser, UIOrganization, ConfirmModalMeta } from '$lib/types/ui';
+  import type { UIRequest, UIUser, UIOrganization } from '$lib/types/ui';
   import { TimePreferenceHelpers } from '$lib/types/holochain';
   import { runEffect } from '$lib/utils/effect';
   import MarkdownRenderer from '$lib/components/shared/MarkdownRenderer.svelte';
@@ -37,7 +38,7 @@
   const toastStore = getToastStore();
 
   // Register the ConfirmModal component
-  const confirmModalComponent: ModalComponent = { ref: ConfirmModal };
+  const promptModalComponent: ModalComponent = { ref: PromptModal };
 
   const meta = $derived.by(() => {
     return $modalStore[0]?.meta as RequestDetailsModalMeta;
@@ -50,51 +51,32 @@
   const { currentUser } = $derived(usersStore);
   const { agentIsAdministrator } = $derived(administrationStore);
 
-  const canEdit = $derived.by(() => {
-    if (!request || !currentUser?.original_action_hash) return false;
+  /** Whether the current user posted this request: their removal needs no reason. */
+  const isCreator = $derived.by(() =>
+    Boolean(
+      request?.creator &&
+        currentUser?.original_action_hash &&
+        request.creator.toString() === currentUser.original_action_hash.toString()
+    )
+  );
 
-    // User can edit if they created the request
-    if (request.creator) {
-      return request.creator.toString() === currentUser.original_action_hash.toString();
-    }
-
-    // Admin can edit any request
-    if (agentIsAdministrator) {
-      return true;
-    }
-
-    // User can edit if they are an organization coordinator
-    if (request.organization && organization?.coordinators) {
-      return organization.coordinators.some(
-        (coord) => coord.toString() === currentUser.original_action_hash?.toString()
-      );
-    }
-
-    return false;
-  });
-
+  /**
+   * Who may remove it (ruling 51): its creator; an administrator; or, for an
+   * organisation's request, its coordinators. Validation holds the same rule.
+   */
   const canDelete = $derived.by(() => {
     if (!request || !currentUser?.original_action_hash) return false;
-
-    // User can delete if they created the request
-    if (request.creator) {
-      return request.creator.toString() === currentUser.original_action_hash.toString();
-    }
-
-    // Admin can delete any request
-    if (agentIsAdministrator) {
-      return true;
-    }
-
-    // User can delete if they are an organization coordinator
+    if (isCreator || agentIsAdministrator) return true;
     if (request.organization && organization?.coordinators) {
       return organization.coordinators.some(
         (coord) => coord.toString() === currentUser.original_action_hash?.toString()
       );
     }
-
     return false;
   });
+
+  /** Who may edit it: the same people as may remove it (ruling 51's may_edit). */
+  const canEdit = $derived(canDelete);
 
   // State for creator and organization
   let creator: UIUser | null = $state(null);
@@ -136,25 +118,18 @@
     }
   }
 
-  // Handle delete action
+  // Remove: hidden from public lists, kept, restorable (ruling 51)
   function handleDelete() {
     if (!request?.original_action_hash) return;
 
-    // Create modal settings
     const modalSettings: ModalSettings = {
       type: 'component',
-      component: confirmModalComponent,
-      meta: {
-        message: 'Are you sure you want to delete this request?',
-        confirmLabel: 'Delete',
-        cancelLabel: 'Cancel'
-      } as ConfirmModalMeta,
-      response: (confirmed: boolean) => {
-        if (confirmed) {
-          // First close the confirmation modal
+      component: promptModalComponent,
+      meta: listingStatusPrompt('request', 'remove', isCreator),
+      response: (response: { data: FormData } | undefined) => {
+        if (response) {
           modalStore.close();
-          // Then perform the delete operation
-          deleteRequest();
+          removeNow(reasonFrom(response.data));
         }
       }
     };
@@ -163,19 +138,18 @@
     queueAndReverseModal(modalSettings, modalStore);
   }
 
-  // Function to actually delete the request
-  async function deleteRequest() {
+  // Remove the request, with the reason given
+  async function removeNow(reason: string | null) {
     if (!request?.original_action_hash) return;
 
     try {
-      // Implement delete functionality
-      await runEffect(requestsStore.deleteRequest(request.original_action_hash));
+      await runEffect(requestsStore.removeRequest(request.original_action_hash, reason));
 
       // Close all modals
       modalStore.clear();
 
       toastStore.trigger({
-        message: 'Request deleted successfully!',
+        message: 'Request removed',
         background: 'variant-filled-success'
       });
 
@@ -186,9 +160,9 @@
         goto(paths.requests());
       }
     } catch (err) {
-      console.error('Failed to delete request:', err);
+      console.error('Failed to remove request:', err);
       toastStore.trigger({
-        message: `Failed to delete request: ${err instanceof Error ? err.message : String(err)}`,
+        message: `Couldn't remove this request: ${err instanceof Error ? err.message : String(err)}`,
         background: 'variant-filled-error'
       });
     }
@@ -498,7 +472,7 @@
       {/if}
 
       {#if canDelete || agentIsAdministrator}
-        <button class="variant-filled-error btn" onclick={handleDelete}> Delete </button>
+        <button class="variant-filled-error btn" onclick={handleDelete}> Remove </button>
       {/if}
     </footer>
   </div>

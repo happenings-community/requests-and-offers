@@ -1967,6 +1967,10 @@ mod validation_reason_tests {
       G::IndexTombstoneRefused,
       "a grant index is a record and is never tombstoned",
     );
+    reads(
+      G::RosterTombstoneRefused,
+      "an administrator roster link is never tombstoned: removing an administrator revokes their grant, and the roster lists only those whose grant stands",
+    );
   }
 
   #[test]

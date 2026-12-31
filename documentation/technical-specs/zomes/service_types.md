@@ -72,6 +72,8 @@ pub struct ServiceType {
 
 (Note: `RequestToServiceType` and `OfferToServiceType` links are defined in their respective zomes but are crucial for understanding how `ServiceTypes` are consumed. These links should only target _approved_ `ServiceType` entries.)
 
+**The four links between a service type and the listings that name it (`ServiceTypeToRequest`, `RequestToServiceType`, `ServiceTypeToOffer`, `OfferToServiceType`) are never tombstoned** (#234). A listing's entry names its service type, which never changes (#257); a removal leaves the links (readers leave a removed listing out, ruling 51); and a retired or rejected service type stays named by its listings. `unlink_from_service_type` and `delete_all_service_type_links_for_entity` refuse with `CatalogueError::ListingLinksStay`, and `reject_approved_service_type` no longer removes any link.
+
 ## 3. Coordinator Zome (`service_types_coordinator`)
 
 ### 3.1. Path Anchors Used
@@ -262,7 +264,7 @@ Input/Output structs (e.g., `SuggestServiceTypeInput`) are defined in Rust for c
   - To validate that `ServiceType` ActionHashes provided during `Request`/`Offer` creation/update correspond to _approved_ `ServiceType`s. This is typically done by calling `get_service_type` and then checking its linkage to the `service_types.status.approved` anchor, or by ensuring the `ActionHash` is part of the list returned by `get_approved_service_types`.
 
 - **Calls to `requests_coordinator` and `offers_coordinator`:**
-  - During `reject_service_type` or `admin_delete_service_type`, cross-zome calls are made to clean up links from existing `Request` and `Offer` entries that referenced the affected `ServiceType`.
+  - None to clean up links: rejecting or retiring a service type leaves the links from the listings that name it (#234).
   - Tag-based discovery functions coordinate with both coordinators to provide cross-entity discovery.
 
 ## 4. Testing Status

@@ -60,6 +60,8 @@ pub struct MediumOfExchange {
   - **Purpose**: Links original entries to their updates for version tracking.
   - **Rule**: a revision of this very medium (`check_update_link`), linked by the revision's author; never tombstoned. Readers take the newest revision whose author counted, on the admin grant it carries, just before writing it (ruling 61, `utils::grants::latest_counted_revision`), else the original; so neither a member's own medium nor a revision by an administrator since removed or suspended is read as the latest.
 
+**The four links between a medium and the listings that name it are never tombstoned** (#234): a listing's entry names its mediums, which never change; a removal leaves the links (ruling 51); and a retired medium stays named by its listings.
+
 - **`MediumOfExchangeToRequest`**
   - **Base**: `ActionHash` of a `MediumOfExchange` entry.
   - **Target**: `ActionHash` of a `Request` entry.
@@ -197,9 +199,8 @@ Input/Output structs are defined in Rust for type safety and clarity.
   - **Returns**: Success confirmation.
 
 - **`unlink_from_medium_of_exchange(input: MediumOfExchangeLinkInput) -> ExternResult<()>`**
-  - **Description**: Removes bidirectional links between a medium of exchange and a request or offer.
-  - **Access Control**: Public.
-  - **Returns**: Success confirmation.
+  - **Description**: Refused with `CatalogueError::ListingLinksStay`: the links between a medium and a listing are never removed (#234). The call stays so a client that makes it is told why.
+  - **Returns**: The refusal.
 
 - **`update_medium_of_exchange_links(input: UpdateMediumOfExchangeLinksInput) -> ExternResult<()>`**
   - **Description**: Updates all medium of exchange links for a request or offer, efficiently adding new links and removing outdated ones. A medium the listing's original already names is linked again whatever its state, so a listing naming a retired medium can still be edited; only a medium it does not yet name must be approved.
@@ -212,9 +213,8 @@ Input/Output structs are defined in Rust for type safety and clarity.
   - **Returns**: Vector of `ActionHash`es.
 
 - **`delete_all_medium_of_exchange_links_for_entity(input: GetMediumOfExchangeForEntityInput) -> ExternResult<()>`**
-  - **Description**: Deletes all medium of exchange links for a request or offer. Listings are removed by status, never deleted, and a removed listing keeps its links; nothing in the app calls this.
-  - **Access Control**: Public.
-  - **Returns**: Success confirmation.
+  - **Description**: Refused with `CatalogueError::ListingLinksStay`, as `unlink_from_medium_of_exchange` is. Listings are removed by status, never deleted, and a removed listing keeps its links.
+  - **Returns**: The refusal.
 
 #### Cross-Entity Discovery Functions
 

@@ -1233,3 +1233,272 @@ async fn a_service_exchange_pairs_a_request_with_the_givers_offer() {
     assert_eq!(pair.reciprocal.resource_kind, "Service");
     assert_eq!(pair.reciprocal.resource_conforms_to, "Dog walking", "the return names the giver's offer");
 }
+
+// ---------------------------------------------------------------------------
+// The terms a proposal was made against (#687 review, points 3 and 4)
+// ---------------------------------------------------------------------------
+
+/// The revisions an agreement relies on.
+#[derive(Debug, Serialize, Deserialize)]
+struct RevisionsView {
+    medium: String,
+    #[serde(default)]
+    medium_revision: Option<ActionHash>,
+    #[serde(default)]
+    reciprocal_offer_revision: Option<ActionHash>,
+    #[serde(default)]
+    listing_revision: Option<ActionHash>,
+}
+holochain_serialized_bytes::holochain_serial!(RevisionsView);
+
+fn revisions_of(record: &Record) -> RevisionsView {
+    record.entry().to_app_option().unwrap().expect("an agreement")
+}
+
+fn failure<T: std::fmt::Debug, E: std::fmt::Debug>(outcome: Result<T, E>) -> String {
+    match outcome {
+        Ok(value) => panic!("expected a refusal, got {value:?}"),
+        Err(e) => format!("{e:?}"),
+    }
+}
+
+/// A currency agreement on `listing`, paid in the medium as `name` reads it.
+fn paid_in(listing: &ActionHash, listing_type: &str, interest: &ActionHash, currency: &ActionHash, name: &str) -> Value {
+    json!({
+        "listing": listing,
+        "listing_type": listing_type,
+        "interest": interest,
+        "primary": service_term("Provide", "Gardening"),
+        "reciprocal": {
+            "direction": "Receive",
+            "resource_conforms_to": name,
+            "resource_kind": "Currency",
+            "quantity": { "value": "2", "unit": name }
+        },
+        "medium": name,
+        "medium_hash": currency,
+        "terms": "",
+        "delivery_timeframe": { "Preset": "WithinTwoWeeks" }
+    })
+}
+
+/// **A medium's label is its name, as its latest revision reads** (point 4). Alice
+/// renames Time bank hours to Community hours. A proposal still showing the old name is
+/// refused, as a page loaded before the rename would send it; one showing the new name
+/// is written, naming the revision its label comes from, and validation checks that
+/// revision's name.
+///
+/// **To make it go red:** drop the label check from `create_agreement` (the old name is
+/// then refused by validation, with its own text), or record no `medium_revision` (the
+/// new name then fails validation against the original's).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_renamed_medium_is_proposed_under_its_new_name() {
+    let t = three_members(true).await;
+    let request: Record = t.conductors[0]
+        .call(&t.alice.zome("requests"), "create_request", sample_request("Garden help", t.service_type.clone(), t.currency.clone()))
+        .await;
+    let request = request.action_address().clone();
+    t.sync().await;
+    let interest: Record = t.conductors[1]
+        .call(&t.bob.zome("exchanges"), "create_interest", json!({ "listing": request, "listing_type": "Request" }))
+        .await;
+    let interest = interest.action_address().clone();
+
+    let latest: Option<Record> = t.conductors[0]
+        .call(&t.alice.zome("mediums_of_exchange"), "get_latest_medium_of_exchange_record", t.currency.clone())
+        .await;
+    let mut renamed = sample_medium_of_exchange("TBH", "Community hours").medium_of_exchange;
+    renamed.exchange_type = "currency".to_string();
+    let _: Record = t.conductors[0]
+        .call(
+            &t.alice.zome("mediums_of_exchange"),
+            "update_medium_of_exchange",
+            json!({
+                "original_action_hash": t.currency,
+                "previous_action_hash": latest.expect("the medium").action_address(),
+                "updated_medium_of_exchange": renamed,
+            }),
+        )
+        .await;
+    t.sync().await;
+
+    let stale = failure(
+        t.conductors[0]
+            .call_fallible::<_, Record>(&t.alice.zome("exchanges"), "create_agreement", paid_in(&request, "Request", &interest, &t.currency, "Time bank hours"))
+            .await,
+    );
+    assert!(stale.contains("renamed since the page loaded"), "the old name is refused: {stale}");
+
+    let proposal: Record = t.conductors[0]
+        .call(&t.alice.zome("exchanges"), "create_agreement", paid_in(&request, "Request", &interest, &t.currency, "Community hours"))
+        .await;
+    let written = revisions_of(&proposal);
+    assert_eq!(written.medium, "Community hours");
+    assert!(written.medium_revision.is_some(), "the agreement names the revision its label comes from");
+}
+
+/// **A listing changed after a proposal needs the proposal made again** (Sam, 31
+/// December). Alice proposes on her offer; she then edits the offer. Bob cannot accept
+/// the proposal, which was made against the offer as it read before; he can still
+/// decline it. A proposal made after the edit names the new revision and is accepted.
+///
+/// **To make it go red:** drop `refuse_if_terms_moved` from `respond_to_agreement`.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_proposal_is_accepted_only_on_the_listing_it_was_made_against() {
+    let t = three_members(true).await;
+    let offer: Record = t.conductors[0]
+        .call(&t.alice.zome("offers"), "create_offer", sample_offer("Web design review", t.service_type.clone(), t.medium.clone()))
+        .await;
+    let offer = offer.action_address().clone();
+    t.sync().await;
+    let interest: Record = t.conductors[1]
+        .call(&t.bob.zome("exchanges"), "create_interest", json!({ "listing": offer, "listing_type": "Offer" }))
+        .await;
+    let interest = interest.action_address().clone();
+    t.sync().await;
+    let before: Record = t.conductors[0]
+        .call(&t.alice.zome("exchanges"), "create_agreement", agreement_input(&offer, &interest, &t.medium))
+        .await;
+    assert_eq!(revisions_of(&before).listing_revision, None, "made against the original");
+    let declined: Record = t.conductors[0]
+        .call(&t.alice.zome("exchanges"), "create_agreement", agreement_input(&offer, &interest, &t.medium))
+        .await;
+    t.sync().await;
+
+    let edited: Record = t.conductors[0]
+        .call(
+            &t.alice.zome("offers"),
+            "update_offer",
+            json!({
+                "original_action_hash": offer,
+                "previous_action_hash": offer,
+                "updated_offer": sample_offer("Web design review, two sessions", t.service_type.clone(), t.medium.clone()).offer,
+                "service_type_hash": t.service_type,
+                "medium_of_exchange_hashes": [t.medium],
+            }),
+        )
+        .await;
+    t.sync().await;
+
+    let yes = failure(
+        t.conductors[1]
+            .call_fallible::<_, Record>(
+                &t.bob.zome("exchanges"),
+                "respond_to_agreement",
+                json!({ "agreement": before.action_address(), "accepted": true, "note": "" }),
+            )
+            .await,
+    );
+    assert!(yes.contains("The listing has changed since this proposal was made"), "acceptance refused: {yes}");
+    let _: Record = t.conductors[1]
+        .call(
+            &t.bob.zome("exchanges"),
+            "respond_to_agreement",
+            json!({ "agreement": declined.action_address(), "accepted": false, "note": "Not on the new terms" }),
+        )
+        .await;
+
+    let after: Record = t.conductors[0]
+        .call(&t.alice.zome("exchanges"), "create_agreement", agreement_input(&offer, &interest, &t.medium))
+        .await;
+    assert_eq!(revisions_of(&after).listing_revision.as_ref(), Some(edited.action_address()), "made against the edit");
+    t.sync().await;
+    let _: Record = t.conductors[1]
+        .call(
+            &t.bob.zome("exchanges"),
+            "respond_to_agreement",
+            json!({ "agreement": after.action_address(), "accepted": true, "note": "" }),
+        )
+        .await;
+}
+
+/// **A service return names its offer as it reads now** (point 3). Bob retitles the
+/// offer Alice named as his return. Her proposal made before cannot be accepted; a
+/// proposal still naming the old title is refused; one naming the new title is written,
+/// with the revision its title comes from, and accepted. Before, validation compared
+/// the original title, so a retitled offer could never be named again.
+///
+/// **To make it go red:** record no `reciprocal_offer_revision` in `create_agreement`
+/// (the new title fails validation), or drop the return check from
+/// `refuse_if_terms_moved` (the old proposal is accepted).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_retitled_return_offer_is_named_by_its_new_title() {
+    let t = three_members(true).await;
+    let (alice_c, bob_c) = (&t.conductors[0], &t.conductors[1]);
+    let service_exchange = a_medium(alice_c, &t.alice, "EXCHANGE_SERVICES", "Service Exchange").await;
+    let offer: Record = bob_c
+        .call(&t.bob.zome("offers"), "create_offer", sample_offer("Dog walking", t.service_type.clone(), service_exchange.clone()))
+        .await;
+    let offer = offer.action_address().clone();
+    let request: Record = bob_c
+        .call(&t.bob.zome("requests"), "create_request", sample_request("Garden help", t.service_type.clone(), service_exchange.clone()))
+        .await;
+    let request = request.action_address().clone();
+    t.sync().await;
+    let interest: Record = alice_c
+        .call(&t.alice.zome("exchanges"), "create_interest", json!({ "listing": request, "listing_type": "Request" }))
+        .await;
+    let interest = interest.action_address().clone();
+    t.sync().await;
+    let returning = |title: &str| {
+        json!({
+            "listing": request,
+            "listing_type": "Request",
+            "interest": interest,
+            "primary": service_term("Provide", "Gardening"),
+            "reciprocal": { "direction": "Receive", "resource_conforms_to": title, "resource_kind": "Service", "quantity": null },
+            "medium": "Service Exchange",
+            "medium_hash": service_exchange,
+            "reciprocal_offer": offer,
+            "terms": "",
+            "delivery_timeframe": { "Preset": "WithinTwoWeeks" }
+        })
+    };
+    let before: Record = alice_c.call(&t.alice.zome("exchanges"), "create_agreement", returning("Dog walking")).await;
+    t.sync().await;
+
+    let retitled: Record = bob_c
+        .call(
+            &t.bob.zome("offers"),
+            "update_offer",
+            json!({
+                "original_action_hash": offer,
+                "previous_action_hash": offer,
+                "updated_offer": sample_offer("Dog walking and sitting", t.service_type.clone(), service_exchange.clone()).offer,
+                "service_type_hash": t.service_type,
+                "medium_of_exchange_hashes": [service_exchange],
+            }),
+        )
+        .await;
+    t.sync().await;
+
+    let yes = failure(
+        bob_c
+            .call_fallible::<_, Record>(
+                &t.bob.zome("exchanges"),
+                "respond_to_agreement",
+                json!({ "agreement": before.action_address(), "accepted": true, "note": "" }),
+            )
+            .await,
+    );
+    assert!(yes.contains("The offer named as the return has changed"), "acceptance refused: {yes}");
+    let stale = failure(
+        alice_c
+            .call_fallible::<_, Record>(&t.alice.zome("exchanges"), "create_agreement", returning("Dog walking"))
+            .await,
+    );
+    assert!(stale.contains("has changed since the page loaded"), "the old title is refused: {stale}");
+
+    let after: Record = alice_c
+        .call(&t.alice.zome("exchanges"), "create_agreement", returning("Dog walking and sitting"))
+        .await;
+    assert_eq!(
+        revisions_of(&after).reciprocal_offer_revision.as_ref(),
+        Some(retitled.action_address()),
+        "the return names the revision its title comes from"
+    );
+    t.sync().await;
+    let _: Record = bob_c
+        .call(&t.bob.zome("exchanges"), "respond_to_agreement", json!({ "agreement": after.action_address(), "accepted": true, "note": "" }))
+        .await;
+}

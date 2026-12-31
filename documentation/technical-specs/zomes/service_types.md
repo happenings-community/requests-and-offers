@@ -248,6 +248,13 @@ Input/Output structs (e.g., `SuggestServiceTypeInput`) are defined in Rust for c
 - ~~`get_requests_by_tag`~~ - Tags functionality completely removed
 - ~~`get_offers_by_tag`~~ - Tags functionality completely removed
 
+#### Retirement
+
+- **`get_listings_naming_retired_service_types() -> ExternResult<Vec<RetiredItemListings>>`**
+  - **Description**: Each retired service type, when it was retired, and the active listings that still name it, by their originals (`utils::listings::RetiredItemListings`). Administrators and stewards review these: authors are told on the listing, and are given `RETIREMENT_GRACE_DAYS` (14) to archive it before it may be removed, though an administrator may remove one earlier, with a reason. A listing whose service type is retired takes no new proposals or counters (`ExchangeError::ServiceTypeRetired`); open exchanges finish as they are.
+  - **Access Control**: Public.
+- **Editing a listing whose service type was retired**: `update_service_type_links` links again a service type the listing's original already names, whatever its state; only one it does not yet name must be approved. A listing's service type never changes, so an edit always keeps it.
+
 ### 3.3. Cross-Zome Interactions
 
 - **Called by `requests_coordinator` and `offers_coordinator`:**

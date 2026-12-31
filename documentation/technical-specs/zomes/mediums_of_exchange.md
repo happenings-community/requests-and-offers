@@ -202,7 +202,7 @@ Input/Output structs are defined in Rust for type safety and clarity.
   - **Returns**: Success confirmation.
 
 - **`update_medium_of_exchange_links(input: UpdateMediumOfExchangeLinksInput) -> ExternResult<()>`**
-  - **Description**: Updates all medium of exchange links for a request or offer, efficiently adding new links and removing outdated ones.
+  - **Description**: Updates all medium of exchange links for a request or offer, efficiently adding new links and removing outdated ones. A medium the listing's original already names is linked again whatever its state, so a listing naming a retired medium can still be edited; only a medium it does not yet name must be approved.
   - **Access Control**: Public.
   - **Returns**: Success confirmation.
 
@@ -227,6 +227,16 @@ Input/Output structs are defined in Rust for type safety and clarity.
   - **Description**: Retrieves all offers linked to a specific medium of exchange. Removed listings and unreadable links are left out, as for requests.
   - **Access Control**: Public.
   - **Returns**: A vector of Offer `Record`s.
+
+#### Retirement
+
+- **`get_medium_of_exchange_status(medium_of_exchange_hash: ActionHash) -> ExternResult<String>`**
+  - **Description**: The medium's state: `pending`, `approved`, `rejected` or `retired`. The listing page reads it to tell a listing's author that a medium they name was retired.
+  - **Access Control**: Public.
+
+- **`get_listings_naming_retired_mediums_of_exchange() -> ExternResult<Vec<RetiredItemListings>>`**
+  - **Description**: Each retired medium, when it was retired, and the active listings that still name it, by their originals (`utils::listings::RetiredItemListings`). Administrators and stewards review these: authors are told on the listing, and are given `RETIREMENT_GRACE_DAYS` (14) to archive it before it may be removed, though an administrator may remove one earlier, with a reason. A retired medium takes no new proposals or counters (`ExchangeError::MediumRetired`); open exchanges finish as they are.
+  - **Access Control**: Public.
 
 #### Utility Functions
 

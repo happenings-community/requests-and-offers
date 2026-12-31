@@ -107,6 +107,9 @@ pub struct Exchange {
   /// same negotiation. The previous round is on the agreement itself, in
   /// `counters`.
   pub countered_by: Option<ActionHash>,
+  /// An open proposal whose listing, or service return's offer, has changed since it
+  /// was made: it can be declined, not accepted or countered. False once answered.
+  pub revised: bool,
 }
 
 // ---------------------------------------------------------------------------
@@ -237,15 +240,23 @@ fn listing_revision_now(listing: &ActionHash, listing_type: &ListingType) -> Ext
 /// service return's offer, as they read then (Sam, 31 December). A revised one needs
 /// both parties to agree again, so a new proposal. Declining is never refused.
 fn refuse_if_terms_moved(agreement: &Agreement) -> ExternResult<()> {
+  match terms_moved(agreement)? {
+    Some(moved) => Err(moved.into()),
+    None => Ok(()),
+  }
+}
+
+/// Which of an agreement's terms has a newer revision than it names, if any.
+fn terms_moved(agreement: &Agreement) -> ExternResult<Option<ExchangeError>> {
   if listing_revision_now(&agreement.listing, &agreement.listing_type)? != agreement.listing_revision {
-    return Err(ExchangeError::ListingRevised.into());
+    return Ok(Some(ExchangeError::ListingRevised));
   }
   if let Some(offer) = &agreement.reciprocal_offer {
     if beyond_original(offer, get_latest_offer_record(offer.clone())?) != agreement.reciprocal_offer_revision {
-      return Err(ExchangeError::ReturnOfferRevised.into());
+      return Ok(Some(ExchangeError::ReturnOfferRevised));
     }
   }
-  Ok(())
+  Ok(None)
 }
 
 fn refuse_if_return_gone(offer: &Option<ActionHash>) -> ExternResult<()> {
@@ -458,6 +469,7 @@ fn assemble(agreement_record: Record) -> ExternResult<Exchange> {
     receiver_completion.is_some(),
     provider_review.is_some() && receiver_review.is_some(),
   )?;
+  let revised = matches!(status, ExchangeStatus::Proposed) && terms_moved(&agreement)?.is_some();
   Ok(Exchange {
     agreement: agreement_record,
     response,
@@ -468,6 +480,7 @@ fn assemble(agreement_record: Record) -> ExternResult<Exchange> {
     cancellation,
     status,
     countered_by,
+    revised,
   })
 }
 
@@ -677,6 +690,8 @@ pub fn counter_agreement(input: CounterAgreementInput) -> ExternResult<Record> {
   // A counter is a new proposal, which a removed listing does not take (ruling 51).
   refuse_if_removed(&countered.listing, &countered.listing_type)?;
   refuse_if_return_gone(&countered.reciprocal_offer)?;
+  // A counter keeps the proposal's terms, so it cannot go ahead on terms that moved.
+  refuse_if_terms_moved(&countered)?;
   if !links_from(countered_hash.clone(), LinkTypes::AgreementResponses)?.is_empty() {
     return Err(CommonError::InvalidData("this proposal already has a response".to_string()).into());
   }

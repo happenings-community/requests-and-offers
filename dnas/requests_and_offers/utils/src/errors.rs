@@ -703,6 +703,21 @@ pub enum StatusValidationError {
 
   #[error("the accepted index is written with an admin or steward grant: {0}")]
   AcceptedIndexWithoutGrant(String),
+
+  #[error("An EntityStatus link points at a status's first record, not a revision")]
+  EntityStatusLinkNotRoot,
+
+  #[error("An EntityStatus link starts at the record its status names")]
+  EntityStatusLinkOtherEntity,
+
+  #[error("An AllStatuses link points at a status's first record")]
+  AllStatusesLinkTarget,
+
+  #[error("An AcceptedEntity link points at an entity's original record")]
+  AcceptedIndexTarget,
+
+  #[error("{0} links are never tombstoned: readers decide from the status records")]
+  IndexTombstoneRefused(String),
 }
 
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
@@ -1376,6 +1391,20 @@ mod validation_reason_tests {
   #[test]
   fn status_reasons_keep_their_text() {
     reads(StatusValidationError::EntityMissing, "a status names the record it belongs to");
+    reads(
+      StatusValidationError::EntityStatusLinkNotRoot,
+      "An EntityStatus link points at a status's first record, not a revision",
+    );
+    reads(
+      StatusValidationError::EntityStatusLinkOtherEntity,
+      "An EntityStatus link starts at the record its status names",
+    );
+    reads(StatusValidationError::AllStatusesLinkTarget, "An AllStatuses link points at a status's first record");
+    reads(StatusValidationError::AcceptedIndexTarget, "An AcceptedEntity link points at an entity's original record");
+    reads(
+      StatusValidationError::IndexTombstoneRefused("EntityStatus".into()),
+      "EntityStatus links are never tombstoned: readers decide from the status records",
+    );
     reads(StatusValidationError::EntityChanged, "a status keeps the record it belongs to");
     reads(
       StatusValidationError::PendingForAnothersEntity,

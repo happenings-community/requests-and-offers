@@ -336,14 +336,14 @@ pub fn entity_accepted(entity: &str, hash: &ActionHash) -> ExternResult<bool> {
 /// its status chain written at or before `at`. A temporary suspension that had ended
 /// by `at` counts as accepted.
 pub fn entity_accepted_at(entity: &str, hash: &ActionHash, at: Timestamp) -> ExternResult<bool> {
-  let Some(latest) = crate::status::get_latest_status_record_for_entity(EntityActionHash {
+  let Some(root) = crate::status::status_chain_root(&EntityActionHash {
     entity: entity.to_string(),
     entity_original_action_hash: OriginalActionHash(hash.clone()),
   })?
   else {
     return Ok(false);
   };
-  let in_effect = crate::status::get_all_revisions_for_status(latest.action_address().clone())?
+  let in_effect = crate::status::get_all_revisions_for_status(root)?
     .into_iter()
     .filter(|record| record.action().timestamp() <= at)
     .max_by_key(|record| record.action().timestamp());

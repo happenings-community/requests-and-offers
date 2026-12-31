@@ -85,19 +85,19 @@ fn get_entity_status_link(input: EntityActionHash) -> ExternResult<Link> {
     GetStrategy::Network,
   )?;
 
-  let link = links
-    .first()
+  // The link to the entity's status chain, chosen as every reader chooses it.
+  let root = status_root_of(&input.entity_original_action_hash.0, links.clone())?
     .ok_or(CommonError::LinkNotFound("status".to_string()))?;
-
-  Ok(link.clone())
+  links
+    .into_iter()
+    .find(|link| link.target == root.clone().into())
+    .ok_or(CommonError::LinkNotFound("status".to_string()).into())
 }
 
 /// Returns the most recent `Status` record for the given original status action hash.
 ///
-/// Resolves the latest revision by selecting the `StatusUpdates` link with the most
-/// recent timestamp. The `AllStatuses` link type is anchored from the
-/// `"{entity}.status"` path, not from a status action hash, so it cannot be used
-/// here. Returns `Ok(None)` if no status record exists (the hash is already the
+/// The newest revision of its chain by when it was written (`latest_status_record`).
+/// Returns `Ok(None)` if no status record exists (the hash is already the
 /// latest, or no updates were ever made).
 #[hdk_extern]
 pub fn get_latest_status_record(original_action_hash: ActionHash) -> ExternResult<Option<Record>> {
@@ -106,30 +106,16 @@ pub fn get_latest_status_record(original_action_hash: ActionHash) -> ExternResul
   latest_status_record(resolve_chain_root(original_action_hash))
 }
 
-/// The latest revision of the status whose chain root is `original_action_hash`, or of
-/// the status itself when given its newest revision, which is what the rotating
-/// `EntityStatus` link points at. For the internal callers that hold that target, so they
-/// do not walk the whole status chain on every read.
+/// The newest revision of the status chain `original_action_hash` belongs to, by when
+/// each revision was written. Not by which link is newest: anyone can link an older
+/// revision again, so a link's own timestamp says nothing about which status is current.
+/// `StatusUpdates` links only ever point at revisions of this chain (validation).
 fn latest_status_record(original_action_hash: ActionHash) -> ExternResult<Option<Record>> {
-  let link_type_filter = LinkTypes::StatusUpdates
-    .try_into_filter()
-    .map_err(|e| CommonError::LinkError(e.to_string()))?;
-  let links = get_links(
-    LinkQuery::new(original_action_hash.clone(), link_type_filter),
-    GetStrategy::Network,
-  )?;
-  let latest_link = links
-    .into_iter()
-    .max_by(|link_a, link_b| link_a.timestamp.cmp(&link_b.timestamp));
-  let latest_status_hash = match latest_link {
-    Some(link) => link
-      .target
-      .clone()
-      .into_action_hash()
-      .ok_or(CommonError::ActionHashNotFound("status".to_string()))?,
-    None => original_action_hash.clone(),
-  };
-  get(latest_status_hash, GetOptions::default())
+  let revisions = get_all_revisions_for_status(original_action_hash.clone())?;
+  match revisions.into_iter().max_by_key(|record| record.action().timestamp()) {
+    Some(record) => Ok(Some(record)),
+    None => get(original_action_hash, GetOptions::default()),
+  }
 }
 
 /// Returns the deserialized [`Status`] value of the latest revision for the given original
@@ -159,6 +145,14 @@ fn status_of(latest_status_record: Option<Record>) -> ExternResult<Option<Status
 pub fn get_latest_status_record_for_entity(
   input: EntityActionHash,
 ) -> ExternResult<Option<Record>> {
+  match status_chain_root(&input)? {
+    Some(root) => latest_status_record(root),
+    None => Ok(None),
+  }
+}
+
+/// The first record of the entity's status chain, or none if it has no status yet.
+pub(crate) fn status_chain_root(input: &EntityActionHash) -> ExternResult<Option<ActionHash>> {
   // Resolve the original action hash in case we received an updated action hash
   let resolved_original_action_hash =
     find_original_action_hash(input.entity_original_action_hash.0.clone())?;
@@ -170,18 +164,30 @@ pub fn get_latest_status_record_for_entity(
     LinkQuery::new(resolved_original_action_hash.0.clone(), link_type_filter),
     GetStrategy::Network,
   )?;
+  status_root_of(&resolved_original_action_hash.0, links)
+}
 
-  if let Some(first_link) = links.first() {
-    latest_status_record(
-      first_link
-        .clone()
-        .target
-        .into_action_hash()
-        .ok_or(CommonError::ActionHashNotFound("status".to_string()))?,
-    )
-  } else {
-    Ok(None)
+/// Of an entity's `EntityStatus` links, the status chain it belongs to: the earliest
+/// first record that names it. Validation lets each link point only at a status's
+/// first record naming this entity, written by the link's author; but the entity's
+/// author could start a second chain (a fresh "pending"), so the first one written
+/// stands.
+fn status_root_of(entity: &ActionHash, links: Vec<Link>) -> ExternResult<Option<ActionHash>> {
+  let mut roots = Vec::new();
+  for link in links {
+    let Some(hash) = link.target.into_action_hash() else { continue };
+    let Some(record) = get(hash.clone(), GetOptions::default())? else { continue };
+    let names_it = record
+      .entry()
+      .to_app_option::<Status>()
+      .ok()
+      .flatten()
+      .is_some_and(|status| status.entity.as_ref() == Some(entity));
+    if names_it && matches!(record.action().data, ActionData::Create(_)) {
+      roots.push((record.action().timestamp(), hash));
+    }
   }
+  Ok(roots.into_iter().min_by_key(|(at, _)| *at).map(|(_, hash)| hash))
 }
 
 /// Returns the deserialized latest [`Status`] value for the entity identified by `input`.
@@ -190,31 +196,10 @@ pub fn get_latest_status_record_for_entity(
 /// the entity has no status link yet.
 #[hdk_extern]
 pub fn get_latest_status_for_entity(input: EntityActionHash) -> ExternResult<Option<Status>> {
-  // Resolve the original action hash in case we received an updated action hash
-  let resolved_original_action_hash =
-    find_original_action_hash(input.entity_original_action_hash.0.clone())?;
-
-  let link_type_filter = LinkTypes::EntityStatus
-    .try_into_filter()
-    .map_err(|e| CommonError::LinkError(e.to_string()))?;
-  let links = get_links(
-    LinkQuery::new(resolved_original_action_hash.0.clone(), link_type_filter),
-    GetStrategy::Network,
-  )?;
-
-  let latest_status: Option<Status> = if let Some(first_link) = links.first() {
-    status_of(latest_status_record(
-      first_link
-        .target
-        .clone()
-        .into_action_hash()
-        .ok_or(CommonError::ActionHashNotFound("status".to_string()))?,
-    )?)?
-  } else {
-    None
-  };
-
-  Ok(latest_status)
+  match get_latest_status_record_for_entity(input)? {
+    Some(record) => status_of(Some(record)),
+    None => Ok(None),
+  }
 }
 
 /// Creates an `AcceptedEntity` link from `"{entity}.status.accepted"` path → entity original
@@ -233,35 +218,9 @@ pub fn create_accepted_entity_link(input: EntityActionHash) -> ExternResult<bool
   Ok(true)
 }
 
-/// Removes the `AcceptedEntity` link for the given entity, unregistering it from the
-/// accepted-entity index. No-ops if no matching link is found.
-pub fn delete_accepted_entity_link(input: EntityActionHash) -> ExternResult<bool> {
-  let path = Path::from(format!("{}.status.accepted", input.entity));
-  let link_type_filter = LinkTypes::AcceptedEntity
-    .try_into_filter()
-    .map_err(|e| wasm_error!(WasmErrorInner::Guest(e.to_string())))?;
-  let links = get_links(
-    LinkQuery::new(path.path_entry_hash()?, link_type_filter),
-    GetStrategy::Network,
-  )?;
-  let link = links
-    .iter()
-    .find(|link| link.target == input.entity_original_action_hash.clone().into());
-
-  if let Some(link) = link {
-    delete_link(
-      ActionHash::from(link.clone().create_link_hash),
-      GetOptions::default(),
-    )?;
-  }
-
-  Ok(true)
-}
-
-/// Returns all `AcceptedEntity` links anchored to `"{entity}.status.accepted"`, listing
-/// the original action hashes of all currently accepted entities of the given type.
-#[hdk_extern]
-pub fn get_accepted_entities(entity: String) -> ExternResult<Vec<Link>> {
+/// Every `AcceptedEntity` link anchored to `"{entity}.status.accepted"`, accepted or not
+/// now. The index records that an entity was accepted; it is never tombstoned.
+fn accepted_index(entity: &str) -> ExternResult<Vec<Link>> {
   let path = Path::from(format!("{}.status.accepted", entity));
   let link_type_filter = LinkTypes::AcceptedEntity
     .try_into_filter()
@@ -272,15 +231,37 @@ pub fn get_accepted_entities(entity: String) -> ExternResult<Vec<Link>> {
   )
 }
 
+/// The entities of a type accepted now: one `AcceptedEntity` link each, for those whose
+/// status is accepted. The index holds every entity ever accepted, so each is asked.
+#[hdk_extern]
+pub fn get_accepted_entities(entity: String) -> ExternResult<Vec<Link>> {
+  let mut seen = std::collections::HashSet::new();
+  let mut accepted = Vec::new();
+  for link in accepted_index(&entity)? {
+    let Some(hash) = link.target.clone().into_action_hash() else { continue };
+    if !seen.insert(hash.clone()) {
+      continue;
+    }
+    let input = EntityActionHash { entity: entity.clone(), entity_original_action_hash: OriginalActionHash(hash) };
+    // One whose status can't be read here (not arrived yet, or no entity at all) is
+    // left out, rather than failing the list: the index is never tombstoned.
+    if check_if_entity_is_accepted(input).unwrap_or(false) {
+      accepted.push(link);
+    }
+  }
+  Ok(accepted)
+}
+
 /// Returns `true` if the entity identified by `input.entity_original_action_hash` appears
 /// in the `AcceptedEntity` index for `input.entity`.
+///
+/// Asks the entity's status, not the index: the index records that an entity was once
+/// accepted, and is never tombstoned.
 #[hdk_extern]
 pub fn check_if_entity_is_accepted(input: EntityActionHash) -> ExternResult<bool> {
-  let entity_is_accepted = get_accepted_entities(input.entity.clone())?
-    .into_iter()
-    .any(|link| link.target == input.entity_original_action_hash.clone().into());
-
-  Ok(entity_is_accepted)
+  let status: Option<Status> =
+    get_latest_status_record_for_entity(input)?.and_then(|record| record.entry().to_app_option().ok().flatten());
+  Ok(status.is_some_and(|status| status.status_type == "accepted"))
 }
 
 /// Returns all historical `Status` revisions for the given original status action hash,
@@ -346,10 +327,11 @@ pub struct UpdateEntityActionHash {
 /// - **No existing status link** — creates a new `Status` entry plus `AllStatuses` and
 ///   `EntityStatus` links from scratch.
 /// - **Existing status link** — updates the `Status` entry via `update_entry`, creates a
-///   `StatusUpdates` chain link, then rotates the `EntityStatus` link to the new action hash.
+///   `StatusUpdates` link from the chain's first record to it. The `EntityStatus` link
+///   stays on the first record; readers take the newest revision.
 ///
-/// In both cases, always removes any existing `AcceptedEntity` link and re-creates it only
-/// if `input.new_status.status_type == "accepted"`.
+/// An accepted status adds the entity to the `AcceptedEntity` index once. Nothing is
+/// ever removed from it: readers ask the entity's status.
 #[hdk_extern]
 pub fn update_entity_status(input: UpdateEntityActionHash) -> ExternResult<Record> {
   // `ChangeStatus` is answered by an admin grant, or by a steward grant on a network
@@ -457,10 +439,9 @@ pub(crate) fn write_status(input: UpdateEntityActionHash, authority: ActionHash)
     )?;
 
     // Anchor the StatusUpdates link at the status chain's true root. Callers pass
-    // whatever they believe is "original", which is usually a mid-chain revision:
-    // the EntityStatus link rotates to point at the latest revision, so that is the
-    // hash the client reads back. Anchoring there would scatter revision links
-    // across the chain and truncate the history read by get_all_revisions_for_status.
+    // whatever they believe is "original", which may be a mid-chain revision (the
+    // latest one, which is what they read back). Validation accepts a StatusUpdates
+    // link only from the chain's root to a revision on it.
     //
     // Resolve from status_previous_action_hash, which update_entry has just proven
     // to exist, and propagate rather than swallow: a mid-chain anchor written on a
@@ -474,30 +455,16 @@ pub(crate) fn write_status(input: UpdateEntityActionHash, authority: ActionHash)
       LinkTypes::StatusUpdates,
       (),
     )?;
-
-    // Update the entity status link
-    let entity_link_hash = entity_links
-      .first()
-      .ok_or(CommonError::LinkNotFound("entity_status".to_string()))?
-      .to_owned()
-      .create_link_hash;
-
-    delete_link(entity_link_hash, GetOptions::default())?;
-
-    create_link(
-      resolved_original_action_hash.clone(),
-      action_hash.clone(),
-      LinkTypes::EntityStatus,
-      (),
-    )?;
+    // The EntityStatus link stays where it is, on the chain's first record: readers
+    // take the newest revision of that chain.
   }
 
-  delete_accepted_entity_link(EntityActionHash {
-    entity_original_action_hash: resolved_original_action_hash.clone(),
-    entity: input.entity.clone(),
-  })?;
-
-  if accepted {
+  // The accepted index records an entity once; readers ask its status (it is never
+  // tombstoned), so leaving accepted removes nothing.
+  let in_index = accepted_index(&input.entity)?
+    .iter()
+    .any(|link| link.target == resolved_original_action_hash.0.clone().into());
+  if accepted && !in_index {
     create_accepted_entity_link(EntityActionHash {
       entity_original_action_hash: resolved_original_action_hash.clone(),
       entity: input.entity.clone(),
@@ -597,35 +564,19 @@ pub fn suspend_entity_indefinitely(input: SuspendEntityInput) -> ExternResult<bo
 /// Checks whether the temporary suspension on the entity has elapsed and, if so,
 /// transitions it back to `"accepted"`.
 ///
-/// Reads the entity's current status via its `EntityStatus` link. If the status type is
+/// Reads the entity's current status from its status chain. If the status type is
 /// `"suspended temporarily"` and less than 1 hour of suspension time remains, calls
 /// [`update_entity_status`] with `Status::accept()` and returns `true`. Returns `false`
 /// if the entity is not temporarily suspended or if the suspension period has not yet elapsed.
 #[hdk_extern]
 pub fn unsuspend_entity_if_time_passed(input: UpdateInput) -> ExternResult<bool> {
-  let link_type_filter = LinkTypes::EntityStatus
-    .try_into_filter()
-    .map_err(|e| CommonError::LinkError(e.to_string()))?;
-  let link = get_links(
-    LinkQuery::new(
-      input.entity_original_action_hash.0.clone(),
-      link_type_filter,
-    ),
-    GetStrategy::Network,
-  )?;
+  let current = get_latest_status_record_for_entity(EntityActionHash {
+    entity: input.entity.clone(),
+    entity_original_action_hash: input.entity_original_action_hash.clone(),
+  })?
+  .ok_or(CommonError::LinkNotFound("status".to_string()))?;
 
-  let link = match link.first() {
-    Some(link) => link,
-    None => return Err(CommonError::LinkNotFound("status".to_string()).into()),
-  };
-
-  let status_action_hash = link
-    .clone()
-    .target
-    .into_action_hash()
-    .ok_or(CommonError::ActionHashNotFound("status".to_string()))?;
-
-  let mut status = status_of(latest_status_record(status_action_hash)?)?
+  let mut status = status_of(Some(current))?
     .ok_or(CommonError::EntryNotFound("status".to_string()))?;
 
   if status.status_type == "suspended temporarily" {
@@ -669,29 +620,6 @@ pub fn unsuspend_entity(input: UpdateInput) -> ExternResult<bool> {
   };
 
   Ok(update_entity_status(update_status_input).is_ok())
-}
-
-/// Takes an entity out of the status index: its `EntityStatus` link and any
-/// `AcceptedEntity` link. Its `Status` entries stand; statuses are never deleted
-/// (`validate` refuses the delete). Until #234 passed, this deleted the entity's own
-/// record instead of its status, so deleting an organisation tombed it twice and left
-/// its status index in place.
-///
-/// Deleting an organisation (two role holders) comes later. Until then
-/// `delete_organization` clears the organisation's links, calls this, and tombs the
-/// organisation record itself.
-#[hdk_extern]
-pub fn delete_status(input: EntityActionHash) -> ExternResult<bool> {
-  let link = get_entity_status_link(input.clone())?;
-
-  delete_accepted_entity_link(EntityActionHash {
-    entity_original_action_hash: input.entity_original_action_hash.clone(),
-    entity: input.entity.clone(),
-  })?;
-
-  delete_link(link.create_link_hash, GetOptions::default())?;
-
-  Ok(true)
 }
 
 /// Accepting a member issues a member grant to each of their agents, resting on the

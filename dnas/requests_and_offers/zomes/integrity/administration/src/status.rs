@@ -3,7 +3,7 @@ use std::str::FromStr;
 use chrono::Duration;
 use hdi::prelude::*;
 use utils::{
-  errors::{invalid, CommonError, StatusValidationError},
+  errors::{invalid, StatusValidationError},
   grants::{check_act, Ability},
 };
 
@@ -284,19 +284,28 @@ pub fn validate_status(
   Ok(ValidateCallbackResult::Valid)
 }
 
-/// An `EntityStatus` link is written by the author of the status it points at: an
-/// entity's own author linking their `"pending"` status, or the administrator or steward
-/// linking the change they made. Nobody links an entity to someone else's status.
+/// An `EntityStatus` link is written once, from an entity to the first record of its
+/// status chain, and never moved: a status change is a revision on that chain
+/// (`StatusUpdates`), and readers take the newest revision. So the link must point at a
+/// status's first record, start at the entity that status names, and be written by the
+/// status's author.
 pub fn validate_create_link_entity_status(
   link_author: &AgentPubKey,
+  base_address: &AnyLinkableHash,
   target_address: &AnyLinkableHash,
 ) -> ExternResult<ValidateCallbackResult> {
   let Some(status_hash) = target_address.clone().into_action_hash() else {
     return invalid(StatusValidationError::EntityStatusLinkTarget);
   };
   let record = must_get_valid_record(status_hash)?;
-  if record.entry().to_app_option::<Status>().ok().flatten().is_none() {
+  let Some(status) = record.entry().to_app_option::<Status>().ok().flatten() else {
     return invalid(StatusValidationError::EntityStatusLinkTarget);
+  };
+  if !matches!(record.action().data, ActionData::Create(_)) {
+    return invalid(StatusValidationError::EntityStatusLinkNotRoot);
+  }
+  if status.entity.map(AnyLinkableHash::from).as_ref() != Some(base_address) {
+    return invalid(StatusValidationError::EntityStatusLinkOtherEntity);
   }
   if record.action().author() != link_author {
     return invalid(StatusValidationError::EntityStatusLinkAuthor);
@@ -304,12 +313,35 @@ pub fn validate_create_link_entity_status(
   Ok(ValidateCallbackResult::Valid)
 }
 
-/// An `AcceptedEntity` link is the accepted index itself, so it carries the admin or
-/// steward grant of the agent who wrote it, in its tag.
+/// An `AllStatuses` link indexes a status chain by its first record.
+pub fn validate_create_link_all_statuses(target_address: &AnyLinkableHash) -> ExternResult<ValidateCallbackResult> {
+  let Some(status_hash) = target_address.clone().into_action_hash() else {
+    return invalid(StatusValidationError::AllStatusesLinkTarget);
+  };
+  let record = must_get_valid_record(status_hash)?;
+  let is_status = record.entry().to_app_option::<Status>().ok().flatten().is_some();
+  if !is_status || !matches!(record.action().data, ActionData::Create(_)) {
+    return invalid(StatusValidationError::AllStatusesLinkTarget);
+  }
+  Ok(ValidateCallbackResult::Valid)
+}
+
+/// An `AcceptedEntity` link records that an entity was accepted, so it carries the admin
+/// or steward grant of the agent who wrote it, in its tag, and points at an entity's
+/// original record. It is never tombstoned, and readers ask each entity's status, so a
+/// target that is no entity would sit in the index for good.
 pub fn validate_create_link_accepted_entity(
   link_author: &AgentPubKey,
+  target_address: &AnyLinkableHash,
   tag: &LinkTag,
 ) -> ExternResult<ValidateCallbackResult> {
+  let Some(entity) = target_address.clone().into_action_hash() else {
+    return invalid(StatusValidationError::AcceptedIndexTarget);
+  };
+  let record = must_get_valid_record(entity)?;
+  if !matches!(record.action().data, ActionData::Create(_)) || record.entry().as_option().is_none() {
+    return invalid(StatusValidationError::AcceptedIndexTarget);
+  }
   let grant = utils::grants::grant_from_tag(tag).ok();
   match check_act(&grant, link_author, &Ability::ChangeStatus, &None)? {
     Ok(_) => Ok(ValidateCallbackResult::Valid),
@@ -332,32 +364,27 @@ pub fn validate_delete_status(
 /// Validates a `StatusUpdates` link creation by asserting both base and target resolve to
 /// valid `Status` entries. This ensures the update chain only links status-to-status.
 pub fn validate_create_link_status_updates(
-  _action: TypedAction<CreateLinkData>,
+  action: TypedAction<CreateLinkData>,
   base_address: AnyLinkableHash,
   target_address: AnyLinkableHash,
   _tag: LinkTag,
 ) -> ExternResult<ValidateCallbackResult> {
-  let action_hash = base_address
-    .into_action_hash()
-    .ok_or(CommonError::ActionHashNotFound("status".to_string()))?;
-  let record = must_get_valid_record(action_hash)?;
-  let _status: Status = record
-    .entry()
-    .to_app_option()
-    .map_err(CommonError::Serialize)?
-    .ok_or(CommonError::EntryNotFound("status".to_string()))?;
-
-  // Check the entry type for the given action hash
-  let action_hash = target_address
-    .into_action_hash()
-    .ok_or(CommonError::ActionHashNotFound("status".to_string()))?;
-  let record = must_get_valid_record(action_hash)?;
-  let _status: Status = record
-    .entry()
-    .to_app_option()
-    .map_err(CommonError::Serialize)?
-    .ok_or(CommonError::EntryNotFound("status".to_string()))?;
-
+  // The base is a status chain's first record and the target a revision on that same
+  // chain. Readers take the newest revision as the entity's status, so a link to any
+  // other status (another entity's acceptance) would otherwise become its status. A
+  // revision keeps its entity and needs a grant (`validate_status`).
+  let verdict = utils::listing_authority::check_update_link(&base_address, &target_address, "StatusUpdates", "a status")?;
+  if !matches!(verdict, ValidateCallbackResult::Valid) {
+    return Ok(verdict);
+  }
+  // Written by the revision's author, as the app writes a revision and its link in one
+  // call: nobody else can relink a revision, so a chain's links stay few.
+  let Some(target) = target_address.into_action_hash() else {
+    return invalid(utils::errors::CommonValidationError::UpdatesLinkAuthor("StatusUpdates".into()));
+  };
+  if must_get_valid_record(target)?.action().author() != action.author() {
+    return invalid(utils::errors::CommonValidationError::UpdatesLinkAuthor("StatusUpdates".into()));
+  }
   Ok(ValidateCallbackResult::Valid)
 }
 

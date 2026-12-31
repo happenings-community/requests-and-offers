@@ -14,7 +14,7 @@ use utils::{
 use crate::{
   administration::get_organization_status_link,
   external_calls::{
-    check_if_entity_is_accepted, create_status, delete_status, get_accepted_entities, invite,
+    check_if_entity_is_accepted, create_status, invite,
     revoke_roles_of, AcceptedInput, InvitationOpenInput, InviteInput, MyDevice, Offer,
   },
   user::{get_agent_user, get_latest_user, get_user_agents},
@@ -1357,22 +1357,8 @@ pub fn delete_organization(
     delete_link(link.create_link_hash, GetOptions::default())?;
   }
 
-  let organization_status_link = get_accepted_entities(String::from("organizations"))?
-    .into_iter()
-    .find(|organization_status| {
-      organization_status.target.clone().into_action_hash()
-        == Some(organization_original_action_hash.clone())
-    });
-
-  if let Some(link) = organization_status_link {
-    delete_link(link.create_link_hash, GetOptions::default())?;
-  }
-
-  // Delete status
-  delete_status(EntityActionHash {
-    entity_original_action_hash: OriginalActionHash(organization_original_action_hash.clone()),
-    entity: String::from("organizations"),
-  })?;
+  // Its status records and links stay: none of them is ever tombstoned, and readers of
+  // a withdrawn organisation find no record to show.
 
   // Finally delete the organization entry
   delete_entry(organization_original_action_hash)

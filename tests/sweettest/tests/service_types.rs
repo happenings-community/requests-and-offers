@@ -478,12 +478,18 @@ async fn editing_a_listing_keeps_its_service_type() {
     assert_eq!(for_second.len(), 0, "the second type has no request");
 }
 
-/// Tombstoning one listing's service-type links leaves another listing's live,
-/// even when both name the same type. Links are not erased: DeleteLink actions
-/// mark them superseded, and queries stop returning them. This is what the
-/// listing delete paths call.
+/// A listing's service-type links are never removed, and the app says so.
+///
+/// A request and an offer both name the same service type. Listings are removed,
+/// never deleted (ruling 51), and their catalogue links stay (#234), so the old
+/// clean-up calls `delete_all_service_type_links_for_entity` and
+/// `unlink_from_service_type` refuse with `ListingLinksStay`, and both listings are
+/// still found by the type. Rejecting the approved type keeps them too.
+///
+/// **To make it go red:** have `delete_all_service_type_links_for_entity` return
+/// `Ok(())`: the clean-up call is not refused.
 #[tokio::test(flavor = "multi_thread")]
-async fn tombstoning_one_listings_links_leaves_others_live() {
+async fn a_listings_service_type_links_are_never_removed() {
     let (conductors, alice, bob) = two_agents_bob_accepted!();
 
     let st: Record = conductors[0]
@@ -514,24 +520,45 @@ async fn tombstoning_one_listings_links_leaves_others_live() {
     assert_eq!(requests_before.len(), 1);
     assert_eq!(offers_before.len(), 1);
 
-    let _: () = conductors[1]
-        .call(
+    let refusal = conductors[1]
+        .call_fallible::<_, ()>(
             &bob.zome("service_types"),
             "delete_all_service_type_links_for_entity",
-            GetServiceTypeForEntityInput { original_action_hash: req_hash, entity: "request".to_string() },
+            GetServiceTypeForEntityInput { original_action_hash: req_hash.clone(), entity: "request".to_string() },
         )
         .await;
+    assert!(
+        refusal.as_ref().is_err_and(|e| format!("{e:?}").contains("never removed: remove or archive the listing instead")),
+        "the clean-up call is refused: {refusal:?}"
+    );
+    let refusal = conductors[1]
+        .call_fallible::<_, ()>(
+            &bob.zome("service_types"),
+            "unlink_from_service_type",
+            ServiceTypeLinkInput {
+                service_type_hash: st_hash.clone(),
+                action_hash: req_hash.clone(),
+                entity: "request".to_string(),
+            },
+        )
+        .await;
+    assert!(
+        refusal.as_ref().is_err_and(|e| format!("{e:?}").contains("never removed: remove or archive the listing instead")),
+        "and so is unlinking one: {refusal:?}"
+    );
 
+    let _: () = conductors[0]
+        .call(&alice.zome("service_types"), "reject_approved_service_type", st_hash.clone())
+        .await;
     await_consistency_s(15, [&alice, &bob]).await.unwrap();
 
     let requests_after: Vec<Record> = conductors[0]
         .call(&alice.zome("service_types"), "get_requests_for_service_type", st_hash.clone())
         .await;
-    assert_eq!(requests_after.len(), 0, "the request's link is gone");
-
+    assert_eq!(requests_after.len(), 1, "the request is still found by the type");
     let offers_after: Vec<Record> = conductors[0]
         .call(&alice.zome("service_types"), "get_offers_for_service_type", st_hash)
         .await;
-    assert_eq!(offers_after.len(), 1, "the offer's link is untouched");
+    assert_eq!(offers_after.len(), 1, "and so is the offer");
     assert_eq!(offers_after[0].signed_action.hashed.hash, offer.signed_action.hashed.hash);
 }

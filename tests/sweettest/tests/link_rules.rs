@@ -1143,3 +1143,62 @@ async fn an_organisations_links_stay_and_readers_leave_out_what_ended() {
         "the withdrawn proposal's index link stays"
     );
 }
+
+/// A listing's links to its service type and mediums of exchange are never tombstoned.
+///
+/// Alice posts a request and an offer, each naming a service type and a medium. The
+/// entry names both, and neither changes on edit (#257), so the eight link types
+/// between the catalogue and the listings are an index nobody tombstones (#234), not
+/// even an administrator editing someone else's listing. Mallory, with a modified
+/// client, tries to tombstone each of the eight: all refused, and the request is still
+/// found by its service type and its medium.
+///
+/// Mallory with a modified client.
+///
+/// **To make it go red:** give any of the eight specs back `Tombstone::Open` in
+/// `service_types_integrity` or `mediums_of_exchange_integrity` `links.rs`: that
+/// tombstone is written.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_listings_catalogue_links_are_never_tombstoned() {
+    let (conductors, cells, mallory) = setup_agents_and_a_forger(1, true).await;
+    let alice = &cells[0];
+    everyone_accepted(&conductors, &[alice, &mallory]).await;
+    let gardening = a_service_type(&conductors[0], alice, "Gardening").await;
+    let fpf = a_medium(&conductors[0], alice, "PIF", "Free/Pay it Forward").await;
+    let request: Record = conductors[0]
+        .call(&alice.zome("requests"), "create_request", sample_request("Alice's request", gardening.clone(), fpf.clone()))
+        .await;
+    let request = request.action_address().clone();
+    let offer: Record = conductors[0]
+        .call(&alice.zome("offers"), "create_offer", sample_offer("Alice's offer", gardening.clone(), fpf.clone()))
+        .await;
+    let offer = offer.action_address().clone();
+    await_consistency_s(30, [alice, &mallory]).await.unwrap();
+    let st = zome_index(&conductors[1], &mallory, "service_types_integrity").await;
+    let me = zome_index(&conductors[1], &mallory, "mediums_of_exchange_integrity").await;
+
+    for (zome, base, link_type, name) in [
+        (st, AnyLinkableHash::from(gardening.clone()), 2u8, "ServiceTypeToRequest"),
+        (st, AnyLinkableHash::from(request.clone()), 3, "RequestToServiceType"),
+        (st, AnyLinkableHash::from(gardening.clone()), 4, "ServiceTypeToOffer"),
+        (st, AnyLinkableHash::from(offer.clone()), 5, "OfferToServiceType"),
+        (me, AnyLinkableHash::from(fpf.clone()), 2, "MediumOfExchangeToRequest"),
+        (me, AnyLinkableHash::from(request.clone()), 3, "RequestToMediumOfExchange"),
+        (me, AnyLinkableHash::from(fpf.clone()), 4, "MediumOfExchangeToOffer"),
+        (me, AnyLinkableHash::from(offer.clone()), 5, "OfferToMediumOfExchange"),
+    ] {
+        let links = links_of(&conductors[1], &mallory, base, zome, link_type).await;
+        let link = links.first().unwrap_or_else(|| panic!("Alice's listing has a {name} link"));
+        let gone = forge_delete_link(&conductors[1], &mallory, link.create_link_hash.clone()).await;
+        refused(&gone, &format!("{name}: this link is never tombstoned"), &format!("a {name} link tombstoned"));
+    }
+
+    let by_type: Vec<Record> = conductors[1]
+        .call(&mallory.zome("service_types"), "get_requests_for_service_type", gardening)
+        .await;
+    assert!(by_type.iter().any(|r| r.action_address() == &request), "the request is still found by its service type");
+    let by_medium: Vec<Record> = conductors[1]
+        .call(&mallory.zome("mediums_of_exchange"), "get_requests_for_medium_of_exchange", fpf)
+        .await;
+    assert!(by_medium.iter().any(|r| r.action_address() == &request), "and by its medium");
+}

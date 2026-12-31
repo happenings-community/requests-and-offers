@@ -137,6 +137,18 @@ describe('exchanges store', () => {
     expect(ex.provider_review).toBeUndefined();
   });
 
+  /**
+   * An open proposal on terms that changed since (Sam, 31 December) arrives flagged from
+   * the zome, and an older zome without the field reads as not revised.
+   * **To make this go red:** drop `revised` from `toUIExchange`.
+   */
+  it('carries whether an open proposal was revised, false when the zome says nothing', async () => {
+    nextExchange = () => model({ revised: true });
+    expect((await E.runPromise(store.getExchange(hash(10)))).revised).toBe(true);
+    nextExchange = () => model();
+    expect((await E.runPromise(store.getExchange(hash(10)))).revised).toBe(false);
+  });
+
   it('reads the exchange back after a write and keeps one entry per agreement', async () => {
     await E.runPromise(store.loadMyExchanges());
     expect(store.exchanges).toHaveLength(1);

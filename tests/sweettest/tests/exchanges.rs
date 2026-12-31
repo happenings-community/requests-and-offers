@@ -20,6 +20,8 @@ struct Exchange {
     cancellation: Option<Record>,
     status: String,
     countered_by: Option<ActionHash>,
+    #[serde(default)]
+    revised: bool,
 }
 
 /// The parts of an `Agreement` entry the counter tests read.
@@ -1339,8 +1341,9 @@ async fn a_renamed_medium_is_proposed_under_its_new_name() {
 
 /// **A listing changed after a proposal needs the proposal made again** (Sam, 31
 /// December). Alice proposes on her offer; she then edits the offer. Bob cannot accept
-/// the proposal, which was made against the offer as it read before; he can still
-/// decline it. A proposal made after the edit names the new revision and is accepted.
+/// the proposal, which was made against the offer as it read before, nor counter it,
+/// and it reads as revised; he can still decline it. A proposal made after the edit
+/// names the new revision and is accepted.
 ///
 /// **To make it go red:** drop `refuse_if_terms_moved` from `respond_to_agreement`.
 #[tokio::test(flavor = "multi_thread")]
@@ -1390,6 +1393,23 @@ async fn a_proposal_is_accepted_only_on_the_listing_it_was_made_against() {
             .await,
     );
     assert!(yes.contains("The listing has changed since this proposal was made"), "acceptance refused: {yes}");
+    let shown: Exchange = t.conductors[1].call(&t.bob.zome("exchanges"), "get_exchange", before.action_address().clone()).await;
+    assert!(shown.revised, "the open proposal reads as revised");
+    let countered = failure(
+        t.conductors[1]
+            .call_fallible::<_, Record>(
+                &t.bob.zome("exchanges"),
+                "counter_agreement",
+                json!({
+                    "agreement": before.action_address(),
+                    "primary_quantity": null,
+                    "reciprocal_quantity": null,
+                    "delivery_timeframe": { "Preset": "Flexible" }
+                }),
+            )
+            .await,
+    );
+    assert!(countered.contains("The listing has changed since this proposal was made"), "a counter is refused too: {countered}");
     let _: Record = t.conductors[1]
         .call(
             &t.bob.zome("exchanges"),

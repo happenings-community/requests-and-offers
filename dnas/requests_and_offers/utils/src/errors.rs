@@ -1832,6 +1832,10 @@ mod validation_reason_tests {
       "an accepted coordinator role carries its grant",
     );
     reads(
+      OrganizationsError::NotWithdrawable,
+      "Only its creator withdraws an organisation, and only before it is approved",
+    );
+    reads(
       OrganizationsError::ListingsPaused,
       "This organisation is suspended or closed: its listings can only be removed until it is accepted again",
     );

@@ -61,8 +61,9 @@ pub struct ServiceType {
   - **Link Tag**: `ActionHash` of the `ServiceType`.
   - **Purpose**: Enables filtering approved service types by technical classification.
 
-- **(Implicit) `ServiceTypeUpdates`**
-  - Holochain automatically links original entry actions to their updates.
+- **`ServiceTypeUpdates`**
+  - From a service type's original record to a revision of it (`check_update_link`), linked by the revision's author; never tombstoned.
+  - Readers take the newest revision whose author counted, on the admin grant it carries, just before writing it (ruling 61, `utils::grants::latest_counted_revision`), else the original; so neither a member's own suggestion nor a revision by an administrator since removed or suspended is read as the latest.
 
 **REMOVED LINK TYPES :**
 
@@ -174,7 +175,7 @@ Input/Output structs (e.g., `SuggestServiceTypeInput`) are defined in Rust for c
   - **Returns**: `Some(Record)` if found, `None` otherwise.
 
 - **`get_latest_service_type_record(original_action_hash: ActionHash) -> ExternResult<Option<Record>>`**
-  - **Description**: Retrieves the latest revision of a service type, following its update links. A revision's hash is accepted too: the read resolves it to the chain root first (#229).
+  - **Description**: Retrieves the latest revision of a service type that counts (see `ServiceTypeUpdates`). A revision's hash is accepted too: the read resolves it to the chain root first (#229).
   - **Access Control**: Public.
   - **Returns**: The latest `Record`, or `None` if not found.
 

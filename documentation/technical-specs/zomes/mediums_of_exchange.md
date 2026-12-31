@@ -58,6 +58,7 @@ pub struct MediumOfExchange {
   - **Base**: `ActionHash` of original `MediumOfExchange` entry.
   - **Target**: `ActionHash` of updated `MediumOfExchange` entry.
   - **Purpose**: Links original entries to their updates for version tracking.
+  - **Rule**: a revision of this very medium (`check_update_link`), linked by the revision's author; never tombstoned. Readers take the newest revision whose author counted, on the admin grant it carries, just before writing it (ruling 61, `utils::grants::latest_counted_revision`), else the original; so neither a member's own medium nor a revision by an administrator since removed or suspended is read as the latest.
 
 - **`MediumOfExchangeToRequest`**
   - **Base**: `ActionHash` of a `MediumOfExchange` entry.

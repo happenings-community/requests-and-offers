@@ -79,7 +79,8 @@ pub enum LinkTypes {
     OrganizationMembers,
     OrganizationCoordinators,
     OrganizationUpdates,
-    OrganizationContacts,    // Organization → contact person (tag = role)
+    OrganizationContacts,    // Organization → contact person (tag = ManageOrganisation grant, then role)
+    OrganizationRemovals,    // Organization → each Removal ending one of its links
 }
 ```
 

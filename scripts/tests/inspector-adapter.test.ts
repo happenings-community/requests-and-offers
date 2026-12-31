@@ -28,7 +28,7 @@ describe('the inspector core knows nothing of R&O', () => {
 describe('the R&O adapter', () => {
   it('names R&O types from this repository and hREA types from the pinned release', () => {
     const ro = zomeTypes(['users_organizations_integrity'], roAdapter.zomeNames);
-    expect(ro[0].entries).toEqual(['User', 'Organization']);
+    expect(ro[0].entries).toEqual(['User', 'Organization', 'Removal']);
     const hrea = zomeTypes(['hrea_integrity'], roAdapter.zomeNames);
     expect(hrea[0].entries).toContain('Commitment');
     expect(hrea[0].links).toContain('CommitmentToFulfillingEconomicEvents');

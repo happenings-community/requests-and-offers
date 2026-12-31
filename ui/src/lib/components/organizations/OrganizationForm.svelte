@@ -155,8 +155,8 @@
           component: confirmModalComponent,
           meta: {
             id: 'delete-organization',
-            message: `Are you sure you want to delete the organization <b>${escapeHtml(formName)}</b>? This action cannot be undone.`,
-            confirmLabel: 'Delete',
+            message: `Withdraw your proposal for <b>${escapeHtml(formName)}</b>? This cannot be undone; you can propose it again.`,
+            confirmLabel: 'Withdraw',
             cancelLabel: 'Cancel'
           } as ConfirmModalMeta,
           response: (r: boolean) => resolve(r)
@@ -390,7 +390,7 @@
         {#if isLoading}
           <span class="loading loading-spinner loading-sm"></span>
         {/if}
-        Delete Organization
+        Withdraw proposal
       </button>
     {/if}
   </div>

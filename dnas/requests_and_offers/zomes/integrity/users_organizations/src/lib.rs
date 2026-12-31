@@ -1,13 +1,16 @@
 pub mod organization;
 mod links;
+pub mod removal;
 mod tests;
 pub mod user;
 
 pub use organization::*;
+pub use removal::*;
 pub use user::*;
 
 use hdi::prelude::*;
-use utils::errors::{invalid, CommonValidationError, UserValidationError};
+use utils::errors::{invalid, CommonValidationError, OrganizationValidationError, UserValidationError};
+use utils::grants::{Ability, Role};
 
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "type")]
@@ -16,6 +19,8 @@ use utils::errors::{invalid, CommonValidationError, UserValidationError};
 pub enum EntryTypes {
   User(User),
   Organization(Organization),
+  /// Someone removed from an organisation, or leaving it (ruling 47). Appended.
+  Removal(Removal),
 }
 
 #[derive(Serialize, Deserialize)]
@@ -36,6 +41,9 @@ pub enum LinkTypes {
   OrganizationMembers,
   OrganizationStatus,
   OrganizationContacts,
+  /// From an organisation to each removal of one of its member, coordinator or
+  /// contact links. Appended: link types are positional.
+  OrganizationRemovals,
 }
 
 #[hdk_extern]
@@ -56,10 +64,25 @@ fn validate_entry(
   update_of: Option<&ActionHash>,
 ) -> ExternResult<ValidateCallbackResult> {
   match app_entry {
-    EntryTypes::User(user) => validate_user(user),
+    EntryTypes::User(user) => {
+      let content = validate_user(user)?;
+      match update_of {
+        // A profile is its author's alone. Each revision is checked against the one it
+        // replaces, so every revision of a chain has the create's author.
+        Some(previous)
+          if content == ValidateCallbackResult::Valid
+            && must_get_valid_record(previous.clone())?.action().author() != author =>
+        {
+          invalid(UserValidationError::UpdateNotByAuthor)
+        }
+        _ => Ok(content),
+      }
+    }
     EntryTypes::Organization(organization) => {
       validate_organization_write(organization, author, update_of)
     }
+    EntryTypes::Removal(_) if update_of.is_some() => invalid(OrganizationValidationError::RemovalIsARecord),
+    EntryTypes::Removal(removal) => validate_removal(author, &removal),
   }
 }
 
@@ -105,6 +128,11 @@ pub fn validate(op: Op) -> ExternResult<ValidateCallbackResult> {
         Some(&action.original_action_address),
       );
     }
+    // Likewise a delete: the original's authorities get it as its own op and
+    // never see the record op. Left to fall through, a refused delete of a
+    // Removal would still mark the removal deleted there, and readers that
+    // `get` it would count the removed member again (#234).
+    FlatOp::Delete(OpDelete { action }) => return validate_delete(&action),
     FlatOp::CreateRecord(store_record) => match store_record {
       OpRecord::CreateEntry { app_entry, action } => {
         return validate_entry(app_entry, action.author(), None);
@@ -116,48 +144,7 @@ pub fn validate(op: Op) -> ExternResult<ValidateCallbackResult> {
           Some(&action.original_action_address),
         );
       }
-      OpRecord::DeleteEntry { action } => {
-        let original_record = must_get_valid_record(action.deletes_address.clone())?;
-        let original_action =
-          match TypedAction::<EntryCreationData>::try_from(original_record.action().clone()) {
-            Ok(original_action) => original_action,
-            Err(_) => {
-              return invalid(CommonValidationError::DeleteOfNonCreation);
-            }
-          };
-        let app_entry_type = match original_action.entry_type() {
-          EntryType::App(app_entry_type) => app_entry_type,
-          _ => {
-            return Ok(ValidateCallbackResult::Valid);
-          }
-        };
-        let entry = match original_record.entry().as_option() {
-          Some(entry) => entry,
-          None => {
-            if original_action.entry_type().visibility().is_public() {
-              return invalid(CommonValidationError::DeletedPublicEntryMissing);
-            } else {
-              return Ok(ValidateCallbackResult::Valid);
-            }
-          }
-        };
-        let original_app_entry = match EntryTypes::deserialize_from_type(
-          *app_entry_type.zome_index,
-          app_entry_type.entry_index,
-          entry,
-        )? {
-          Some(app_entry) => app_entry,
-          None => {
-            return invalid(CommonValidationError::UnknownAppEntry);
-          }
-        };
-        match original_app_entry {
-          EntryTypes::User(_original_user) => return invalid(UserValidationError::DeleteRefused),
-          EntryTypes::Organization(_original_organization) => {
-            return Ok(ValidateCallbackResult::Valid)
-          }
-        }
-      }
+      OpRecord::DeleteEntry { action } => return validate_delete(&action),
       _ => (),
     },
     FlatOp::Link(OpLink::CreateLink { link_type, action }) => match link_type {
@@ -168,6 +155,7 @@ pub fn validate(op: Op) -> ExternResult<ValidateCallbackResult> {
           &action.target_address,
           &action.tag,
           "members",
+          Ability::AddMembers,
         );
       }
       LinkTypes::OrganizationCoordinators => {
@@ -177,6 +165,14 @@ pub fn validate(op: Op) -> ExternResult<ValidateCallbackResult> {
           &action.target_address,
           &action.tag,
           "coordinators",
+          Ability::Grant(Role::OrgCoordinator),
+        );
+      }
+      LinkTypes::OrganizationRemovals => {
+        return validate_create_link_organization_removals(
+          action.author(),
+          &action.base_address,
+          &action.target_address,
         );
       }
       // The update-chain rules (`validate_update_link`).
@@ -235,6 +231,14 @@ pub fn validate(op: Op) -> ExternResult<ValidateCallbackResult> {
           original_action.target_address.clone(),
           original_action.tag.clone(),
         );
+      }
+      // Who belongs to an organisation is ended by a removal record, never a
+      // tombstone, and the removal index is a record too (ruling 47).
+      LinkTypes::OrganizationMembers
+      | LinkTypes::OrganizationCoordinators
+      | LinkTypes::OrganizationContacts
+      | LinkTypes::OrganizationRemovals => {
+        return invalid(OrganizationValidationError::MembershipTombstoneRefused);
       }
       // the links that say who a member is are never tombstoned, by anyone (documentation/architecture/validation.md)
       LinkTypes::UserAgents | LinkTypes::MyUser => {
@@ -385,13 +389,110 @@ mod record_op_tests {
   //! entry op runs must give the same verdict on the record op.
   use hdi::prelude::*;
   use utils::validation_harness::{
-    create_ops, set_zome_types, update_op_for_the_original, update_ops,
+    create_ops, created_record, created_record_by, delete_ops, delete_ops_by, set_zome_types,
+    set_zome_types_holding, update_op_for_the_original, update_ops, update_ops_of, when,
   };
 
-  use crate::{validate, EntryTypes, LinkTypes, Organization, User};
+  use crate::{validate, EntryTypes, LinkTypes, Organization, Removal, User};
 
   const USER: u8 = 0;
   const ORGANIZATION: u8 = 1;
+  const REMOVAL: u8 = 2;
+
+  /// Both verdicts on a delete of `original`: the record op its own authority
+  /// checks, and the delete op the original's authorities receive.
+  fn delete_verdicts(original: Record) -> (ValidateCallbackResult, ValidateCallbackResult) {
+    let (record_op, original_op) = delete_ops(&original);
+    set_zome_types_holding(EntryTypes::ENUM_LEN, LinkTypes::ENUM_LEN, vec![original]);
+    let record = validate(record_op).unwrap();
+    let at_the_original = validate(original_op).unwrap();
+    println!("record op: {record:?}\noriginal's op: {at_the_original:?}");
+    (record, at_the_original)
+  }
+
+  /// A removal is what ends a membership, and readers that `get` it would count
+  /// the removed member again if it read as deleted anywhere.
+  /// Goes red if the `FlatOp::Delete` arm is removed from `validate`.
+  #[test]
+  fn a_delete_of_a_removal_is_refused_on_both_ops() {
+    let removal: SerializedBytes = Removal {
+      link: ActionHash::from_raw_36(vec![7; 36]),
+      grant: Some(ActionHash::from_raw_36(vec![8; 36])),
+      device: None,
+      reason: None,
+    }
+    .try_into()
+    .unwrap();
+    let refusal = ValidateCallbackResult::Invalid("a removal is a record: never updated or deleted".into());
+    let (record, at_the_original) = delete_verdicts(created_record(REMOVAL, removal));
+    assert_eq!(record, refusal);
+    assert_eq!(at_the_original, refusal);
+  }
+
+  /// Goes red if the `FlatOp::Delete` arm is removed from `validate`.
+  #[test]
+  fn a_delete_of_a_user_is_refused_on_both_ops() {
+    let mut user = nameless_user_struct();
+    user.name = "Jo Bloggs".to_string();
+    let bytes: SerializedBytes = user.try_into().unwrap();
+    let refusal = ValidateCallbackResult::Invalid("User profile cannot be deleted".into());
+    let (record, at_the_original) = delete_verdicts(created_record(USER, bytes));
+    assert_eq!(record, refusal);
+    assert_eq!(at_the_original, refusal);
+  }
+
+  /// Goes red if the author check on a `User` update is dropped from `validate_entry`.
+  #[test]
+  fn a_user_is_updated_by_its_author_and_refused_from_anyone_else_on_every_op() {
+    let mut user = nameless_user_struct();
+    user.name = "Jo Bloggs".to_string();
+    let bytes: SerializedBytes = user.try_into().unwrap();
+    let theirs = created_record(USER, bytes.clone());
+    set_zome_types_holding(EntryTypes::ENUM_LEN, LinkTypes::ENUM_LEN, vec![theirs.clone()]);
+    let (entry, record, original) = update_ops_of(USER, &theirs, bytes.clone(), when());
+    for (op, name) in [(entry, "entry"), (record, "record"), (original, "original's")] {
+      assert_eq!(validate(op).unwrap(), ValidateCallbackResult::Valid, "its author updates it ({name} op)");
+    }
+
+    let someone_elses = created_record_by(USER, bytes.clone(), AgentPubKey::from_raw_36(vec![2; 36]));
+    set_zome_types_holding(EntryTypes::ENUM_LEN, LinkTypes::ENUM_LEN, vec![someone_elses.clone()]);
+    let refusal = ValidateCallbackResult::Invalid("a User is updated only by its author".into());
+    let (entry, record, original) = update_ops_of(USER, &someone_elses, bytes, when());
+    for (op, name) in [(entry, "entry"), (record, "record"), (original, "original's")] {
+      assert_eq!(validate(op).unwrap(), refusal, "anyone else's update is refused ({name} op)");
+    }
+  }
+
+  /// Goes red if the creator check on an `Organization` delete is dropped from
+  /// `validate_delete`.
+  #[test]
+  fn an_organisation_is_deleted_by_its_creator_and_refused_from_anyone_else_on_both_ops() {
+    let bytes: SerializedBytes = sample_organization_struct().try_into().unwrap();
+    let original = created_record(ORGANIZATION, bytes);
+    let (record, at_the_original) = delete_verdicts(original.clone());
+    assert_eq!(record, ValidateCallbackResult::Valid, "its creator withdraws it");
+    assert_eq!(at_the_original, ValidateCallbackResult::Valid, "on both ops");
+
+    let (record_op, original_op) = delete_ops_by(&original, AgentPubKey::from_raw_36(vec![2; 36]));
+    set_zome_types_holding(EntryTypes::ENUM_LEN, LinkTypes::ENUM_LEN, vec![original]);
+    let refusal = ValidateCallbackResult::Invalid("an organisation is deleted only by its creator".into());
+    assert_eq!(validate(record_op).unwrap(), refusal, "anyone else's delete is refused on the record op");
+    assert_eq!(validate(original_op).unwrap(), refusal, "and on the op the original's authorities receive");
+  }
+
+  fn nameless_user_struct() -> User {
+    User {
+      name: String::new(),
+      nickname: "Jo".to_string(),
+      bio: String::new(),
+      picture: None,
+      user_type: "advocate".to_string(),
+      email: "jo@example.org".to_string(),
+      phone: None,
+      time_zone: "Europe/London".to_string(),
+      location: "Colchester".to_string(),
+    }
+  }
 
   fn nameless_user() -> SerializedBytes {
     User {
@@ -407,6 +508,19 @@ mod record_op_tests {
     }
     .try_into()
     .unwrap()
+  }
+
+  fn sample_organization_struct() -> Organization {
+    Organization {
+      name: "Allotment Society".to_string(),
+      description: String::new(),
+      full_legal_name: "Colchester Allotment Society".to_string(),
+      logo: None,
+      email: "hello@example.org".to_string(),
+      urls: vec![],
+      location: "Colchester".to_string(),
+      grant: None,
+    }
   }
 
   fn organization_without_legal_name() -> SerializedBytes {
@@ -492,5 +606,41 @@ mod record_op_tests {
       verdict,
       ValidateCallbackResult::Invalid("Full legal name must not be empty".into())
     );
+  }
+}
+
+/// The delete rules, for both ops a delete makes: the record op its own
+/// authority checks and the delete op the original's authorities receive.
+/// Users are never deleted; a Removal is a record and is never deleted; an
+/// organisation's delete is the coordinator's check.
+fn validate_delete(action: &TypedAction<DeleteData>) -> ExternResult<ValidateCallbackResult> {
+  let original_record = must_get_valid_record(action.deletes_address.clone())?;
+  let original_action =
+    match TypedAction::<EntryCreationData>::try_from(original_record.action().clone()) {
+      Ok(original_action) => original_action,
+      Err(_) => return invalid(CommonValidationError::DeleteOfNonCreation),
+    };
+  let app_entry_type = match original_action.entry_type() {
+    EntryType::App(app_entry_type) => app_entry_type,
+    _ => return Ok(ValidateCallbackResult::Valid),
+  };
+  let entry = match original_record.entry().as_option() {
+    Some(entry) => entry,
+    None if original_action.entry_type().visibility().is_public() => {
+      return invalid(CommonValidationError::DeletedPublicEntryMissing);
+    }
+    None => return Ok(ValidateCallbackResult::Valid),
+  };
+  match EntryTypes::deserialize_from_type(*app_entry_type.zome_index, app_entry_type.entry_index, entry)? {
+    Some(EntryTypes::User(_)) => invalid(UserValidationError::DeleteRefused),
+    // Only its creator deletes an organisation (withdrawing a proposal). Validation
+    // cannot see an approval, so an approved organisation's creator could still
+    // delete it with a modified client; closing replaces deleting in step 4.
+    Some(EntryTypes::Organization(_)) if action.author() == original_action.author() => {
+      Ok(ValidateCallbackResult::Valid)
+    }
+    Some(EntryTypes::Organization(_)) => invalid(OrganizationValidationError::DeleteNotByCreator),
+    Some(EntryTypes::Removal(_)) => invalid(OrganizationValidationError::RemovalIsARecord),
+    None => invalid(CommonValidationError::UnknownAppEntry),
   }
 }

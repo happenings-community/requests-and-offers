@@ -106,7 +106,7 @@
       await runEffect(organizationsStore.getLatestOrganization(organization.original_action_hash));
 
       toastStore.trigger({
-        message: 'Coordinator added successfully',
+        message: 'Invitation sent: they become a coordinator when they accept it',
         background: 'variant-filled-success'
       });
       modalStore.clear();
@@ -147,7 +147,7 @@
 
 <article class="hcron-modal p-4">
   <header class="mb-4">
-    <h3 class="h3">Add Coordinator to {organization.name}</h3>
+    <h3 class="h3">Invite a coordinator to {organization.name}</h3>
     <div class="input-group input-group-divider mt-4 grid-cols-[auto_1fr_auto]">
       <div class="input-group-shim">🔍</div>
       <input

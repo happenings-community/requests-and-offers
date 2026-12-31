@@ -3,6 +3,7 @@
   import usersStore from '$lib/stores/users.store.svelte';
   import NavButton from '$lib/components/shared/NavButton.svelte';
   import UserProfile from '$lib/components/users/UserProfile.svelte';
+  import MyInvitations from '$lib/components/users/MyInvitations.svelte';
   import { runEffect } from '$lib/utils/effect';
   import { paths } from '$lib/paths';
 
@@ -44,6 +45,7 @@
       <NavButton href={paths.myProfileCreate()}>Create Profile</NavButton>
     </div>
   {:else}
+    <MyInvitations />
     <UserProfile user={currentUser} isCurrentUser />
   {/if}
 </section>

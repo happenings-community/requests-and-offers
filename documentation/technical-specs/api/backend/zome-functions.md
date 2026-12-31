@@ -187,13 +187,13 @@ Creates a new organization.
 
 Retrieves all organizations.
 
-#### `add_organization_member(input: AddMemberInput) -> ExternResult<()>`
+#### `invite_member_to_organization(input: OrganizationUserInput) -> ExternResult<ActionHash>`
 
-Adds a member to an organization.
+Invites an accepted person to be a member, on the caller's AddMembers grant; they become one when they accept (`administration`'s `accept_invitation`). Nobody is added directly.
 
-#### `remove_organization_member(input: RemoveMemberInput) -> ExternResult<()>`
+#### `remove_organization_member(input: OrganizationUserInput) -> ExternResult<ActionHash>`
 
-Removes a member from an organization.
+Ends a membership with a `Removal` record carrying the caller's RemoveMembers grant; the member link itself is never tombstoned.
 
 ## Administration Zome
 
@@ -226,7 +226,7 @@ pub struct EntityActionHashAgents {
 
 **Output**: `true` when a new admin link was created; `false` if the agent is already an administrator (idempotent).
 
-**Authorization**: caller must be the network progenitor or an existing administrator.
+**Authorization**: caller must be the network progenitor or, on a network with no progenitor key, the first user while no agent holds a live admin grant. It writes only the first administrators; every later one accepts an invitation (`invite`, `accept_invitation`).
 
 #### `remove_administrator(input: EntityActionHashAgents) -> ExternResult<bool>`
 

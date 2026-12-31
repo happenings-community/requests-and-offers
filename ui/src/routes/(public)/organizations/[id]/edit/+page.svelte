@@ -9,6 +9,7 @@
   import { formatUserName } from '$lib/schemas/users.schemas';
   import type { OrganizationInDHT } from '$lib/types/holochain';
   import OrganizationForm from '$lib/components/organizations/OrganizationForm.svelte';
+  import { isWithdrawableProposal } from '$lib/utils/organization-proposal';
   import { runEffect } from '$lib/utils/effect';
   import type { UIOrganization } from '@/lib/composables';
   import { paths } from '$lib/paths';
@@ -166,7 +167,7 @@
 
       if (success) {
         toastStore.trigger({
-          message: 'Organization deleted successfully',
+          message: 'Proposal withdrawn',
           background: 'variant-filled-success'
         });
 
@@ -211,11 +212,14 @@
         </div>
       </header>
 
+      <!-- Only its creator withdraws a proposal, before approval gives it a coordinator;
+           an approved organisation is never deleted (ruling 32), even one whose last
+           coordinator has since been removed. -->
       <OrganizationForm
         mode="edit"
         {organization}
         onSubmit={handleUpdateOrganization}
-        onDelete={handleDeleteOrganization}
+        onDelete={isWithdrawableProposal(organization) ? handleDeleteOrganization : undefined}
       />
     </div>
 

@@ -15,6 +15,31 @@ import { AdministrationEntity, type StatusInDHT } from '$lib/types/holochain';
 import { wrapZomeCallWithErrorFactory } from '$lib/utils/zome-helpers';
 
 // ============================================================================
+// INVITATIONS (ruling 46)
+// ============================================================================
+
+/** What an invitation offers: a role in a scope, or membership of an organisation. */
+export type InvitationOffer =
+  | { Role: { role: string; scope: ActionHash | null } }
+  | { Membership: { organization: ActionHash } };
+
+export type Invitation = {
+  invitee: ActionHash;
+  offer: InvitationOffer;
+  grant: ActionHash;
+};
+
+/** An invitation made to the caller that this device can still accept. */
+export type InvitationView = {
+  hash: ActionHash;
+  invitation: Invitation;
+  inviter: AgentPubKey;
+  at: number;
+  /** The organisation the invitation is into, by name, when it is into one. */
+  organization_name?: string | null;
+};
+
+// ============================================================================
 // SERVICE INTERFACE
 // ============================================================================
 
@@ -31,6 +56,17 @@ export interface AdministrationService {
   readonly removeAdministrator: (
     input: RemoveAdministratorInput
   ) => E.Effect<boolean, AdministrationError, never>;
+  readonly invite: (input: {
+    invitee: ActionHash;
+    offer: InvitationOffer;
+  }) => E.Effect<ActionHash, AdministrationError, never>;
+  readonly getMyInvitations: () => E.Effect<InvitationView[], AdministrationError, never>;
+  readonly acceptInvitation: (
+    invitation: ActionHash
+  ) => E.Effect<boolean, AdministrationError, never>;
+  readonly withdrawInvitation: (
+    invitation: ActionHash
+  ) => E.Effect<ActionHash, AdministrationError, never>;
   readonly getAllAdministratorsLinks: (
     entity: AdministrationEntity
   ) => E.Effect<Link[], AdministrationError, never>;
@@ -112,6 +148,25 @@ export const AdministrationServiceLive = Layer.effect(
     ): E.Effect<boolean, AdministrationError, never> =>
       wrapZomeCall('administration', 'add_administrator', input);
 
+    const invite = (input: {
+      invitee: ActionHash;
+      offer: InvitationOffer;
+    }): E.Effect<ActionHash, AdministrationError, never> =>
+      wrapZomeCall('administration', 'invite', input);
+
+    const getMyInvitations = (): E.Effect<InvitationView[], AdministrationError, never> =>
+      wrapZomeCall('administration', 'get_my_invitations', null);
+
+    const acceptInvitation = (
+      invitation: ActionHash
+    ): E.Effect<boolean, AdministrationError, never> =>
+      wrapZomeCall('administration', 'accept_invitation', invitation);
+
+    const withdrawInvitation = (
+      invitation: ActionHash
+    ): E.Effect<ActionHash, AdministrationError, never> =>
+      wrapZomeCall('administration', 'withdraw_invitation', invitation);
+
     const removeAdministrator = (
       input: RemoveAdministratorInput
     ): E.Effect<boolean, AdministrationError, never> =>
@@ -181,6 +236,10 @@ export const AdministrationServiceLive = Layer.effect(
       registerAdministrator,
       addAdministrator,
       removeAdministrator,
+      invite,
+      getMyInvitations,
+      acceptInvitation,
+      withdrawInvitation,
       getAllAdministratorsLinks,
       createStatus,
       getLatestStatusRecord,

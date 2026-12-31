@@ -631,3 +631,44 @@ pub async fn medium_approval_of(conductor: &SweetConductor, cell: &SweetCell, me
         .await;
     approval.expect("the medium of exchange should be approved")
 }
+
+/// Consent (ruling 46): `inviter` calls an invite function (`invite_member_to_organization`,
+/// `invite_coordinator_to_organization`, or administration's `invite`), the invitation
+/// reaches `invitee`, and `invitee` accepts it. Returns the invitation's hash.
+pub async fn invite_and_accept(
+    inviter: (&SweetConductor, &SweetCell),
+    zome: &str,
+    function: &str,
+    input: serde_json::Value,
+    invitee: (&SweetConductor, &SweetCell),
+    peers: &[&SweetCell],
+) -> ActionHash {
+    let invitation: ActionHash = inviter.0.call(&inviter.1.zome(zome), function, input).await;
+    await_consistency_s(30, peers.iter().copied()).await.unwrap();
+    let accepted: bool = invitee
+        .0
+        .call(&invitee.1.zome("administration"), "accept_invitation", invitation.clone())
+        .await;
+    assert!(accepted, "the invitation should be accepted");
+    await_consistency_s(30, peers.iter().copied()).await.unwrap();
+    invitation
+}
+
+/// Makes another administrator by invitation: `admin` invites the person whose User
+/// record is `user`, and they accept on `invitee`.
+pub async fn invite_administrator(
+    admin: (&SweetConductor, &SweetCell),
+    user: &ActionHash,
+    invitee: (&SweetConductor, &SweetCell),
+    peers: &[&SweetCell],
+) -> ActionHash {
+    invite_and_accept(
+        admin,
+        "administration",
+        "invite",
+        serde_json::json!({ "invitee": user, "offer": { "Role": { "role": "admin", "scope": null } } }),
+        invitee,
+        peers,
+    )
+    .await
+}

@@ -21,7 +21,7 @@ vi.mock('$lib/stores/administration.store.svelte', () => ({
 
 // Import after mock setup
 import administrationStore from '$lib/stores/administration.store.svelte';
-import { createOrganizationsStore } from '$lib/stores/organizations.store.svelte';
+import { createOrganizationsStore, contactRole } from '$lib/stores/organizations.store.svelte';
 import type { OrganizationsStore } from '$lib/stores/organizations.store.svelte';
 import { OrganizationsServiceTag } from '$lib/services/zomes/organizations.service';
 
@@ -381,5 +381,13 @@ describe('OrganizationsStore', () => {
       // from getLatestOrganization which returns the enhanced organization
       expect(result).not.toBeUndefined();
     });
+  });
+});
+
+describe('contactRole', () => {
+  it('reads the role after the 39-byte grant the contact link carries', () => {
+    const grant = new Array(39).fill(0x84);
+    const role = Array.from(new TextEncoder().encode('Treasurer'));
+    expect(contactRole([...grant, ...role])).toBe('Treasurer');
   });
 });

@@ -452,6 +452,10 @@ pub fn update_entity_status(input: UpdateEntityActionHash) -> ExternResult<Recor
       } else {
         revoke_member_grants(&resolved_original_action_hash.0, &new_status.status_type)?;
       }
+      // Tell the member's devices their status changed, so a waiting applicant sees
+      // the decision at once rather than on their app's slow fallback check. Best
+      // effort, as for invitations.
+      crate::invitations::signal_status_changed(&resolved_original_action_hash.0, &action_hash);
     }
     "organizations" if accepted => {
       approve_organization(&resolved_original_action_hash.0, &authority)?;
@@ -668,8 +672,8 @@ fn revoke_member_grants(user: &ActionHash, status_type: &str) -> ExternResult<()
 /// Once only. This runs on every move to accepted, so on the return from a suspension
 /// too, and a creator who has since stood down or been removed as coordinator is not
 /// made one again by it: a grant for this organisation in their history, live or
-/// revoked, means the first approval has already happened. Giving the role back is a
-/// coordinator's act, through `add_coordinator_to_organization`.
+/// revoked, means the first approval has already happened. Giving the role back is by
+/// invitation (`invite_coordinator_to_organization`), which the person accepts.
 fn approve_organization(organization: &ActionHash, authority: &ActionHash) -> ExternResult<()> {
   let record = get(organization.clone(), GetOptions::default())?
     .ok_or_else(|| CommonError::RecordNotFound("organization".to_string()))?;
@@ -682,8 +686,8 @@ fn approve_organization(organization: &ActionHash, authority: &ActionHash) -> Ex
     .first()
     .and_then(|link| link.target.clone().into_action_hash())
     .ok_or_else(|| CommonError::ActionHashNotFound("user".to_string()))?;
-  // The creating key, and any other agent of the same member, as
-  // `add_coordinator_to_organization` gives the role to every agent of a user.
+  // The creating key, and any other agent of the same member: the role is the
+  // person's, on every device they have.
   let mut holders = vec![creator.clone()];
   for agent in get_user_agents(user.clone())? {
     if agent != creator {

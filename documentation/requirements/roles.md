@@ -76,7 +76,7 @@
   - Establishes initial administrative control
   - Other agents join the network by installing the same DNA instance (identified by its hash); they receive no admin role automatically
   - See also: #95 (Network Creation & Joining UX)
-- **Administrator Assignment**: By existing administrators
+- **Administrator Assignment**: Invited by an existing administrator; they become one when they accept
 - **Moderator Assignment**: By administrators
 - **Role Verification**: Through anchor system
 

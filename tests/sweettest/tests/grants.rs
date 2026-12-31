@@ -471,6 +471,19 @@ struct StatusShapedLikeARevocation {
 }
 holochain_serialized_bytes::holochain_serial!(StatusShapedLikeARevocation);
 
+/// A `Status` carrying an invitation's fields. It decodes as a `Status`, and, read
+/// by anything that does not check the entry type, as an `Invitation` too.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+struct StatusShapedLikeAnInvitation {
+    status_type: String,
+    reason: Option<String>,
+    suspended_until: Option<i64>,
+    invitee: ActionHash,
+    offer: InvitationOffer,
+    grant: ActionHash,
+}
+holochain_serialized_bytes::holochain_serial!(StatusShapedLikeAnInvitation);
+
 fn refused(outcome: &Result<ActionHash, String>, expected: &str, what: &str) {
     match outcome {
         Ok(hash) => panic!("{what} should be refused, but was written as {hash}"),
@@ -502,6 +515,8 @@ const USER_UPDATES_LINK: u8 = 0;
 const ORGANIZATION_UPDATES_LINK: u8 = 6;
 /// `OrganizationMembers`, after `OrganizationCoordinators`.
 const ORGANIZATION_MEMBERS_LINK: u8 = 9;
+/// `OrganizationContacts`, before `OrganizationRemovals`.
+const ORGANIZATION_CONTACTS_LINK: u8 = 11;
 const SERVICE_TYPE: u8 = 0;
 /// `ServiceTypeStatusUpdates` in `service_types_integrity::LinkTypes`.
 const SERVICE_TYPE_STATUS_UPDATES_LINK: u8 = 8;
@@ -511,6 +526,8 @@ const REQUEST_TO_MEDIUM_LINK: u8 = 3;
 const MEDIUM_STATUS_UPDATES_LINK: u8 = 6;
 /// After `Status`: `utils::grants::ROLE_GRANT_ENTRY_INDEX`.
 const ROLE_GRANT: u8 = 1;
+/// After `RoleRevocation`: `utils::grants::INVITATION_ENTRY_INDEX`.
+const INVITATION: u8 = 3;
 /// `OrganizationCoordinators` in `users_organizations_integrity::LinkTypes`.
 const ORGANIZATION_COORDINATORS_LINK: u8 = 8;
 /// `AgentAdministrators` in `administration_integrity::LinkTypes`.
@@ -548,19 +565,8 @@ async fn a_listing_carries_the_member_grant_its_author_holds() {
     let borrowed = forge_entry(&conductors[2], &mallory, requests, REQUEST, a_request("borrowed", Some(bobs), None, None)).await;
     refused(&borrowed, "held by someone else", "a listing with Bob's grant");
 
-    // A grant of the wrong role: Alice makes Mallory an administrator.
-    conductors[0]
-        .call::<_, bool>(
-            &alice.zome("administration"),
-            "add_administrator",
-            serde_json::json!({
-                "entity": ENTITY_NETWORK,
-                "entity_original_action_hash": users[2],
-                "agent_pubkeys": [mallory.agent_pubkey()],
-            }),
-        )
-        .await;
-    await_consistency_s(15, [alice, bob, &mallory]).await.unwrap();
+    // A grant of the wrong role: Alice invites Mallory to administer, and she accepts.
+    invite_administrator((&conductors[0], alice), &users[2], (&conductors[2], &mallory), &[alice, bob, &mallory]).await;
     let admin = grant_for_role(&conductors[2], &mallory, mallory.agent_pubkey(), "admin").await;
     let wrong_role = forge_entry(&conductors[2], &mallory, requests, REQUEST, a_request("as admin", Some(admin), None, None)).await;
     refused(&wrong_role, "does not cover Participate", "a listing with an admin grant");
@@ -819,11 +825,9 @@ async fn a_listing_is_edited_by_its_author_or_an_administrator() {
 /// **To make this go red:** in `users_organizations_integrity`, make
 /// `validate_organization_write` return `Valid` for an update (the forged edit
 /// is written), or make `validate_create_link_organization_membership` return
-/// `Valid` before it reads the tag (the forged links are). In the coordinator,
-/// drop `require_coordinate` from `add_member_to_organization`: the pending
-/// creator is then refused for the organisation's status, not for the role.
-/// Or let `register_approved_coordinator` take a coordinator's grant: Bob's
-/// direct call then writes the links.
+/// `Valid` before it reads the tag (the forged links are). Or let
+/// `register_approved_coordinator` take a coordinator's grant: Bob's direct call
+/// then writes the links.
 #[tokio::test(flavor = "multi_thread")]
 async fn approval_makes_the_creator_coordinator_and_only_of_that_organisation() {
     let (conductors, cells, mallory) = setup_agents_and_a_forger(2, true).await;
@@ -854,7 +858,7 @@ async fn approval_makes_the_creator_coordinator_and_only_of_that_organisation() 
     assert!(!before, "the creator is not a coordinator while the organisation is pending");
     let early = reason(
         conductors[1]
-            .call_fallible::<_, bool>(&bob.zome("users_organizations"), "add_member_to_organization", mallory_as_member.clone())
+            .call_fallible::<_, ActionHash>(&bob.zome("users_organizations"), "invite_member_to_organization", mallory_as_member.clone())
             .await,
     );
     match early {
@@ -883,7 +887,7 @@ async fn approval_makes_the_creator_coordinator_and_only_of_that_organisation() 
         .call(
             &bob.zome("administration"),
             "can",
-            serde_json::json!({ "agent": bob.agent_pubkey(), "ability": "Coordinate", "scope": org }),
+            serde_json::json!({ "agent": bob.agent_pubkey(), "ability": "ManageOrganisation", "scope": org }),
         )
         .await;
     assert!(can.is_some(), "`can` finds the coordinator grant");
@@ -909,10 +913,16 @@ async fn approval_makes_the_creator_coordinator_and_only_of_that_organisation() 
             "a coordinator writing an approval's links should be refused as unauthorized; got {text}"
         ),
     }
-    let added: bool = conductors[1]
-        .call(&bob.zome("users_organizations"), "add_member_to_organization", mallory_as_member)
-        .await;
-    assert!(added);
+    // A coordinator invites; Mallory accepts, and is a member (ruling 46).
+    invite_and_accept(
+        (&conductors[1], bob),
+        "users_organizations",
+        "invite_member_to_organization",
+        mallory_as_member,
+        (&conductors[2], &mallory),
+        &[alice, bob, &mallory],
+    )
+    .await;
 
     // Mallory founds her own organisation and is its coordinator.
     let hers: Record = conductors[2]
@@ -943,7 +953,7 @@ async fn approval_makes_the_creator_coordinator_and_only_of_that_organisation() 
         },
     )
     .await;
-    refused(&forged_edit, "does not cover Coordinate here", "an edit with another organisation's coordinator grant");
+    refused(&forged_edit, "does not cover ManageOrganisation here", "an edit with another organisation's coordinator grant");
 
     let users_organizations = zome_index(&conductors[2], &mallory, "users_organizations_integrity").await;
     let forged_link = reason(
@@ -975,6 +985,60 @@ async fn approval_makes_the_creator_coordinator_and_only_of_that_organisation() 
     )
     .await;
     refused(&forged_member, "changing an organisation's members is a role act", "a member link with another organisation's grant");
+
+    // The contact person (ruling 43): a coordinator names one, on a ManageOrganisation
+    // grant the link carries, and the role reads back after the grant.
+    let named: bool = conductors[1]
+        .call(
+            &bob.zome("users_organizations"),
+            "set_organization_contact",
+            serde_json::json!({
+                "organization_original_action_hash": org,
+                "user_original_action_hash": users[1],
+                "role": "Treasurer",
+            }),
+        )
+        .await;
+    assert!(named, "a coordinator names the contact person");
+    let contact: Option<(User, String)> = conductors[1]
+        .call(&bob.zome("users_organizations"), "get_organization_contact", org.clone())
+        .await;
+    assert_eq!(contact.map(|(_, role)| role), Some("Treasurer".to_string()), "the role reads back");
+
+    // Another organisation's grant does not name Bob's contact person, nor does a role
+    // with no grant, as dev wrote the link.
+    let mut with_her_grant = her_grant.get_raw_39().to_vec();
+    with_her_grant.extend_from_slice(b"Treasurer");
+    let forged_contact = forge_link(
+        &conductors[2],
+        &mallory,
+        org.clone().into(),
+        users[2].clone().into(),
+        users_organizations,
+        ORGANIZATION_CONTACTS_LINK,
+        with_her_grant,
+    )
+    .await;
+    refused(
+        &forged_contact,
+        "naming an organisation's contact person is a role act",
+        "a contact link with another organisation's grant",
+    );
+    let bare_contact = forge_link(
+        &conductors[2],
+        &mallory,
+        org.clone().into(),
+        users[2].clone().into(),
+        users_organizations,
+        ORGANIZATION_CONTACTS_LINK,
+        b"Treasurer".to_vec(),
+    )
+    .await;
+    refused(
+        &bare_contact,
+        "naming an organisation's contact person is a role act",
+        "a contact link with no grant",
+    );
 
     // A coordinator link starts at an organisation.
     let from_a_user = forge_link(
@@ -1044,7 +1108,8 @@ async fn approval_makes_the_creator_coordinator_and_only_of_that_organisation() 
     assert!(written.grant.is_some(), "the administrator's edit carries her grant");
 
     // Alice revokes Bob's coordinator grant on its own. His coordinator link
-    // stays, so he is still listed, and holds no grant.
+    // stays, but he holds no grant, so he is no longer shown as a coordinator
+    // (only those who hold the role are, ruling 46).
     let _: ActionHash = conductors[0]
         .call(
             &alice.zome("administration"),
@@ -1053,43 +1118,50 @@ async fn approval_makes_the_creator_coordinator_and_only_of_that_organisation() 
         )
         .await;
     await_consistency_s(15, [alice, bob, &mallory]).await.unwrap();
-    assert!(is_coordinator(&conductors[1], bob, &org, &users[1]).await);
+    assert!(
+        !is_coordinator(&conductors[1], bob, &org, &users[1]).await,
+        "a coordinator whose grant was revoked is not shown as one"
+    );
     assert!(
         grant_over(&conductors[1], bob, bob.agent_pubkey(), "Dissolve", &org)
             .await
             .is_none(),
         "the revoked grant no longer answers"
     );
-    // Adding him again writes the grant back and leaves the link alone.
-    let restored: bool = conductors[0]
-        .call(
-            &alice.zome("users_organizations"),
-            "add_coordinator_to_organization",
-            pair(&org, &users[1]),
-        )
-        .await;
-    assert!(restored);
-    await_consistency_s(15, [alice, bob, &mallory]).await.unwrap();
+    // Inviting him again, and his accepting, writes the grant back and leaves the link alone.
+    invite_and_accept(
+        (&conductors[0], alice),
+        "users_organizations",
+        "invite_coordinator_to_organization",
+        pair(&org, &users[1]),
+        (&conductors[1], bob),
+        &[alice, bob, &mallory],
+    )
+    .await;
     assert!(
         grant_over(&conductors[1], bob, bob.agent_pubkey(), "Dissolve", &org)
             .await
             .is_some(),
         "a listed coordinator with no grant gets one back"
     );
+    assert!(
+        is_coordinator(&conductors[1], bob, &org, &users[1]).await,
+        "and is shown as a coordinator again"
+    );
     let again = reason(
         conductors[0]
-            .call_fallible::<_, bool>(
+            .call_fallible::<_, ActionHash>(
                 &alice.zome("users_organizations"),
-                "add_coordinator_to_organization",
+                "invite_coordinator_to_organization",
                 pair(&org, &users[1]),
             )
             .await,
     );
     match again {
-        Ok(_) => panic!("adding a coordinator who holds the grant and the link should be refused"),
+        Ok(_) => panic!("inviting a coordinator who holds the grant and the link should be refused"),
         Err(text) => assert!(
             text.contains("Already a coordinator"),
-            "adding a coordinator twice should be refused as already one; got {text}"
+            "inviting a coordinator twice should be refused as already one; got {text}"
         ),
     }
 }
@@ -1320,18 +1392,18 @@ async fn approval_makes_the_creator_coordinator_once() {
         "the first approval makes the creator coordinator"
     );
 
-    // Bob makes Mallory a coordinator, on his own grant.
-    let added: bool = conductors[1]
-        .call(
-            &bob.zome("users_organizations"),
-            "add_coordinator_to_organization",
-            pair(&org, &users[2]),
-        )
-        .await;
-    assert!(added);
-    await_consistency_s(15, [alice, bob, &mallory]).await.unwrap();
+    // Bob invites Mallory to coordinate, on his own grant, and she accepts.
+    invite_and_accept(
+        (&conductors[1], bob),
+        "users_organizations",
+        "invite_coordinator_to_organization",
+        pair(&org, &users[2]),
+        (&conductors[2], &mallory),
+        &[alice, bob, &mallory],
+    )
+    .await;
     assert!(
-        grant_over(&conductors[2], &mallory, mallory.agent_pubkey(), "Coordinate", &org)
+        grant_over(&conductors[2], &mallory, mallory.agent_pubkey(), "ManageOrganisation", &org)
             .await
             .is_some(),
         "a coordinator added by a coordinator holds a grant for the organisation"
@@ -1349,7 +1421,7 @@ async fn approval_makes_the_creator_coordinator_once() {
     await_consistency_s(15, [alice, bob, &mallory]).await.unwrap();
     assert!(!is_coordinator(&conductors[1], bob, &org, &users[1]).await);
     assert!(
-        grant_over(&conductors[1], bob, bob.agent_pubkey(), "Coordinate", &org)
+        grant_over(&conductors[1], bob, bob.agent_pubkey(), "ManageOrganisation", &org)
             .await
             .is_none(),
         "a removed coordinator holds no live grant for the organisation"
@@ -1380,7 +1452,7 @@ async fn approval_makes_the_creator_coordinator_once() {
         ),
     }
 
-    // Suspended. Its creator, no longer a coordinator, cannot delete it.
+    // Suspended. Its creator cannot delete it: an approved organisation is never deleted.
     set_organization_status(
         &conductors[0],
         alice,
@@ -1393,8 +1465,8 @@ async fn approval_makes_the_creator_coordinator_once() {
     let by_its_creator = delete_organization(&conductors[1], bob, &org).await;
     refused(
         &by_its_creator,
-        "Not a coordinator",
-        "a delete by a creator who is no longer a coordinator",
+        "Only its creator withdraws an organisation, and only before it is approved",
+        "a delete of an approved organisation by its creator",
     );
 
     // Accepted again: the second approval gives Bob nothing back.
@@ -1405,7 +1477,7 @@ async fn approval_makes_the_creator_coordinator_once() {
         "a second approval must not make a removed creator coordinator again"
     );
     assert!(
-        grant_over(&conductors[1], bob, bob.agent_pubkey(), "Coordinate", &org)
+        grant_over(&conductors[1], bob, bob.agent_pubkey(), "ManageOrganisation", &org)
             .await
             .is_none(),
         "a second approval must not write the removed creator a new grant"
@@ -1415,33 +1487,33 @@ async fn approval_makes_the_creator_coordinator_once() {
         "the coordinator who stayed is still one"
     );
     assert!(
-        grant_over(&conductors[2], &mallory, mallory.agent_pubkey(), "Coordinate", &org)
+        grant_over(&conductors[2], &mallory, mallory.agent_pubkey(), "ManageOrganisation", &org)
             .await
             .is_some(),
         "and still holds her grant"
     );
 }
 
-/// Who deletes an organisation: a coordinator of it, alone, or the creator of
-/// a proposal that was never approved. Nobody outside it, an administrator
-/// included.
+/// Only its creator withdraws an organisation, and only while it is a proposal; once
+/// approved, it is never deleted (ruling 32). Closing it by status comes in step 4.
 ///
-/// Bob proposes an organisation. Mallory, a member, and Alice, the
-/// administrator, are each refused; Bob withdraws it himself. He proposes a
-/// second, Alice approves it and is still refused; Bob makes Mallory a
-/// coordinator and she deletes it on her own. Both coordinator grants are
-/// revoked with it.
+/// Bob proposes an organisation. Mallory, a member, and Alice, the administrator,
+/// are each refused; Bob withdraws it himself. He proposes a second and Alice
+/// approves it: now Alice, Bob and Mallory, made a coordinator, are each refused by
+/// the app, and Mallory's delete written past the app is refused by validation as
+/// not the creator's. The organisation and Bob's coordinator grant stay.
 ///
-/// **To make this go red:** in `roles_for` (`utils/src/grants.rs`), add
-/// `Role::Admin` to `Ability::Dissolve`. Alice's delete of the approved
-/// organisation then goes through. Or drop the creator's branch from
-/// `require_dissolve` in `coordinator/users_organizations/src/organization.rs`:
-/// Bob can then not withdraw his own proposal.
+/// **To make this go red:** in `require_withdrawable`
+/// (`coordinator/users_organizations/src/organization.rs`), drop
+/// `!ever_had_a_coordinator`: Bob's delete of the approved organisation goes
+/// through. Or let any author's delete through in `validate_delete`
+/// (`integrity/users_organizations/src/lib.rs`): Mallory's forged delete is written.
 #[tokio::test(flavor = "multi_thread")]
-async fn an_organisation_is_deleted_by_a_coordinator_alone_and_by_nobody_outside_it() {
+async fn an_organisation_is_withdrawn_by_its_creator_before_approval_and_never_deleted_after() {
     let (conductors, cells, mallory) = setup_agents_and_a_forger(2, true).await;
     let (alice, bob) = (&cells[0], &cells[1]);
     let users = everyone_accepted(&conductors, &[alice, bob, &mallory]).await;
+    let not_withdrawable = "Only its creator withdraws an organisation, and only before it is approved";
 
     // A proposal, not yet approved.
     let proposal: Record = conductors[1]
@@ -1451,13 +1523,9 @@ async fn an_organisation_is_deleted_by_a_coordinator_alone_and_by_nobody_outside
     await_consistency_s(15, [alice, bob, &mallory]).await.unwrap();
 
     let by_a_member = delete_organization(&conductors[2], &mallory, &proposal).await;
-    refused(&by_a_member, "Not a coordinator", "a delete of someone else's proposal");
+    refused(&by_a_member, not_withdrawable, "a delete of someone else's proposal");
     let by_the_administrator = delete_organization(&conductors[0], alice, &proposal).await;
-    refused(
-        &by_the_administrator,
-        "Not a coordinator",
-        "an administrator's delete of a proposal",
-    );
+    refused(&by_the_administrator, not_withdrawable, "an administrator's delete of a proposal");
     delete_organization(&conductors[1], bob, &proposal)
         .await
         .unwrap_or_else(|e| panic!("its creator should be able to withdraw a proposal; got {e}"));
@@ -1471,49 +1539,117 @@ async fn an_organisation_is_deleted_by_a_coordinator_alone_and_by_nobody_outside
     await_consistency_s(15, [alice, bob, &mallory]).await.unwrap();
     accept_entity(&conductors[0], alice, ENTITY_ORGANIZATIONS, org.clone()).await;
     await_consistency_s(15, [alice, bob, &mallory]).await.unwrap();
+    invite_and_accept(
+        (&conductors[1], bob),
+        "users_organizations",
+        "invite_coordinator_to_organization",
+        pair(&org, &users[2]),
+        (&conductors[2], &mallory),
+        &[alice, bob, &mallory],
+    )
+    .await;
 
+    for (conductor, cell, who) in [
+        (&conductors[0], alice, "the administrator"),
+        (&conductors[1], bob, "its creator and coordinator"),
+        (&conductors[2], &mallory, "a second coordinator"),
+    ] {
+        let deleted = delete_organization(conductor, cell, &org).await;
+        refused(&deleted, not_withdrawable, &format!("a delete of an approved organisation by {who}"));
+    }
+    let forged = reason(
+        conductors[2]
+            .call_fallible::<_, ActionHash>(&mallory.zome("forge"), "forge_delete", org.clone())
+            .await,
+    );
+    refused(
+        &forged,
+        "an organisation is deleted only by its creator",
+        "a coordinator's delete of the organisation past the app",
+    );
+    await_consistency_s(15, [alice, bob, &mallory]).await.unwrap();
+
+    let still: Option<Record> = conductors[0]
+        .call(&alice.zome("users_organizations"), "get_latest_organization_record", org.clone())
+        .await;
+    assert!(still.is_some(), "the approved organisation stays");
     assert!(
-        grant_over(&conductors[1], bob, bob.agent_pubkey(), "Dissolve", &org)
+        grant_over(&conductors[1], bob, bob.agent_pubkey(), "ManageOrganisation", &org)
             .await
             .is_some(),
-        "its coordinator may delete it"
+        "and so does Bob's coordinator grant"
     );
-    assert!(
-        grant_over(&conductors[0], alice, alice.agent_pubkey(), "Dissolve", &org)
-            .await
-            .is_none(),
-        "an administrator's grant does not cover deleting an organisation"
-    );
-    let by_the_administrator = delete_organization(&conductors[0], alice, &org).await;
-    refused(
-        &by_the_administrator,
-        "Not a coordinator",
-        "an administrator's delete of an approved organisation",
-    );
+}
 
-    // A second coordinator, who is not its creator, deletes it alone.
-    let added: bool = conductors[1]
+/// The User entry's fields, for a profile update written past the app.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct ForgedUser {
+    name: String,
+    nickname: String,
+    bio: String,
+    picture: Option<SerializedBytes>,
+    user_type: String,
+    email: String,
+    phone: Option<String>,
+    time_zone: String,
+    location: String,
+}
+holochain_serialized_bytes::holochain_serial!(ForgedUser);
+
+/// A profile is changed only by its author. Mallory writes a new revision of Bob's
+/// profile past the app (the app refuses her before writing): refused, and Bob's
+/// own edit is written.
+///
+/// **To make this go red:** in `validate_entry`
+/// (`integrity/users_organizations/src/lib.rs`), drop the author check on a `User`
+/// update: Mallory's revision is written.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_profile_is_updated_only_by_its_author() {
+    let (conductors, cells, mallory) = setup_agents_and_a_forger(2, true).await;
+    let (alice, bob) = (&cells[0], &cells[1]);
+    let users = everyone_accepted(&conductors, &[alice, bob, &mallory]).await;
+
+    let by_the_app = reason(
+        conductors[2]
+            .call_fallible::<_, Record>(
+                &mallory.zome("users_organizations"),
+                "update_user",
+                serde_json::json!({
+                    "original_action_hash": users[1],
+                    "previous_action_hash": users[1],
+                    "updated_user": sample_user("Bob, as Mallory wrote him"),
+                }),
+            )
+            .await,
+    );
+    assert!(by_the_app.is_err(), "the app refuses Mallory's edit of Bob's profile: {by_the_app:?}");
+
+    let u = sample_user("Bob, as Mallory wrote him");
+    let forged = ForgedUser {
+        name: u.name,
+        nickname: u.nickname,
+        bio: u.bio,
+        picture: u.picture,
+        user_type: u.user_type,
+        email: u.email,
+        phone: u.phone,
+        time_zone: u.time_zone,
+        location: u.location,
+    };
+    let past_the_app = forge_update(&conductors[2], &mallory, &users[1], forged).await;
+    refused(&past_the_app, "a User is updated only by its author", "a revision of someone else's profile");
+
+    let _: Record = conductors[1]
         .call(
             &bob.zome("users_organizations"),
-            "add_coordinator_to_organization",
-            pair(&org, &users[2]),
+            "update_user",
+            serde_json::json!({
+                "original_action_hash": users[1],
+                "previous_action_hash": users[1],
+                "updated_user": sample_user("Bob, renamed"),
+            }),
         )
         .await;
-    assert!(added);
-    await_consistency_s(15, [alice, bob, &mallory]).await.unwrap();
-    delete_organization(&conductors[2], &mallory, &org)
-        .await
-        .unwrap_or_else(|e| panic!("a coordinator should be able to delete the organisation alone; got {e}"));
-    await_consistency_s(15, [alice, bob, &mallory]).await.unwrap();
-
-    for (conductor, cell, who) in [(&conductors[1], bob, "Bob"), (&conductors[2], &mallory, "Mallory")] {
-        assert!(
-            grant_over(conductor, cell, cell.agent_pubkey(), "Coordinate", &org)
-                .await
-                .is_none(),
-            "{who}'s coordinator grant should be revoked with the organisation"
-        );
-    }
 }
 
 /// The link from a record to one of its updates is what readers follow to the
@@ -1700,10 +1836,7 @@ async fn a_revoked_grant_still_validates_but_the_app_refuses_its_holder() {
         entity_original_action_hash: users[1].clone(),
         agent_pubkeys: vec![mallory.agent_pubkey().clone()],
     };
-    conductors[0]
-        .call::<_, bool>(&alice.zome("administration"), "add_administrator", mallory_admin.clone())
-        .await;
-    await_consistency_s(15, [alice, &mallory]).await.unwrap();
+    invite_administrator((&conductors[0], alice), &users[1], (&conductors[1], &mallory), &[alice, &mallory]).await;
     let admin_grant = grant_for_role(&conductors[1], &mallory, mallory.agent_pubkey(), "admin").await;
     conductors[0]
         .call::<_, bool>(&alice.zome("administration"), "remove_administrator", mallory_admin)
@@ -2320,29 +2453,26 @@ async fn a_revocation_link_points_at_a_real_revocation() {
     );
 }
 
-/// A removed administrator with a modified client: what the roster cannot
-/// give her, and the limit that is stated and not closed.
+/// A removed administrator with a modified client: what her old grant can no
+/// longer give her (ruling 48).
 ///
 /// Mallory was an administrator and Alice removed her. Her old admin grant is
-/// still a valid record, as every grant is for ever, so validation accepts a
-/// new grant resting on it: validation can prove a grant exists and cannot
-/// prove that no revocation names it.
+/// still a valid record, as every grant is for ever, and validation cannot see
+/// its revocation. Before consent (step 2) that left a stated limit: a new admin
+/// grant resting on the old one was valid, and once indexed under her key `can`
+/// returned it. Now:
 ///
-/// First, the roster. A roster link is valid when its tag carries an admin
-/// grant its author wrote, and her fresh grant is one. Whether an agent
-/// administers is asked of the grants (`can`), never of the roster, so the
-/// link gives her nothing.
+/// - an admin grant written by a granter is refused outright: network roles
+///   come from the progenitor's root or an accepted invitation;
+/// - an invitation resting on the old grant is still valid (validation cannot
+///   see the revocation), and so is her own acceptance of it, but the read side
+///   counts a grant accepted from an invitation only if the inviter's grant was
+///   not revoked before it was written, so `can` returns nothing.
 ///
-/// Second, the limit. When she also indexes the fresh grant under her own
-/// key, `can` returns it: nobody has revoked *that* grant, and the reader
-/// does not ask whether the grant beneath it was revoked first. Revocation is
-/// a record of who was removed and when, not a wall against a modified
-/// client (the spec, *Not closed here*). The assertion is here so the limit
-/// is seen in a test, and so that closing it changes this line.
-///
-/// **To make it go red:** have `check_if_agent_is_administrator` read the
-/// `AgentAdministrators` roster link again: the first question then answers
-/// yes.
+/// **To make it go red:** in `administration_integrity/src/grants.rs`, remove
+/// the `Admin | Steward` refusal in the `Authority::Grant` arm (the first forged
+/// grant is written); or have `accepted_in_time` in the administration
+/// coordinator return `true` (the last assertion finds her grant).
 #[tokio::test(flavor = "multi_thread")]
 async fn a_removed_administrator_with_a_modified_client() {
     let (conductors, cells, mallory) = setup_agents_and_a_forger(1, true).await;
@@ -2351,19 +2481,7 @@ async fn a_removed_administrator_with_a_modified_client() {
     let administration = zome_index(&conductors[1], &mallory, "administration_integrity").await;
     let me = mallory.agent_pubkey().clone();
 
-    let added: bool = conductors[0]
-        .call(
-            &alice.zome("administration"),
-            "add_administrator",
-            serde_json::json!({
-                "entity": "network",
-                "entity_original_action_hash": users[1],
-                "agent_pubkeys": [me],
-            }),
-        )
-        .await;
-    assert!(added, "Alice makes Mallory an administrator");
-    await_consistency_s(15, [alice, &mallory]).await.unwrap();
+    invite_administrator((&conductors[0], alice), &users[1], (&conductors[1], &mallory), &[alice, &mallory]).await;
     let old_grant = admin_grant_of(&conductors[0], alice, &me)
         .await
         .expect("Mallory administers the network while her grant stands");
@@ -2387,8 +2505,46 @@ async fn a_removed_administrator_with_a_modified_client() {
         "a removed administrator's grant is revoked"
     );
 
-    // Validation accepts the write: the old grant is a valid record, held by
-    // the author, and an admin may grant admin.
+    // A grant resting on the old one, written by herself as granter: refused,
+    // whatever the old grant's state, because an administrator takes up the role
+    // by consent only.
+    let by_a_granter = forge_entry(
+        &conductors[1],
+        &mallory,
+        administration,
+        ROLE_GRANT,
+        RoleGrant {
+            role: "admin".to_string(),
+            holder: me.clone(),
+            scope: None,
+            authority: Authority::Grant(old_grant.clone()),
+        },
+    )
+    .await;
+    refused(
+        &by_a_granter,
+        "accepts the role from an invitation",
+        "an admin grant written by a granter",
+    );
+
+    // The door that is left: an invitation on the old grant, accepted by herself.
+    // Validation sees no revocation, so both are written.
+    let invitation = forge_entry(
+        &conductors[1],
+        &mallory,
+        administration,
+        INVITATION,
+        Invitation {
+            invitee: users[1].clone(),
+            offer: InvitationOffer::Role { role: "admin".to_string(), scope: None },
+            grant: old_grant,
+        },
+    )
+    .await
+    .expect("validation cannot see the revocation, so the invitation is written");
+    let mine: MyDevice = conductors[1]
+        .call(&mallory.zome("users_organizations"), "get_my_device", ())
+        .await;
     let fresh = forge_entry(
         &conductors[1],
         &mallory,
@@ -2398,14 +2554,14 @@ async fn a_removed_administrator_with_a_modified_client() {
             role: "admin".to_string(),
             holder: me.clone(),
             scope: None,
-            authority: Authority::Grant(old_grant),
+            authority: Authority::Invitation { invitation, device: mine.device },
         },
     )
     .await
-    .expect("validation cannot see the revocation, so the grant is written");
+    .expect("her acceptance of a valid invitation is valid");
 
     // The roster link: valid, because its tag carries an admin grant written
-    // by the link's author.
+    // by the link's author. It gives her nothing: `can` asks the grants.
     forge_link(
         &conductors[1],
         &mallory,
@@ -2430,7 +2586,8 @@ async fn a_removed_administrator_with_a_modified_client() {
         "a forged roster link does not make a removed administrator one again"
     );
 
-    // The stated limit: indexed under her key, the fresh grant is returned.
+    // Indexed under her key, the fresh grant is still not counted: the inviter's
+    // grant was revoked before she wrote it.
     forge_link(
         &conductors[1],
         &mallory,
@@ -2445,8 +2602,8 @@ async fn a_removed_administrator_with_a_modified_client() {
     await_consistency_s(15, [alice, &mallory]).await.unwrap();
     assert_eq!(
         admin_grant_of(&conductors[0], alice, &me).await,
-        Some(fresh),
-        "the stated limit: a grant resting on a revoked grant is valid, and `can` returns it"
+        None,
+        "a grant accepted from an invitation whose inviter was removed first is not counted"
     );
 }
 
@@ -2566,19 +2723,7 @@ async fn the_last_administrator_is_counted_from_the_grants() {
     let her = mallory.agent_pubkey().clone();
     let me = alice.agent_pubkey().clone();
 
-    let added: bool = conductors[0]
-        .call(
-            &alice.zome("administration"),
-            "add_administrator",
-            serde_json::json!({
-                "entity": "network",
-                "entity_original_action_hash": users[1],
-                "agent_pubkeys": [her],
-            }),
-        )
-        .await;
-    assert!(added, "Alice makes Mallory an administrator");
-    await_consistency_s(15, [alice, &mallory]).await.unwrap();
+    invite_administrator((&conductors[0], alice), &users[1], (&conductors[1], &mallory), &[alice, &mallory]).await;
     let her_grant = admin_grant_of(&conductors[0], alice, &her)
         .await
         .expect("Mallory administers the network while her grant stands");
@@ -2643,7 +2788,8 @@ async fn the_last_administrator_is_counted_from_the_grants() {
     );
 }
 
-/// Makes Mallory an administrator, by Alice, and returns Mallory's admin grant.
+/// Makes Mallory an administrator, by Alice's invitation and her acceptance, and
+/// returns Mallory's admin grant.
 async fn made_administrator(
     conductors: &SweetConductorBatch,
     alice: &SweetCell,
@@ -2651,19 +2797,8 @@ async fn made_administrator(
     mallory_user: &ActionHash,
 ) -> ActionHash {
     let her = mallory.agent_pubkey().clone();
-    let added: bool = conductors[0]
-        .call(
-            &alice.zome("administration"),
-            "add_administrator",
-            serde_json::json!({
-                "entity": "network",
-                "entity_original_action_hash": mallory_user,
-                "agent_pubkeys": [her],
-            }),
-        )
-        .await;
-    assert!(added, "Alice makes Mallory an administrator");
-    await_consistency_s(15, [alice, mallory]).await.unwrap();
+    // Mallory runs on the conductor after the honest agents': here, the second.
+    invite_administrator((&conductors[0], alice), mallory_user, (&conductors[1], mallory), &[alice, mallory]).await;
     admin_grant_of(&conductors[0], alice, &her)
         .await
         .expect("Mallory administers the network while her grant stands")
@@ -2671,11 +2806,13 @@ async fn made_administrator(
 
 /// The rules for who may write a grant, each met by a forged grant.
 ///
-/// Mallory is an accepted member and nothing more. Four grants, one per rule
-/// in `validate_role_grant`: an admin grant resting on Alice's admin grant
-/// (borrowed authority), one resting on her own member grant (a member grants
-/// nothing), an admin grant with a scope, and a member grant that claims the
-/// progenitor's signature. Then the honest question: she administers nothing.
+/// Mallory is an accepted member and nothing more. Five grants, one per rule
+/// in `validate_role_grant`: an admin grant resting on any grant (network roles
+/// come only from the root or an accepted invitation, ruling 48); a member grant
+/// resting on Alice's admin grant (borrowed authority); a member grant resting on
+/// her own member grant (a member grants nothing); an admin grant with a scope;
+/// and a member grant that claims the progenitor's signature. Then the honest
+/// question: she administers nothing.
 ///
 /// **To make it go red:** in `administration_integrity/src/grants.rs`, remove
 /// the check a row names: that row is no longer refused for the reason it
@@ -2706,7 +2843,7 @@ async fn a_grant_is_refused_when_its_author_has_no_authority_for_it() {
         authority,
     };
 
-    let borrowed = forge_entry(
+    let granted_admin = forge_entry(
         &conductors[1],
         &mallory,
         administration,
@@ -2715,9 +2852,23 @@ async fn a_grant_is_refused_when_its_author_has_no_authority_for_it() {
     )
     .await;
     refused(
+        &granted_admin,
+        "an administrator or steward accepts the role from an invitation",
+        "an admin grant resting on a grant, not an invitation",
+    );
+
+    let borrowed = forge_entry(
+        &conductors[1],
+        &mallory,
+        administration,
+        ROLE_GRANT,
+        admin_resting_on(Authority::Grant(alices_grant.clone()), None, "member"),
+    )
+    .await;
+    refused(
         &borrowed,
         "a grant is written by the holder of the grant it rests on",
-        "an admin grant resting on somebody else's grant",
+        "a grant resting on somebody else's grant",
     );
 
     let from_a_member = forge_entry(
@@ -2725,13 +2876,13 @@ async fn a_grant_is_refused_when_its_author_has_no_authority_for_it() {
         &mallory,
         administration,
         ROLE_GRANT,
-        admin_resting_on(Authority::Grant(my_member_grant), None, "admin"),
+        admin_resting_on(Authority::Grant(my_member_grant), None, "member"),
     )
     .await;
     refused(
         &from_a_member,
-        "a member may not grant admin here",
-        "an admin grant resting on a member grant",
+        "a member may not grant member here",
+        "a grant resting on a member grant",
     );
 
     let scoped = forge_entry(
@@ -2767,7 +2918,7 @@ async fn a_grant_is_refused_when_its_author_has_no_authority_for_it() {
     assert_eq!(
         admin_grant_of(&conductors[0], alice, &me).await,
         None,
-        "after four refusals Mallory administers nothing"
+        "after five refusals Mallory administers nothing"
     );
 }
 
@@ -2996,21 +3147,10 @@ async fn several_keys_are_removed_in_one_call_the_callers_own_last() {
     let (alice, bob) = (&cells[0], &cells[1]);
     let users = everyone_accepted(&conductors, &[alice, bob, &mallory]).await;
     let me = alice.agent_pubkey().clone();
-    for (user, cell) in [(&users[1], bob), (&users[2], &mallory)] {
-        let added: bool = conductors[0]
-            .call(
-                &alice.zome("administration"),
-                "add_administrator",
-                serde_json::json!({
-                    "entity": "network",
-                    "entity_original_action_hash": user,
-                    "agent_pubkeys": [cell.agent_pubkey()],
-                }),
-            )
-            .await;
-        assert!(added, "Alice appoints a second and a third administrator");
+    // Alice invites a second and a third administrator, and each accepts.
+    for (i, (user, cell)) in [(&users[1], bob), (&users[2], &mallory)].into_iter().enumerate() {
+        invite_administrator((&conductors[0], alice), user, (&conductors[i + 1], cell), &[alice, bob, &mallory]).await;
     }
-    await_consistency_s(15, [alice, bob, &mallory]).await.unwrap();
 
     let nobody = reason(
         conductors[0]
@@ -3389,7 +3529,10 @@ async fn a_listing_names_the_approval_of_its_service_type() {
             .call_fallible::<_, Record>(&mallory.zome("requests"), "create_request", sample_request("rejected", rejected, fpf.clone()))
             .await,
     );
-    assert!(through_the_app.is_err(), "the coordinator refuses a rejected service type");
+    assert!(
+        through_the_app.as_ref().is_err_and(|e| e.contains("That service type is not approved")),
+        "the coordinator refuses a rejected service type: {through_the_app:?}"
+    );
 
     // The honest write names gardening's approval; an update cannot swap it.
     let gift = |request: Request| naming(request, &[fpf.clone()], &[fpfs.clone()]);
@@ -3767,4 +3910,1788 @@ async fn a_listing_is_linked_only_to_its_own_service_type() {
 
     let own = forge_a_link(&conductors[2], &mallory, service_types, REQUEST_TO_SERVICE_TYPE_LINK, &request, &gardening).await;
     own.unwrap_or_else(|e| panic!("a link from a request to its own service type should be written; got {e}"));
+}
+
+/// `Removal`, after `User` and `Organization` in `users_organizations_integrity`.
+const REMOVAL: u8 = 2;
+
+/// Consent, checked past the coordinator (rulings 46 and 47). Mallory, a member,
+/// runs the `forge` zome:
+///
+/// - she cannot invite anyone to a role her grant could not give;
+/// - offered a role by Alice, she cannot accept it from another person's device,
+///   nor as a role the invitation does not offer, nor twice from the same device;
+/// - she cannot end someone's membership with a removal her grant does not cover,
+///   nor by tombstoning the link.
+///
+/// **To make it go red:** in `administration_integrity/src/grants.rs`, remove the
+/// `may_grant` check in `validate_invitation`, or the device, offer or
+/// `accepted_before` checks in `validate_accepted`; in
+/// `users_organizations_integrity`, have `validate_removal` return `Valid`, or
+/// remove the membership arm of the `DeleteLink` match. The row the check covers
+/// is written.
+#[tokio::test(flavor = "multi_thread")]
+async fn consent_is_checked_past_the_coordinator() {
+    let (conductors, cells, mallory) = setup_agents_and_a_forger(1, true).await;
+    let alice = &cells[0];
+    let users = everyone_accepted(&conductors, &[alice, &mallory]).await;
+    let administration = zome_index(&conductors[1], &mallory, "administration_integrity").await;
+    let users_organizations = zome_index(&conductors[1], &mallory, "users_organizations_integrity").await;
+    let her_member_grant = grant_for_role(&conductors[1], &mallory, mallory.agent_pubkey(), "member").await;
+
+    // A member grant gives no administrator role, so it invites to none.
+    let overreach = forge_entry(
+        &conductors[1],
+        &mallory,
+        administration,
+        INVITATION,
+        Invitation {
+            invitee: users[1].clone(),
+            offer: InvitationOffer::Role { role: "admin".to_string(), scope: None },
+            grant: her_member_grant.clone(),
+        },
+    )
+    .await;
+    refused(&overreach, "may not grant admin", "an invitation beyond the inviter's grant");
+
+    // Alice invites Mallory to administer.
+    let invitation: ActionHash = conductors[0]
+        .call(
+            &alice.zome("administration"),
+            "invite",
+            serde_json::json!({ "invitee": users[1], "offer": { "Role": { "role": "admin", "scope": null } } }),
+        )
+        .await;
+    await_consistency_s(15, [alice, &mallory]).await.unwrap();
+    let alices: MyDevice = conductors[0]
+        .call(&alice.zome("users_organizations"), "get_my_device", ())
+        .await;
+    let hers: MyDevice = conductors[1]
+        .call(&mallory.zome("users_organizations"), "get_my_device", ())
+        .await;
+    let accepted_with = |device: ActionHash, role: &str, scope: Option<ActionHash>| RoleGrant {
+        role: role.to_string(),
+        holder: mallory.agent_pubkey().clone(),
+        scope,
+        authority: Authority::Invitation { invitation: invitation.clone(), device },
+    };
+
+    // Not with Alice's device proof.
+    let wrong_device = forge_entry(
+        &conductors[1],
+        &mallory,
+        administration,
+        ROLE_GRANT,
+        accepted_with(alices.device.clone(), "admin", None),
+    )
+    .await;
+    refused(&wrong_device, "not the invited person's", "an acceptance with another person's device");
+
+    // Not as a role the invitation does not offer.
+    let other_role = forge_entry(
+        &conductors[1],
+        &mallory,
+        administration,
+        ROLE_GRANT,
+        accepted_with(hers.device.clone(), "org_coordinator", Some(users[0].clone())),
+    )
+    .await;
+    refused(&other_role, "offers something else", "an acceptance of a role not offered");
+
+    // Accepted once, through the app; a second acceptance from the same device is refused.
+    let accepted: bool = conductors[1]
+        .call(&mallory.zome("administration"), "accept_invitation", invitation.clone())
+        .await;
+    assert!(accepted, "Mallory accepts the invitation");
+    let twice = forge_entry(
+        &conductors[1],
+        &mallory,
+        administration,
+        ROLE_GRANT,
+        accepted_with(hers.device.clone(), "admin", None),
+    )
+    .await;
+    refused(&twice, "already accepted this invitation", "a second acceptance from one device");
+    await_consistency_s(15, [alice, &mallory]).await.unwrap();
+    assert!(
+        admin_grant_of(&conductors[0], alice, mallory.agent_pubkey()).await.is_some(),
+        "the acceptance through the app counts"
+    );
+
+    // Alice's organisation, with Alice as its coordinator and member.
+    let org: Record = conductors[0]
+        .call(&alice.zome("users_organizations"), "create_organization", sample_organization("Alice's"))
+        .await;
+    let org = org.action_address().clone();
+    await_consistency_s(15, [alice, &mallory]).await.unwrap();
+    accept_entity(&conductors[0], alice, ENTITY_ORGANIZATIONS, org.clone()).await;
+    await_consistency_s(15, [alice, &mallory]).await.unwrap();
+    let members: Vec<Link> = conductors[1]
+        .call(&mallory.zome("users_organizations"), "get_organization_members_links", org.clone())
+        .await;
+    let alices_link = members
+        .iter()
+        .find(|link| link.target == users[0].clone().into())
+        .expect("Alice is a member of her organisation")
+        .create_link_hash
+        .clone();
+
+    // Mallory's member grant does not remove members of Alice's organisation...
+    let removal = forge_entry(
+        &conductors[1],
+        &mallory,
+        users_organizations,
+        REMOVAL,
+        Removal {
+            link: alices_link.clone(),
+            grant: Some(her_member_grant),
+            device: None,
+            reason: Some("gone".to_string()),
+        },
+    )
+    .await;
+    refused(&removal, "removing someone from an organisation is a role act", "a removal on a member grant");
+
+    // ...nor is leaving someone else's membership hers to write...
+    let leaving_for_alice = forge_entry(
+        &conductors[1],
+        &mallory,
+        users_organizations,
+        REMOVAL,
+        Removal {
+            link: alices_link.clone(),
+            grant: None,
+            device: Some(hers.device),
+            reason: None,
+        },
+    )
+    .await;
+    refused(&leaving_for_alice, "leaving names your own link", "a leaving written for someone else");
+
+    // ...and the link is never tombstoned.
+    let tombstone = forge_delete_link(&conductors[1], &mallory, alices_link).await;
+    refused(&tombstone, "never tombstoned; write a removal", "a tombstone on a member link");
+
+    let still: Vec<Link> = conductors[0]
+        .call(&alice.zome("users_organizations"), "get_organization_members_links", org.clone())
+        .await;
+    assert!(
+        still.iter().any(|link| link.target == users[0].clone().into()),
+        "Alice is still a member of her organisation"
+    );
+
+    // A seat nobody accepted: Mallory, now an administrator, writes herself a
+    // coordinator grant for Alice's organisation on her admin grant, and the link to
+    // go with it. Validation cannot tell this from an approval, so both are written;
+    // the read side counts a coordinator grant written by another only for the
+    // organisation's creator, so she is neither shown nor treated as a coordinator.
+    let her_admin = grant_for_role(&conductors[1], &mallory, mallory.agent_pubkey(), "admin").await;
+    let seat = forge_entry(
+        &conductors[1],
+        &mallory,
+        administration,
+        ROLE_GRANT,
+        RoleGrant {
+            role: "org_coordinator".to_string(),
+            holder: mallory.agent_pubkey().clone(),
+            scope: Some(org.clone()),
+            authority: Authority::Grant(her_admin),
+        },
+    )
+    .await
+    .expect("validation cannot tell a seat from an approval, so the grant is written");
+    forge_link(
+        &conductors[1],
+        &mallory,
+        mallory.agent_pubkey().clone().into(),
+        seat.clone().into(),
+        administration,
+        AGENT_GRANTS_LINK,
+        seat.get_raw_39().to_vec(),
+    )
+    .await
+    .expect("her index link carries a grant she wrote");
+    forge_link(
+        &conductors[1],
+        &mallory,
+        org.clone().into(),
+        users[1].clone().into(),
+        users_organizations,
+        ORGANIZATION_COORDINATORS_LINK,
+        seat.get_raw_39().to_vec(),
+    )
+    .await
+    .expect("the coordinator link carries a grant that may seat coordinators");
+    await_consistency_s(15, [alice, &mallory]).await.unwrap();
+    assert!(
+        grant_over(&conductors[0], alice, mallory.agent_pubkey(), "Dissolve", &org)
+            .await
+            .is_none(),
+        "a coordinator grant nobody consented to confers nothing"
+    );
+    assert!(
+        !is_coordinator(&conductors[0], alice, &org, &users[1]).await,
+        "and its holder is not shown as a coordinator"
+    );
+
+    // Joining on her own word: a member link for herself on her admin grant, which
+    // validation accepts (an administrator may add members). Not counted: a member
+    // link someone writes for themselves counts only from an invitation, or with the
+    // coordinator grant for this organisation they accepted.
+    let her_admin = grant_for_role(&conductors[1], &mallory, mallory.agent_pubkey(), "admin").await;
+    forge_link(
+        &conductors[1],
+        &mallory,
+        org.clone().into(),
+        users[1].clone().into(),
+        users_organizations,
+        ORGANIZATION_MEMBERS_LINK,
+        her_admin.get_raw_39().to_vec(),
+    )
+    .await
+    .expect("validation lets an administrator write a member link");
+    await_consistency_s(15, [alice, &mallory]).await.unwrap();
+    let members: Vec<Link> = conductors[0]
+        .call(&alice.zome("users_organizations"), "get_organization_members_links", org.clone())
+        .await;
+    assert!(
+        !members.iter().any(|link| link.target == users[1].clone().into()),
+        "a member link nobody invited her to does not make her a member"
+    );
+}
+
+/// The last coordinator (rulings 45, 47): a coordinator does not remove the last one,
+/// an administrator does, and the organisation is then looked after by the network's
+/// roles. Its creator's powers over a proposal (editing with no grant, withdrawing it)
+/// do not come back: removed coordinator links still count as "approved once".
+///
+/// **To make it go red:** drop `!as_network_role` from the last-coordinator guard in
+/// `remove_organization_coordinator` (Alice is refused); or have
+/// `ever_had_a_coordinator` read the links less the removed ones (Mallory edits and
+/// withdraws it).
+#[tokio::test(flavor = "multi_thread")]
+async fn the_last_coordinator_is_removed_by_an_administrator_not_by_a_coordinator() {
+    let (conductors, cells, mallory) = setup_agents_and_a_forger(1, true).await;
+    let alice = &cells[0];
+    let users = everyone_accepted(&conductors, &[alice, &mallory]).await;
+
+    // Mallory proposes an organisation; Alice approves it, and Mallory is its coordinator.
+    let org: Record = conductors[1]
+        .call(&mallory.zome("users_organizations"), "create_organization", sample_organization("Mallory's"))
+        .await;
+    let org = org.action_address().clone();
+    await_consistency_s(15, [alice, &mallory]).await.unwrap();
+    accept_entity(&conductors[0], alice, ENTITY_ORGANIZATIONS, org.clone()).await;
+    await_consistency_s(15, [alice, &mallory]).await.unwrap();
+    assert!(is_coordinator(&conductors[0], alice, &org, &users[1]).await);
+
+    // As its only coordinator, she cannot remove herself.
+    let by_herself = reason(
+        conductors[1]
+            .call_fallible::<_, bool>(
+                &mallory.zome("users_organizations"),
+                "remove_organization_coordinator",
+                pair(&org, &users[1]),
+            )
+            .await,
+    );
+    match by_herself {
+        Ok(_) => panic!("the last coordinator should not remove herself"),
+        Err(text) => assert!(text.contains("Cannot remove last coordinator"), "got {text}"),
+    }
+
+    // An administrator can, and does.
+    let removed: bool = conductors[0]
+        .call(
+            &alice.zome("users_organizations"),
+            "remove_organization_coordinator",
+            pair(&org, &users[1]),
+        )
+        .await;
+    assert!(removed, "an administrator removes the last coordinator");
+    await_consistency_s(15, [alice, &mallory]).await.unwrap();
+    assert!(!is_coordinator(&conductors[0], alice, &org, &users[1]).await);
+    assert!(
+        grant_over(&conductors[0], alice, alice.agent_pubkey(), "ManageOrganisation", &org)
+            .await
+            .is_some(),
+        "the administrator still holds every organisation ability, so she looks after it"
+    );
+
+    // Its creator's proposal powers do not come back.
+    let edit = reason(
+        conductors[1]
+            .call_fallible::<_, Record>(
+                &mallory.zome("users_organizations"),
+                "update_organization",
+                serde_json::json!({
+                    "original_action_hash": org,
+                    "previous_action_hash": org,
+                    "updated_organization": sample_organization("Mallory's again"),
+                }),
+            )
+            .await,
+    );
+    assert!(
+        edit.as_ref().is_err_and(|e| e.contains("Not a coordinator")),
+        "the creator does not edit it with no grant: {edit:?}"
+    );
+    let withdrawn = delete_organization(&conductors[1], &mallory, &org).await;
+    assert!(
+        withdrawn.as_ref().is_err_and(|e| e.contains("only before it is approved")),
+        "the creator does not withdraw it: {withdrawn:?}"
+    );
+}
+
+/// The rest of consent's refusals, past the coordinator (stewarding steps 1 and 2):
+/// who writes an invitation and what it may offer, how an acceptance names its
+/// invitation and device, that invitations and their index are never rewritten or
+/// tombstoned, and the removal record's own rules. Each is a forgery an honest app
+/// never writes. **To make one go red:** remove its rule in `administration` or
+/// `users_organizations` integrity (the stewarding mutation legs do this).
+#[tokio::test(flavor = "multi_thread")]
+async fn invitations_and_removals_are_checked_past_the_coordinator() {
+    const INVITATIONS_FOR_LINK: u8 = 9; // LinkTypes::InvitationsFor in administration_integrity
+    const ORGANIZATION_REMOVALS_LINK: u8 = 12; // LinkTypes::OrganizationRemovals in users_organizations_integrity
+    let (conductors, cells, mallory) = setup_agents_and_a_forger(1, true).await;
+    let alice = &cells[0];
+    let users = everyone_accepted(&conductors, &[alice, &mallory]).await;
+    let administration = zome_index(&conductors[1], &mallory, "administration_integrity").await;
+    let users_organizations = zome_index(&conductors[1], &mallory, "users_organizations_integrity").await;
+    let her_member_grant = grant_for_role(&conductors[1], &mallory, mallory.agent_pubkey(), "member").await;
+    let alices_admin = admin_grant_of(&conductors[0], alice, alice.agent_pubkey())
+        .await
+        .expect("Alice, the progenitor, administers the network");
+    let hers: MyDevice = conductors[1].call(&mallory.zome("users_organizations"), "get_my_device", ()).await;
+
+    // Alice's organisation, accepted, with Alice as its member.
+    let org: Record = conductors[0]
+        .call(&alice.zome("users_organizations"), "create_organization", sample_organization("Alice's"))
+        .await;
+    let org = org.action_address().clone();
+    await_consistency_s(15, [alice, &mallory]).await.unwrap();
+    accept_entity(&conductors[0], alice, ENTITY_ORGANIZATIONS, org.clone()).await;
+    await_consistency_s(15, [alice, &mallory]).await.unwrap();
+
+    // ── Writing an invitation ────────────────────────────────────────────────
+    let on_alices_grant = forge_entry(
+        &conductors[1],
+        &mallory,
+        administration,
+        INVITATION,
+        Invitation {
+            invitee: users[1].clone(),
+            offer: InvitationOffer::Role { role: "admin".to_string(), scope: None },
+            grant: alices_admin.clone(),
+        },
+    )
+    .await;
+    refused(&on_alices_grant, "an invitation is written by the holder of the grant it rests on", "an invitation on someone else's grant");
+
+    let to_member = forge_entry(
+        &conductors[1],
+        &mallory,
+        administration,
+        INVITATION,
+        Invitation {
+            invitee: users[0].clone(),
+            offer: InvitationOffer::Role { role: "member".to_string(), scope: None },
+            grant: her_member_grant.clone(),
+        },
+    )
+    .await;
+    refused(&to_member, "member grants come with acceptance, not by invitation", "an invitation to the member role");
+
+    let into_org = forge_entry(
+        &conductors[1],
+        &mallory,
+        administration,
+        INVITATION,
+        Invitation {
+            invitee: users[1].clone(),
+            offer: InvitationOffer::Membership { organization: org.clone() },
+            grant: her_member_grant.clone(),
+        },
+    )
+    .await;
+    refused(&into_org, "needs a grant that may add its members", "an invitation into an organisation on a member grant");
+
+    // ── Alice's invitation, and what Mallory cannot do with it ───────────────
+    let invitation: ActionHash = conductors[0]
+        .call(
+            &alice.zome("administration"),
+            "invite",
+            serde_json::json!({ "invitee": users[1], "offer": { "Role": { "role": "admin", "scope": null } } }),
+        )
+        .await;
+    await_consistency_s(15, [alice, &mallory]).await.unwrap();
+
+    let withdrawn: Result<ActionHash, String> = reason(
+        conductors[1]
+            .call_fallible::<_, ActionHash>(&mallory.zome("forge"), "forge_delete", invitation.clone())
+            .await,
+    );
+    refused(&withdrawn, "an invitation is withdrawn only by its inviter", "Mallory withdrawing Alice's invitation");
+
+    let index = links_of(&conductors[1], &mallory, users[1].clone().into(), administration, INVITATIONS_FOR_LINK).await;
+    let index_link = index
+        .iter()
+        .find(|link| link.target == invitation.clone().into())
+        .expect("Alice's invitation is indexed under Mallory")
+        .create_link_hash
+        .clone();
+    let index_tombstone = forge_delete_link(&conductors[1], &mallory, index_link).await;
+    refused(&index_tombstone, "an invitations link is never tombstoned", "a tombstone on an invitations link");
+
+    let index_forged = forge_link(
+        &conductors[1],
+        &mallory,
+        users[0].clone().into(),
+        invitation.clone().into(),
+        administration,
+        INVITATIONS_FOR_LINK,
+        Vec::new(),
+    )
+    .await;
+    refused(&index_forged, "an invitations link runs from the invited person", "an invitations link Mallory did not write the invitation for");
+
+    let accepting = |holder: AgentPubKey, invitation: ActionHash, device: ActionHash| RoleGrant {
+        role: "admin".to_string(),
+        holder,
+        scope: None,
+        authority: Authority::Invitation { invitation, device },
+    };
+    let not_an_invitation = forge_entry(
+        &conductors[1],
+        &mallory,
+        administration,
+        ROLE_GRANT,
+        accepting(mallory.agent_pubkey().clone(), her_member_grant.clone(), hers.device.clone()),
+    )
+    .await;
+    // A grant does not even decode as an invitation, so it is refused by the type
+    // check or, without it, by decoding: either way "the invitation named ...".
+    refused(&not_an_invitation, "the invitation named", "an acceptance naming a grant as its invitation");
+
+    // A pending status is anyone's to write, and one carrying an invitation's fields
+    // decodes as an invitation. An acceptance trusts the invitation it names (its
+    // inviter and grant were checked when it was written), so the type check alone
+    // stops Mallory making herself an administrator from her own status.
+    let shaped = forge_entry(
+        &conductors[1],
+        &mallory,
+        administration,
+        STATUS,
+        StatusShapedLikeAnInvitation {
+            status_type: "pending".to_string(),
+            reason: Some("not an invitation".to_string()),
+            suspended_until: None,
+            invitee: hers.user.clone(),
+            offer: InvitationOffer::Role { role: "admin".to_string(), scope: None },
+            grant: her_member_grant.clone(),
+        },
+    )
+    .await
+    .expect("a pending status is anyone's to write");
+    let from_a_status = forge_entry(
+        &conductors[1],
+        &mallory,
+        administration,
+        ROLE_GRANT,
+        accepting(mallory.agent_pubkey().clone(), shaped, hers.device.clone()),
+    )
+    .await;
+    refused(
+        &from_a_status,
+        "the invitation named is not an invitation",
+        "an acceptance naming a status shaped like an invitation",
+    );
+
+    let for_alice = forge_entry(
+        &conductors[1],
+        &mallory,
+        administration,
+        ROLE_GRANT,
+        accepting(alice.agent_pubkey().clone(), invitation.clone(), hers.device.clone()),
+    )
+    .await;
+    refused(&for_alice, "a grant accepted from an invitation is written by its holder", "an acceptance written for someone else");
+
+    let no_device = forge_entry(
+        &conductors[1],
+        &mallory,
+        administration,
+        ROLE_GRANT,
+        accepting(mallory.agent_pubkey().clone(), invitation.clone(), her_member_grant.clone()),
+    )
+    .await;
+    refused(&no_device, "the device proof is not a link from the invited person to a device", "an acceptance whose device proof is a grant");
+
+    // A member link carrying an invitation in its tag must be accepting a membership of
+    // that organisation: Alice's invitation offers a role, not a membership.
+    let mut tag = invitation.get_raw_39().to_vec();
+    tag.extend_from_slice(hers.device.get_raw_39());
+    let joined_on_role_invitation = forge_link(
+        &conductors[1],
+        &mallory,
+        org.clone().into(),
+        users[1].clone().into(),
+        users_organizations,
+        ORGANIZATION_MEMBERS_LINK,
+        tag,
+    )
+    .await;
+    refused(&joined_on_role_invitation, "the invitation offers something else", "a member link accepting a role invitation");
+
+    // ── Mallory accepts, and her own invitation is never rewritten ───────────
+    let accepted: bool = conductors[1]
+        .call(&mallory.zome("administration"), "accept_invitation", invitation.clone())
+        .await;
+    assert!(accepted, "Mallory accepts the invitation");
+    await_consistency_s(15, [alice, &mallory]).await.unwrap();
+    let her_admin = admin_grant_of(&conductors[1], &mallory, mallory.agent_pubkey())
+        .await
+        .expect("Mallory administers after accepting");
+    let hers_to_alice = Invitation {
+        invitee: users[0].clone(),
+        offer: InvitationOffer::Role { role: "org_coordinator".to_string(), scope: Some(org.clone()) },
+        grant: her_admin.clone(),
+    };
+    let her_invitation = forge_entry(&conductors[1], &mallory, administration, INVITATION, hers_to_alice.clone())
+        .await
+        .expect("an administrator's invitation to coordinate is valid");
+    let rewritten = forge_update(&conductors[1], &mallory, &her_invitation, hers_to_alice).await;
+    refused(&rewritten, "an invitation is never updated", "an update to an invitation");
+
+    // ── The removal record ───────────────────────────────────────────────────
+    let long = forge_entry(
+        &conductors[1],
+        &mallory,
+        users_organizations,
+        REMOVAL,
+        Removal { link: hers.device.clone(), grant: None, device: None, reason: Some("x".repeat(501)) },
+    )
+    .await;
+    refused(&long, "a removal's reason is at most 500 bytes", "a removal with a long reason");
+
+    let not_membership = forge_entry(
+        &conductors[1],
+        &mallory,
+        users_organizations,
+        REMOVAL,
+        Removal { link: hers.device.clone(), grant: None, device: Some(hers.device.clone()), reason: None },
+    )
+    .await;
+    refused(&not_membership, "a removal names an organisation's member, coordinator or contact link", "a removal of a device link");
+
+    let members: Vec<Link> = conductors[1]
+        .call(&mallory.zome("users_organizations"), "get_organization_members_links", org.clone())
+        .await;
+    let alices_link = members
+        .iter()
+        .find(|link| link.target == users[0].clone().into())
+        .expect("Alice is a member of her organisation")
+        .create_link_hash
+        .clone();
+    let removal = Removal { link: alices_link, grant: Some(her_admin), device: None, reason: Some("checked".to_string()) };
+    let her_removal = forge_entry(&conductors[1], &mallory, users_organizations, REMOVAL, removal.clone())
+        .await
+        .expect("an administrator's removal is valid");
+    let rewritten_removal = forge_update(&conductors[1], &mallory, &her_removal, removal).await;
+    refused(&rewritten_removal, "a removal is a record: never updated or deleted", "an update to a removal");
+
+    let removal_index = forge_link(
+        &conductors[1],
+        &mallory,
+        users[0].clone().into(),
+        her_removal.into(),
+        users_organizations,
+        ORGANIZATION_REMOVALS_LINK,
+        Vec::new(),
+    )
+    .await;
+    refused(&removal_index, "an OrganizationRemovals link runs from the organisation", "a removals link from somewhere other than the organisation");
+}
+
+/// An open invitation Mallory sees in her list.
+#[derive(Debug, serde::Deserialize)]
+struct OpenInvitation {
+    hash: ActionHash,
+}
+
+/// A withdrawn invitation confers nothing, through the app or past it.
+///
+/// Alice invites Mallory to administer the network and into her organisation; both
+/// show in Mallory's list. Alice withdraws both. Then:
+/// - Mallory's list no longer shows them;
+/// - the app refuses her acceptance ("That invitation is no longer open");
+/// - with a modified client she writes the acceptances anyway: an admin grant, a
+///   member link, and a coordinator grant with a member link carrying it, each from
+///   its withdrawn invitation. Validation cannot see a withdrawal (a delete is seen
+///   only by readers), so all are written, and the read side counts none;
+/// - she launders the admin grant: a fresh invitation on it, to herself, accepted
+///   through the app. The fresh invitation is open, but the grant it rests on never
+///   counted, so the new grant does not either;
+/// - she is no administrator (`can`, and the roster messaging addresses) and no member.
+///
+/// **To make it go red:** in the administration coordinator, have `open_at_with_time` ignore
+/// `details.deletes` (her list still shows the invitations, the app accepts, and her
+/// forged grants and links count); have `inviter_grant_counted` return `true` (the
+/// laundered grant counts); drop `accepted_in_time` from `live_administrators` (the
+/// roster counts her); or have `get_organization_members_links` skip `grant_stood_when_linked`
+/// (the coordinator-grant link counts her).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_withdrawn_invitation_confers_nothing() {
+    let (conductors, cells, mallory) = setup_agents_and_a_forger(1, true).await;
+    let alice = &cells[0];
+    let both = [alice, &mallory];
+    let users = everyone_accepted(&conductors, &both).await;
+    let administration = zome_index(&conductors[1], &mallory, "administration_integrity").await;
+    let users_organizations = zome_index(&conductors[1], &mallory, "users_organizations_integrity").await;
+    let me = mallory.agent_pubkey().clone();
+    let hers: MyDevice = conductors[1].call(&mallory.zome("users_organizations"), "get_my_device", ()).await;
+
+    let org: Record = conductors[0]
+        .call(&alice.zome("users_organizations"), "create_organization", sample_organization("Alice's"))
+        .await;
+    let org = org.action_address().clone();
+    await_consistency_s(15, both).await.unwrap();
+    accept_entity(&conductors[0], alice, ENTITY_ORGANIZATIONS, org.clone()).await;
+    await_consistency_s(15, both).await.unwrap();
+
+    let to_administer: ActionHash = conductors[0]
+        .call(
+            &alice.zome("administration"),
+            "invite",
+            serde_json::json!({
+                "invitee": users[1],
+                "offer": InvitationOffer::Role { role: "admin".to_string(), scope: None },
+            }),
+        )
+        .await;
+    let into_org: ActionHash = conductors[0]
+        .call(
+            &alice.zome("users_organizations"),
+            "invite_member_to_organization",
+            serde_json::json!({ "organization_original_action_hash": org, "user_original_action_hash": users[1] }),
+        )
+        .await;
+    let to_coordinate: ActionHash = conductors[0]
+        .call(
+            &alice.zome("users_organizations"),
+            "invite_coordinator_to_organization",
+            serde_json::json!({ "organization_original_action_hash": org, "user_original_action_hash": users[1] }),
+        )
+        .await;
+    await_consistency_s(15, both).await.unwrap();
+    let listed: Vec<OpenInvitation> =
+        conductors[1].call(&mallory.zome("administration"), "get_my_invitations", ()).await;
+    let listed: Vec<ActionHash> = listed.into_iter().map(|i| i.hash).collect();
+    assert!(
+        listed.contains(&to_administer) && listed.contains(&into_org) && listed.contains(&to_coordinate),
+        "all three invitations are in Mallory's list before they are withdrawn: {listed:?}"
+    );
+
+    for invitation in [&to_administer, &into_org, &to_coordinate] {
+        let _: ActionHash = conductors[0]
+            .call(&alice.zome("administration"), "withdraw_invitation", invitation.clone())
+            .await;
+    }
+    await_consistency_s(15, both).await.unwrap();
+
+    let listed: Vec<OpenInvitation> =
+        conductors[1].call(&mallory.zome("administration"), "get_my_invitations", ()).await;
+    assert!(listed.is_empty(), "a withdrawn invitation leaves Mallory's list: {listed:?}");
+
+    for invitation in [&to_administer, &into_org, &to_coordinate] {
+        let through_the_app = reason(
+            conductors[1]
+                .call_fallible::<_, bool>(&mallory.zome("administration"), "accept_invitation", invitation.clone())
+                .await,
+        );
+        assert!(
+            through_the_app.as_ref().is_err_and(|e| e.contains("That invitation is no longer open")),
+            "the app refuses to accept a withdrawn invitation: {through_the_app:?}"
+        );
+    }
+
+    // Past the app: the acceptances are written, and none counts.
+    let seed = forge_entry(
+        &conductors[1],
+        &mallory,
+        administration,
+        ROLE_GRANT,
+        RoleGrant {
+            role: "admin".to_string(),
+            holder: me.clone(),
+            scope: None,
+            authority: Authority::Invitation { invitation: to_administer.clone(), device: hers.device.clone() },
+        },
+    )
+    .await
+    .expect("validation cannot see the withdrawal, so the acceptance is written");
+    // Indexed as an acceptance through the app indexes it, so every reader can find it:
+    // her grants, the grants of the role, and the administrators roster.
+    const AGENT_ADMINISTRATORS_LINK: u8 = 1; // LinkTypes::AgentAdministrators
+    const AGENT_GRANTS_LINK: u8 = 6; // LinkTypes::AgentGrants
+    const ALL_GRANTS_LINK: u8 = 7; // LinkTypes::AllGrants
+    const ALL_ADMINISTRATORS_LINK: u8 = 0; // LinkTypes::AllAdministrators
+    let seed_tag = seed.get_raw_39().to_vec();
+    let admin_grants: EntryHash =
+        conductors[1].call(&mallory.zome("forge"), "forge_path_hash", "grants.admin".to_string()).await;
+    let roster: EntryHash =
+        conductors[1].call(&mallory.zome("forge"), "forge_path_hash", "network.administrators".to_string()).await;
+    let (admin_grants, roster) = (AnyLinkableHash::from(admin_grants), AnyLinkableHash::from(roster));
+    for (base, target, link_type, what) in [
+        (AnyLinkableHash::from(me.clone()), AnyLinkableHash::from(seed.clone()), AGENT_GRANTS_LINK, "her grants"),
+        (admin_grants, AnyLinkableHash::from(seed.clone()), ALL_GRANTS_LINK, "the role's grants"),
+        (AnyLinkableHash::from(me.clone()), roster.clone(), AGENT_ADMINISTRATORS_LINK, "her roster link"),
+        (roster, AnyLinkableHash::from(users[1].clone()), ALL_ADMINISTRATORS_LINK, "the roster"),
+    ] {
+        forge_link(&conductors[1], &mallory, base, target, administration, link_type, seed_tag.clone())
+            .await
+            .unwrap_or_else(|e| panic!("the withdrawn acceptance is indexed in {what}: {e:?}"));
+    }
+    let mut tag = into_org.get_raw_39().to_vec();
+    tag.extend_from_slice(hers.device.get_raw_39());
+    forge_link(
+        &conductors[1],
+        &mallory,
+        org.clone().into(),
+        users[1].clone().into(),
+        users_organizations,
+        ORGANIZATION_MEMBERS_LINK,
+        tag,
+    )
+    .await
+    .expect("validation cannot see the withdrawal, so the member link is written");
+    let coordinator_grant = forge_entry(
+        &conductors[1],
+        &mallory,
+        administration,
+        ROLE_GRANT,
+        RoleGrant {
+            role: "org_coordinator".to_string(),
+            holder: me.clone(),
+            scope: Some(org.clone()),
+            authority: Authority::Invitation { invitation: to_coordinate.clone(), device: hers.device.clone() },
+        },
+    )
+    .await
+    .expect("validation cannot see the withdrawal, so the coordinator grant is written");
+    forge_link(
+        &conductors[1],
+        &mallory,
+        org.clone().into(),
+        users[1].clone().into(),
+        users_organizations,
+        ORGANIZATION_MEMBERS_LINK,
+        coordinator_grant.get_raw_39().to_vec(),
+    )
+    .await
+    .expect("a member link carrying her own coordinator grant for this organisation is written");
+
+    // Laundering: the admin grant counts for nothing but is valid, so Mallory writes a
+    // fresh invitation on it, to herself, and accepts that through the app. The fresh
+    // invitation is open and its grant unrevoked; the grant it rests on never counted.
+    const INVITATIONS_FOR_LINK: u8 = 9; // LinkTypes::InvitationsFor in administration_integrity
+    let fresh = forge_entry(
+        &conductors[1],
+        &mallory,
+        administration,
+        INVITATION,
+        Invitation {
+            invitee: users[1].clone(),
+            offer: InvitationOffer::Role { role: "admin".to_string(), scope: None },
+            grant: seed.clone(),
+        },
+    )
+    .await
+    .expect("she holds the grant and it may give the role, so the invitation is valid");
+    forge_link(
+        &conductors[1],
+        &mallory,
+        users[1].clone().into(),
+        fresh.clone().into(),
+        administration,
+        INVITATIONS_FOR_LINK,
+        Vec::new(),
+    )
+    .await
+    .expect("and so is its index link");
+    await_consistency_s(15, both).await.unwrap();
+    let accepted: bool = conductors[1]
+        .call(&mallory.zome("administration"), "accept_invitation", fresh.clone())
+        .await;
+    assert!(accepted, "the app writes the acceptance: the fresh invitation is open");
+    await_consistency_s(15, both).await.unwrap();
+
+    let administers: bool = conductors[0]
+        .call(
+            &alice.zome("administration"),
+            "check_if_agent_is_administrator",
+            serde_json::json!({ "entity": "network", "agent_pubkey": me }),
+        )
+        .await;
+    assert!(
+        !administers,
+        "neither a grant accepted from a withdrawn invitation nor one laundered through a fresh invitation on it confers anything"
+    );
+    let administrators: Vec<AgentPubKey> = conductors[0]
+        .call(&alice.zome("administration"), "get_live_administrator_agents", ())
+        .await;
+    assert!(
+        !administrators.contains(&me),
+        "the administrator roster, which messaging addresses, counts neither: {administrators:?}"
+    );
+    let members: Vec<Link> = conductors[0]
+        .call(&alice.zome("users_organizations"), "get_organization_members_links", org.clone())
+        .await;
+    assert!(
+        members.iter().all(|link| link.target != AnyLinkableHash::from(users[1].clone())),
+        "a member link accepted from a withdrawn invitation, or carrying a coordinator grant from one, counts no one: {members:?}"
+    );
+
+    // The control: an open invitation, accepted through the app, does count, by both
+    // the permission and the roster, so the checks above can see a grant that counts.
+    invite_administrator((&conductors[0], alice), &users[1], (&conductors[1], &mallory), &both).await;
+    let administers: bool = conductors[0]
+        .call(
+            &alice.zome("administration"),
+            "check_if_agent_is_administrator",
+            serde_json::json!({ "entity": "network", "agent_pubkey": me }),
+        )
+        .await;
+    assert!(administers, "an admin grant accepted from an open invitation counts");
+    let administrators: Vec<AgentPubKey> = conductors[0]
+        .call(&alice.zome("administration"), "get_live_administrator_agents", ())
+        .await;
+    assert!(administrators.contains(&me), "and the roster counts her: {administrators:?}");
+}
+
+/// An invitation is spent once taken up (Sam, 29 December, on #697): someone removed
+/// from an organisation returns only by a new invitation. Alice invites Mallory into her
+/// organisation and Mallory accepts; Alice removes her. The old invitation is no longer
+/// in Mallory's list, the app refuses it, and a second member link she writes from it
+/// past the app counts for nothing. A new invitation brings her back.
+///
+/// **To make this go red:** drop `taken_up` from `accept_invitation` (administration
+/// `invitations.rs`). Since the removal also spends every invitation written before it
+/// (`ended_since_invited`), the list and the forged link here are caught twice; the
+/// taken-up check in the list is isolated in
+/// `an_invitation_written_before_a_removal_brings_no_one_back`, and `first_to_take_up`
+/// in `a_member_link_a_removal_did_not_name_counts_for_nothing`.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_removed_member_returns_only_by_a_new_invitation() {
+    let (conductors, cells, mallory) = setup_agents_and_a_forger(1, true).await;
+    let alice = &cells[0];
+    let both = [alice, &mallory];
+    let users = everyone_accepted(&conductors, &both).await;
+    let users_organizations = zome_index(&conductors[1], &mallory, "users_organizations_integrity").await;
+    let hers: MyDevice = conductors[1].call(&mallory.zome("users_organizations"), "get_my_device", ()).await;
+    let org: Record = conductors[0]
+        .call(&alice.zome("users_organizations"), "create_organization", sample_organization("Alice's"))
+        .await;
+    let org = org.action_address().clone();
+    await_consistency_s(15, both).await.unwrap();
+    accept_entity(&conductors[0], alice, ENTITY_ORGANIZATIONS, org.clone()).await;
+    await_consistency_s(15, both).await.unwrap();
+
+    let first = invite_and_accept(
+        (&conductors[0], alice),
+        "users_organizations",
+        "invite_member_to_organization",
+        pair(&org, &users[1]),
+        (&conductors[1], &mallory),
+        &both,
+    )
+    .await;
+    assert!(is_member(&conductors[0], alice, &org, &users[1]).await, "Mallory joins");
+    let _: ActionHash = conductors[0]
+        .call(&alice.zome("users_organizations"), "remove_organization_member", pair(&org, &users[1]))
+        .await;
+    await_consistency_s(15, both).await.unwrap();
+    assert!(!is_member(&conductors[0], alice, &org, &users[1]).await, "Alice removes her");
+
+    let listed: Vec<OpenInvitation> =
+        conductors[1].call(&mallory.zome("administration"), "get_my_invitations", ()).await;
+    assert!(listed.iter().all(|i| i.hash != first), "the spent invitation is not offered again");
+    let again = reason(
+        conductors[1]
+            .call_fallible::<_, bool>(&mallory.zome("administration"), "accept_invitation", first.clone())
+            .await,
+    );
+    assert!(
+        again.as_ref().is_err_and(|e| e.contains("You have already taken up that invitation")),
+        "the app refuses a spent invitation: {again:?}"
+    );
+
+    // Past the app: a second member link from the same invitation, from her own device.
+    let mut tag = first.get_raw_39().to_vec();
+    tag.extend_from_slice(hers.device.get_raw_39());
+    forge_link(
+        &conductors[1],
+        &mallory,
+        org.clone().into(),
+        users[1].clone().into(),
+        users_organizations,
+        ORGANIZATION_MEMBERS_LINK,
+        tag,
+    )
+    .await
+    .expect("validation cannot see the removal, so the link is written");
+    await_consistency_s(15, both).await.unwrap();
+    assert!(!is_member(&conductors[0], alice, &org, &users[1]).await, "a spent invitation counts no one again");
+
+    invite_and_accept(
+        (&conductors[0], alice),
+        "users_organizations",
+        "invite_member_to_organization",
+        pair(&org, &users[1]),
+        (&conductors[1], &mallory),
+        &both,
+    )
+    .await;
+    assert!(is_member(&conductors[0], alice, &org, &users[1]).await, "a new invitation brings her back");
+}
+
+/// Only the first member link to take an invitation up counts, so a second one the
+/// removal did not name brings no one back. In the app a removal ends every member link
+/// of the person that the remover counts; a second link it did not name could come from
+/// a second device accepting the same invitation, or reach the remover's node late.
+/// A Sweettest here has one device per person and cannot stage the timing, so Mallory
+/// stands in with a modified client: she joins through the app, writes a second member
+/// link from the same invitation, then a leaving that names only the first. She is not
+/// counted as a member.
+///
+/// **To make this go red:** drop `first_to_take_up` from the member reader
+/// (users_organizations `organization.rs`): the second link counts, since no removal
+/// came between the invitation and it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_member_link_a_removal_did_not_name_counts_for_nothing() {
+    const ORGANIZATION_REMOVALS_LINK: u8 = 12; // LinkTypes::OrganizationRemovals in users_organizations_integrity
+    let (conductors, cells, mallory) = setup_agents_and_a_forger(1, true).await;
+    let alice = &cells[0];
+    let both = [alice, &mallory];
+    let users = everyone_accepted(&conductors, &both).await;
+    let users_organizations = zome_index(&conductors[1], &mallory, "users_organizations_integrity").await;
+    let hers: MyDevice = conductors[1].call(&mallory.zome("users_organizations"), "get_my_device", ()).await;
+    let org: Record = conductors[0]
+        .call(&alice.zome("users_organizations"), "create_organization", sample_organization("Alice's"))
+        .await;
+    let org = org.action_address().clone();
+    await_consistency_s(15, both).await.unwrap();
+    accept_entity(&conductors[0], alice, ENTITY_ORGANIZATIONS, org.clone()).await;
+    await_consistency_s(15, both).await.unwrap();
+
+    let invitation = invite_and_accept(
+        (&conductors[0], alice),
+        "users_organizations",
+        "invite_member_to_organization",
+        pair(&org, &users[1]),
+        (&conductors[1], &mallory),
+        &both,
+    )
+    .await;
+    assert!(is_member(&conductors[0], alice, &org, &users[1]).await, "Mallory joins through the app");
+    let members: Vec<Link> = conductors[1]
+        .call(&mallory.zome("users_organizations"), "get_organization_members_links", org.clone())
+        .await;
+    let first = members
+        .iter()
+        .find(|link| link.target == users[1].clone().into())
+        .expect("her member link is counted")
+        .create_link_hash
+        .clone();
+
+    // Past the app: a second member link from the same invitation, before any removal...
+    let mut tag = invitation.get_raw_39().to_vec();
+    tag.extend_from_slice(hers.device.get_raw_39());
+    forge_link(
+        &conductors[1],
+        &mallory,
+        org.clone().into(),
+        users[1].clone().into(),
+        users_organizations,
+        ORGANIZATION_MEMBERS_LINK,
+        tag,
+    )
+    .await
+    .expect("a second member link from her own invitation is valid");
+    // ...then a leaving that names only the first.
+    let leaving = forge_entry(
+        &conductors[1],
+        &mallory,
+        users_organizations,
+        REMOVAL,
+        Removal { link: first.clone(), grant: None, device: Some(hers.device.clone()), reason: None },
+    )
+    .await
+    .expect("leaving her own first link is valid");
+    forge_link(
+        &conductors[1],
+        &mallory,
+        org.clone().into(),
+        leaving.into(),
+        users_organizations,
+        ORGANIZATION_REMOVALS_LINK,
+        vec![],
+    )
+    .await
+    .expect("the removal is indexed as leaving writes it");
+    await_consistency_s(15, both).await.unwrap();
+
+    let members: Vec<Link> = conductors[0]
+        .call(&alice.zome("users_organizations"), "get_organization_members_links", org.clone())
+        .await;
+    assert!(members.iter().all(|link| link.create_link_hash != first), "the first link is removed");
+    assert!(
+        !is_member(&conductors[0], alice, &org, &users[1]).await,
+        "the second link takes up a spent invitation and counts no one"
+    );
+}
+
+/// A grant that no longer stands removes no one and names no contact (Soushi, 30
+/// December, on #697: readers ask whether a grant stood, everywhere). Validation sees
+/// only that a grant covered the act, not that it was revoked, so a former coordinator
+/// can still write a removal or a contact link on their old grant. Mallory, a coordinator
+/// Alice then removes, does so with a modified client: she removes Bob, a member with an
+/// open invitation to coordinate, and names herself the contact. Bob is still a member,
+/// his invitation is still offered, and the organisation has no contact.
+///
+/// **To make this go red:** in users_organizations `organization.rs`, drop
+/// `removal_counts` from `removed_links` (Bob is removed) or from `membership_ended`
+/// (his invitation is spent), or the grant check from `get_organization_contacts_links`
+/// (Mallory is the contact).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_revoked_coordinator_removes_no_one_and_names_no_contact() {
+    const ORGANIZATION_REMOVALS_LINK: u8 = 12; // LinkTypes::OrganizationRemovals in users_organizations_integrity
+    let (conductors, cells, mallory) = setup_agents_and_a_forger(2, true).await;
+    let (alice, bob) = (&cells[0], &cells[1]);
+    let all = [alice, bob, &mallory];
+    let users = everyone_accepted(&conductors, &all).await;
+    let users_organizations = zome_index(&conductors[2], &mallory, "users_organizations_integrity").await;
+    let me = mallory.agent_pubkey().clone();
+    let org: Record = conductors[0]
+        .call(&alice.zome("users_organizations"), "create_organization", sample_organization("Alice's"))
+        .await;
+    let org = org.action_address().clone();
+    await_consistency_s(15, all).await.unwrap();
+    accept_entity(&conductors[0], alice, ENTITY_ORGANIZATIONS, org.clone()).await;
+    await_consistency_s(15, all).await.unwrap();
+
+    // Bob joins, and is offered the coordinator role, which he has not taken up.
+    invite_and_accept(
+        (&conductors[0], alice),
+        "users_organizations",
+        "invite_member_to_organization",
+        pair(&org, &users[1]),
+        (&conductors[1], bob),
+        &all,
+    )
+    .await;
+    let bobs_offer: ActionHash = conductors[0]
+        .call(&alice.zome("users_organizations"), "invite_coordinator_to_organization", pair(&org, &users[1]))
+        .await;
+    // Mallory coordinates, then Alice removes her: her grant is revoked.
+    invite_and_accept(
+        (&conductors[0], alice),
+        "users_organizations",
+        "invite_coordinator_to_organization",
+        pair(&org, &users[2]),
+        (&conductors[2], &mallory),
+        &all,
+    )
+    .await;
+    let her_grant = grant_for_role(&conductors[2], &mallory, &me, "org_coordinator").await;
+    let _: bool = conductors[0]
+        .call(&alice.zome("users_organizations"), "remove_organization_coordinator", pair(&org, &users[2]))
+        .await;
+    await_consistency_s(15, all).await.unwrap();
+    assert!(grant_over(&conductors[0], alice, &me, "RemoveMembers", &org).await.is_none(), "Mallory no longer coordinates");
+    assert!(is_member(&conductors[0], alice, &org, &users[1]).await, "Bob is a member");
+    let offered: Vec<OpenInvitation> = conductors[1].call(&bob.zome("administration"), "get_my_invitations", ()).await;
+    assert!(offered.iter().any(|i| i.hash == bobs_offer), "Bob's coordinator invitation is offered");
+
+    // Past the app, on her revoked grant: a removal of Bob's member link...
+    let members: Vec<Link> = conductors[0]
+        .call(&alice.zome("users_organizations"), "get_organization_members_links", org.clone())
+        .await;
+    let bobs_link = members
+        .iter()
+        .find(|link| link.target == users[1].clone().into())
+        .expect("Bob's member link is counted")
+        .create_link_hash
+        .clone();
+    let removal = forge_entry(
+        &conductors[2],
+        &mallory,
+        users_organizations,
+        REMOVAL,
+        Removal { link: bobs_link, grant: Some(her_grant.clone()), device: None, reason: Some("gone".to_string()) },
+    )
+    .await
+    .expect("validation cannot see the revocation, so the removal is written");
+    forge_link(
+        &conductors[2],
+        &mallory,
+        org.clone().into(),
+        removal.into(),
+        users_organizations,
+        ORGANIZATION_REMOVALS_LINK,
+        vec![],
+    )
+    .await
+    .expect("the removal is indexed as the app indexes one");
+    // ...and a contact link naming herself.
+    let mut tag = her_grant.get_raw_39().to_vec();
+    tag.extend_from_slice(b"Coordinator");
+    forge_link(
+        &conductors[2],
+        &mallory,
+        org.clone().into(),
+        users[2].clone().into(),
+        users_organizations,
+        ORGANIZATION_CONTACTS_LINK,
+        tag,
+    )
+    .await
+    .expect("validation cannot see the revocation, so the contact link is written");
+    await_consistency_s(15, all).await.unwrap();
+
+    assert!(is_member(&conductors[0], alice, &org, &users[1]).await, "a removal on a revoked grant ends nothing");
+    let offered: Vec<OpenInvitation> = conductors[1].call(&bob.zome("administration"), "get_my_invitations", ()).await;
+    assert!(offered.iter().any(|i| i.hash == bobs_offer), "and spends none of Bob's invitations");
+    let contacts: Vec<Link> = conductors[0]
+        .call(&alice.zome("users_organizations"), "get_organization_contacts_links", org.clone())
+        .await;
+    assert!(
+        contacts.iter().all(|link| link.target != users[2].clone().into()),
+        "a contact link on a revoked grant names no one"
+    );
+}
+
+/// A coordinator who leaves is off the coordinator list for good. Leaving removes their
+/// coordinator link on their own grant, which is then revoked; a removal counts only on
+/// a grant that stood when it was written, so the removal must come first. Through the
+/// app: Bob, a coordinator and nothing more, leaves; removing him as coordinator
+/// afterwards is refused, since he no longer is one.
+///
+/// **To make this go red:** in users_organizations `organization.rs`, have
+/// `remove_organization_coordinator` revoke before it writes the removal: Bob's own
+/// removal then rests on a revoked grant and counts for nothing, so his coordinator
+/// link stays and Alice's removal goes through.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_coordinator_who_leaves_is_off_the_coordinator_list() {
+    let (conductors, alice, bob) = setup_two_agents_with_alice_as_progenitor().await;
+    let both = [&alice, &bob];
+    let users = everyone_accepted(&conductors, &both).await;
+    let org: Record = conductors[0]
+        .call(&alice.zome("users_organizations"), "create_organization", sample_organization("Alice's"))
+        .await;
+    let org = org.action_address().clone();
+    await_consistency_s(15, both).await.unwrap();
+    accept_entity(&conductors[0], &alice, ENTITY_ORGANIZATIONS, org.clone()).await;
+    await_consistency_s(15, both).await.unwrap();
+    invite_and_accept(
+        (&conductors[0], &alice),
+        "users_organizations",
+        "invite_coordinator_to_organization",
+        pair(&org, &users[1]),
+        (&conductors[1], &bob),
+        &both,
+    )
+    .await;
+
+    let _: bool = conductors[1].call(&bob.zome("users_organizations"), "leave_organization", org.clone()).await;
+    await_consistency_s(15, both).await.unwrap();
+    assert!(!is_member(&conductors[0], &alice, &org, &users[1]).await, "Bob has left");
+    let again = reason(
+        conductors[0]
+            .call_fallible::<_, bool>(&alice.zome("users_organizations"), "remove_organization_coordinator", pair(&org, &users[1]))
+            .await,
+    );
+    assert!(
+        again.as_ref().is_err_and(|e| e.contains("Not a coordinator")),
+        "his own removal counts, so he is no longer a coordinator: {again:?}"
+    );
+}
+
+/// The last member can leave an organisation that has had a coordinator; it stays,
+/// with no members, and is never deleted (ruling 32). Through the app: Bob joins as
+/// coordinator and Alice leaves; Alice, an administrator, then removes Bob as the last
+/// coordinator, which only a network role may. Bob, now its only member, leaves.
+///
+/// **To make this go red:** in users_organizations `organization.rs`, have
+/// `leave_organization` delete the organisation whenever the last member leaves: the
+/// deletion is refused, so the leaving fails.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_last_member_leaves_and_the_organisation_stays() {
+    let (conductors, alice, bob) = setup_two_agents_with_alice_as_progenitor().await;
+    let both = [&alice, &bob];
+    let users = everyone_accepted(&conductors, &both).await;
+    let org: Record = conductors[0]
+        .call(&alice.zome("users_organizations"), "create_organization", sample_organization("Alice's"))
+        .await;
+    let org = org.action_address().clone();
+    await_consistency_s(15, both).await.unwrap();
+    accept_entity(&conductors[0], &alice, ENTITY_ORGANIZATIONS, org.clone()).await;
+    await_consistency_s(15, both).await.unwrap();
+
+    invite_and_accept(
+        (&conductors[0], &alice),
+        "users_organizations",
+        "invite_coordinator_to_organization",
+        pair(&org, &users[1]),
+        (&conductors[1], &bob),
+        &both,
+    )
+    .await;
+    let _: bool = conductors[0].call(&alice.zome("users_organizations"), "leave_organization", org.clone()).await;
+    await_consistency_s(15, both).await.unwrap();
+    let _: bool = conductors[0]
+        .call(&alice.zome("users_organizations"), "remove_organization_coordinator", pair(&org, &users[1]))
+        .await;
+    await_consistency_s(15, both).await.unwrap();
+    assert!(!is_member(&conductors[1], &bob, &org, &users[0]).await, "Alice has left");
+    assert!(is_member(&conductors[1], &bob, &org, &users[1]).await, "Bob is the only member, and no longer coordinates");
+
+    let left = reason(
+        conductors[1]
+            .call_fallible::<_, bool>(&bob.zome("users_organizations"), "leave_organization", org.clone())
+            .await,
+    );
+    assert!(left.is_ok(), "the last member leaves: {left:?}");
+    await_consistency_s(15, both).await.unwrap();
+    assert!(!is_member(&conductors[0], &alice, &org, &users[1]).await, "Bob has left");
+    let still: Option<Record> = conductors[0]
+        .call(&alice.zome("users_organizations"), "get_latest_organization_record", org.clone())
+        .await;
+    assert!(still.is_some(), "the organisation stays, with no members");
+}
+
+/// Removing a member ends every member link they hold, not only the first. In the app
+/// accepting a coordinator invitation writes a member link only for someone not yet a
+/// member, so a second link comes from a second device that accepts a coordinator
+/// invitation before it sees her membership. A Sweettest here has one device per
+/// person, so Mallory stands in with a modified client: a member who accepts a
+/// coordinator invitation through the app, then writes a member link on her coordinator
+/// grant, as a device that did not yet see her membership would. Both links count.
+/// Alice removes her as coordinator, then as member, through the app, and she is no
+/// longer a member.
+///
+/// **To make this go red:** in users_organizations `organization.rs`, have
+/// `remove_organization_member` remove only the first of the person's links: the
+/// other keeps her a member.
+#[tokio::test(flavor = "multi_thread")]
+async fn removing_a_member_ends_every_member_link_they_hold() {
+    let (conductors, cells, mallory) = setup_agents_and_a_forger(1, true).await;
+    let alice = &cells[0];
+    let both = [alice, &mallory];
+    let users = everyone_accepted(&conductors, &both).await;
+    let users_organizations = zome_index(&conductors[1], &mallory, "users_organizations_integrity").await;
+    let me = mallory.agent_pubkey().clone();
+    let org: Record = conductors[0]
+        .call(&alice.zome("users_organizations"), "create_organization", sample_organization("Alice's"))
+        .await;
+    let org = org.action_address().clone();
+    await_consistency_s(15, both).await.unwrap();
+    accept_entity(&conductors[0], alice, ENTITY_ORGANIZATIONS, org.clone()).await;
+    await_consistency_s(15, both).await.unwrap();
+
+    invite_and_accept(
+        (&conductors[0], alice),
+        "users_organizations",
+        "invite_member_to_organization",
+        pair(&org, &users[1]),
+        (&conductors[1], &mallory),
+        &both,
+    )
+    .await;
+    invite_and_accept(
+        (&conductors[0], alice),
+        "users_organizations",
+        "invite_coordinator_to_organization",
+        pair(&org, &users[1]),
+        (&conductors[1], &mallory),
+        &both,
+    )
+    .await;
+    let her_grant = grant_for_role(&conductors[1], &mallory, &me, "org_coordinator").await;
+
+    // Past the app, as a device that did not yet see her membership would on accepting
+    // a coordinator invitation: a member link on a coordinator grant, while it stands.
+    forge_link(
+        &conductors[1],
+        &mallory,
+        org.clone().into(),
+        users[1].clone().into(),
+        users_organizations,
+        ORGANIZATION_MEMBERS_LINK,
+        her_grant.get_raw_39().to_vec(),
+    )
+    .await
+    .expect("a member link on her own standing coordinator grant is valid");
+    await_consistency_s(15, both).await.unwrap();
+    let members: Vec<Link> = conductors[0]
+        .call(&alice.zome("users_organizations"), "get_organization_members_links", org.clone())
+        .await;
+    let hers = members.iter().filter(|link| link.target == users[1].clone().into()).count();
+    assert_eq!(hers, 2, "both of her member links count before the removal");
+
+    let _: bool = conductors[0]
+        .call(&alice.zome("users_organizations"), "remove_organization_coordinator", pair(&org, &users[1]))
+        .await;
+    await_consistency_s(15, both).await.unwrap();
+    let _: ActionHash = conductors[0]
+        .call(&alice.zome("users_organizations"), "remove_organization_member", pair(&org, &users[1]))
+        .await;
+    await_consistency_s(15, both).await.unwrap();
+    assert!(!is_member(&conductors[0], alice, &org, &users[1]).await, "removing her ends both of her member links");
+}
+
+/// An invitation written before a removal is spent with it (Soushi, 30 December, on
+/// #697): only the invitation taken up was spent before, so a second one, still open,
+/// brought a removed person back. Alice invites Mallory into her organisation twice and
+/// to coordinate it twice. Mallory takes up one of each; Alice removes her as
+/// coordinator, then as member. Neither older invitation is listed, the app refuses
+/// both, and a member link and a coordinator grant written from them past the app
+/// confer nothing. A new invitation still brings her back.
+///
+/// Before the removal it also checks that the coordinator invitation she took up is not
+/// offered again while she holds the role (`taken_up` in `get_my_invitations`).
+///
+/// **To make this go red:** drop `ended_since_invited` from `get_my_invitations` or
+/// `accept_invitation`, or from `consented` (the forged coordinator grant counts), in
+/// administration `invitations.rs`; or drop `removed_since_invited` from the member
+/// reader in users_organizations `organization.rs` (the forged member link counts); or
+/// drop `taken_up` from `get_my_invitations` (the taken-up invitation is listed).
+#[tokio::test(flavor = "multi_thread")]
+async fn an_invitation_written_before_a_removal_brings_no_one_back() {
+    let (conductors, cells, mallory) = setup_agents_and_a_forger(1, true).await;
+    let alice = &cells[0];
+    let both = [alice, &mallory];
+    let users = everyone_accepted(&conductors, &both).await;
+    let administration = zome_index(&conductors[1], &mallory, "administration_integrity").await;
+    let users_organizations = zome_index(&conductors[1], &mallory, "users_organizations_integrity").await;
+    let hers: MyDevice = conductors[1].call(&mallory.zome("users_organizations"), "get_my_device", ()).await;
+    let me = mallory.agent_pubkey().clone();
+    let org: Record = conductors[0]
+        .call(&alice.zome("users_organizations"), "create_organization", sample_organization("Alice's"))
+        .await;
+    let org = org.action_address().clone();
+    await_consistency_s(15, both).await.unwrap();
+    accept_entity(&conductors[0], alice, ENTITY_ORGANIZATIONS, org.clone()).await;
+    await_consistency_s(15, both).await.unwrap();
+
+    // Two of each, before she takes any up.
+    let invite = |function: &'static str| {
+        let (conductor, zome, input) = (&conductors[0], alice.zome("users_organizations"), pair(&org, &users[1]));
+        async move {
+            let hash: ActionHash = conductor.call(&zome, function, input).await;
+            hash
+        }
+    };
+    let older_membership = invite("invite_member_to_organization").await;
+    let older_role = invite("invite_coordinator_to_organization").await;
+    invite_and_accept(
+        (&conductors[0], alice),
+        "users_organizations",
+        "invite_member_to_organization",
+        pair(&org, &users[1]),
+        (&conductors[1], &mallory),
+        &both,
+    )
+    .await;
+    let taken_role = invite_and_accept(
+        (&conductors[0], alice),
+        "users_organizations",
+        "invite_coordinator_to_organization",
+        pair(&org, &users[1]),
+        (&conductors[1], &mallory),
+        &both,
+    )
+    .await;
+    assert!(is_member(&conductors[0], alice, &org, &users[1]).await, "Mallory joins");
+    assert!(grant_over(&conductors[0], alice, &me, "AddMembers", &org).await.is_some(), "and coordinates");
+
+    // Before any removal: the coordinator invitation she took up is spent, so it is
+    // not offered again while she holds the role, though nothing has been revoked
+    // and a role offer is not hidden by membership. The one she did not take up is.
+    let listed: Vec<OpenInvitation> =
+        conductors[1].call(&mallory.zome("administration"), "get_my_invitations", ()).await;
+    assert!(listed.iter().all(|i| i.hash != taken_role), "the coordinator invitation she took up is not offered again");
+    assert!(listed.iter().any(|i| i.hash == older_role), "the one she did not take up is still offered, before any removal");
+
+    let _: bool = conductors[0]
+        .call(&alice.zome("users_organizations"), "remove_organization_coordinator", pair(&org, &users[1]))
+        .await;
+    await_consistency_s(15, both).await.unwrap();
+    let _: ActionHash = conductors[0]
+        .call(&alice.zome("users_organizations"), "remove_organization_member", pair(&org, &users[1]))
+        .await;
+    await_consistency_s(15, both).await.unwrap();
+    assert!(!is_member(&conductors[0], alice, &org, &users[1]).await, "Alice removes her");
+
+    let listed: Vec<OpenInvitation> =
+        conductors[1].call(&mallory.zome("administration"), "get_my_invitations", ()).await;
+    for (older, what) in [(&older_membership, "membership"), (&older_role, "coordinator")] {
+        assert!(listed.iter().all(|i| &i.hash != older), "the older {what} invitation is not offered");
+        let taken = reason(
+            conductors[1]
+                .call_fallible::<_, bool>(&mallory.zome("administration"), "accept_invitation", older.clone())
+                .await,
+        );
+        assert!(
+            taken.as_ref().is_err_and(|e| e.contains("That invitation was written before you were removed")),
+            "the app refuses the older {what} invitation: {taken:?}"
+        );
+    }
+
+    // Past the app: a member link from the older membership invitation, and a
+    // coordinator grant from the older coordinator invitation.
+    let mut tag = older_membership.get_raw_39().to_vec();
+    tag.extend_from_slice(hers.device.get_raw_39());
+    forge_link(
+        &conductors[1],
+        &mallory,
+        org.clone().into(),
+        users[1].clone().into(),
+        users_organizations,
+        ORGANIZATION_MEMBERS_LINK,
+        tag,
+    )
+    .await
+    .expect("validation cannot see the removal, so the member link is written");
+    let older_grant = forge_entry(
+        &conductors[1],
+        &mallory,
+        administration,
+        ROLE_GRANT,
+        RoleGrant {
+            role: "org_coordinator".to_string(),
+            holder: me.clone(),
+            scope: Some(org.clone()),
+            authority: Authority::Invitation { invitation: older_role.clone(), device: hers.device.clone() },
+        },
+    )
+    .await
+    .expect("validation cannot see the removal, so the coordinator grant is written");
+    // Indexed under her key, as accepting writes it, so the readers find it.
+    forge_link(
+        &conductors[1],
+        &mallory,
+        me.clone().into(),
+        older_grant.clone().into(),
+        administration,
+        AGENT_GRANTS_LINK,
+        older_grant.get_raw_39().to_vec(),
+    )
+    .await
+    .expect("the index link carries a valid grant written by its author");
+    await_consistency_s(15, both).await.unwrap();
+    assert!(!is_member(&conductors[0], alice, &org, &users[1]).await, "the older membership invitation counts no one");
+    assert!(
+        grant_over(&conductors[0], alice, &me, "AddMembers", &org).await.is_none(),
+        "the older coordinator invitation confers nothing"
+    );
+
+    invite_and_accept(
+        (&conductors[0], alice),
+        "users_organizations",
+        "invite_member_to_organization",
+        pair(&org, &users[1]),
+        (&conductors[1], &mallory),
+        &both,
+    )
+    .await;
+    assert!(is_member(&conductors[0], alice, &org, &users[1]).await, "a new invitation brings her back");
+}
+
+/// A former coordinator does not rejoin on their revoked grant (Soushi, 30 December,
+/// on #697). Mallory accepts a coordinator invitation, which writes her member link
+/// carrying her coordinator grant. Alice removes her as coordinator: her membership,
+/// from the link written while the grant stood, remains. Alice then removes her as a
+/// member, and Mallory, with a modified client, writes a new member link carrying the
+/// revoked grant: it counts no one.
+///
+/// **To make this go red:** have `grant_stood_when_linked` (administration
+/// `invitations.rs`) skip its revocation check: the new link counts.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_former_coordinator_does_not_rejoin_on_a_revoked_grant() {
+    let (conductors, cells, mallory) = setup_agents_and_a_forger(1, true).await;
+    let alice = &cells[0];
+    let both = [alice, &mallory];
+    let users = everyone_accepted(&conductors, &both).await;
+    let users_organizations = zome_index(&conductors[1], &mallory, "users_organizations_integrity").await;
+    let me = mallory.agent_pubkey().clone();
+    let org: Record = conductors[0]
+        .call(&alice.zome("users_organizations"), "create_organization", sample_organization("Alice's"))
+        .await;
+    let org = org.action_address().clone();
+    await_consistency_s(15, both).await.unwrap();
+    accept_entity(&conductors[0], alice, ENTITY_ORGANIZATIONS, org.clone()).await;
+    await_consistency_s(15, both).await.unwrap();
+
+    invite_and_accept(
+        (&conductors[0], alice),
+        "users_organizations",
+        "invite_coordinator_to_organization",
+        pair(&org, &users[1]),
+        (&conductors[1], &mallory),
+        &both,
+    )
+    .await;
+    let her_grant = grant_for_role(&conductors[1], &mallory, &me, "org_coordinator").await;
+    let _: bool = conductors[0]
+        .call(&alice.zome("users_organizations"), "remove_organization_coordinator", pair(&org, &users[1]))
+        .await;
+    await_consistency_s(15, both).await.unwrap();
+    assert!(grant_over(&conductors[0], alice, &me, "AddMembers", &org).await.is_none(), "no longer a coordinator");
+    assert!(is_member(&conductors[0], alice, &org, &users[1]).await, "still a member, from the link written while the grant stood");
+
+    let _: ActionHash = conductors[0]
+        .call(&alice.zome("users_organizations"), "remove_organization_member", pair(&org, &users[1]))
+        .await;
+    await_consistency_s(15, both).await.unwrap();
+    assert!(!is_member(&conductors[0], alice, &org, &users[1]).await, "then removed as a member");
+
+    forge_link(
+        &conductors[1],
+        &mallory,
+        org.clone().into(),
+        users[1].clone().into(),
+        users_organizations,
+        ORGANIZATION_MEMBERS_LINK,
+        her_grant.get_raw_39().to_vec(),
+    )
+    .await
+    .expect("validation cannot see the revocation, so the member link is written");
+    await_consistency_s(15, both).await.unwrap();
+    assert!(!is_member(&conductors[0], alice, &org, &users[1]).await, "a link written after the revocation counts no one");
+}
+
+/// A removal from membership also spends a coordinator invitation into that
+/// organisation. Alice invites Mallory as a member and to coordinate; Mallory takes up
+/// only the membership, and Alice removes her. She never held a coordinator grant, so
+/// nothing was revoked, yet the coordinator invitation, written before the removal, is
+/// not listed and the app refuses it.
+///
+/// **To make this go red:** drop the membership check for a coordinator offer from
+/// `ended_since_invited` (administration `invitations.rs`): the invitation is listed,
+/// and the app accepts it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_removal_from_membership_spends_a_coordinator_invitation() {
+    let (conductors, cells, mallory) = setup_agents_and_a_forger(1, true).await;
+    let alice = &cells[0];
+    let both = [alice, &mallory];
+    let users = everyone_accepted(&conductors, &both).await;
+    let org: Record = conductors[0]
+        .call(&alice.zome("users_organizations"), "create_organization", sample_organization("Alice's"))
+        .await;
+    let org = org.action_address().clone();
+    await_consistency_s(15, both).await.unwrap();
+    accept_entity(&conductors[0], alice, ENTITY_ORGANIZATIONS, org.clone()).await;
+    await_consistency_s(15, both).await.unwrap();
+
+    let to_coordinate: ActionHash = conductors[0]
+        .call(&alice.zome("users_organizations"), "invite_coordinator_to_organization", pair(&org, &users[1]))
+        .await;
+    invite_and_accept(
+        (&conductors[0], alice),
+        "users_organizations",
+        "invite_member_to_organization",
+        pair(&org, &users[1]),
+        (&conductors[1], &mallory),
+        &both,
+    )
+    .await;
+    let _: ActionHash = conductors[0]
+        .call(&alice.zome("users_organizations"), "remove_organization_member", pair(&org, &users[1]))
+        .await;
+    await_consistency_s(15, both).await.unwrap();
+    assert!(!is_member(&conductors[0], alice, &org, &users[1]).await, "Alice removes her");
+
+    let listed: Vec<OpenInvitation> =
+        conductors[1].call(&mallory.zome("administration"), "get_my_invitations", ()).await;
+    assert!(listed.iter().all(|i| i.hash != to_coordinate), "the coordinator invitation is not offered");
+    let taken = reason(
+        conductors[1]
+            .call_fallible::<_, bool>(&mallory.zome("administration"), "accept_invitation", to_coordinate.clone())
+            .await,
+    );
+    assert!(
+        taken.as_ref().is_err_and(|e| e.contains("That invitation was written before you were removed")),
+        "the app refuses it: {taken:?}"
+    );
+}
+
+/// Inviting stops where consent stops counting. Each coordinator handover adds one
+/// invitation between a coordinator's grant and the network's root: Carol, the
+/// organisation's creator, invites Mallory to coordinate, Mallory accepts and stands
+/// Carol down, then invites her back, and so on, all through the app. A grant seven
+/// handovers on, eight steps from the root, still counts; the eighth invitation is
+/// refused (`InvitationTooDeep`), rather than written and then counting for nothing.
+///
+/// **To make this go red:** drop the `steps_to_root` check from `invite`
+/// (administration `invitations.rs`): the eighth invitation is written.
+#[tokio::test(flavor = "multi_thread")]
+async fn inviting_stops_where_consent_stops_counting() {
+    let (conductors, cells, mallory) = setup_agents_and_a_forger(2, true).await;
+    let (alice, carol) = (&cells[0], &cells[1]);
+    let everyone = [alice, carol, &mallory];
+    let users = everyone_accepted(&conductors, &everyone).await;
+    let org: Record = conductors[1]
+        .call(&carol.zome("users_organizations"), "create_organization", sample_organization("Carol's"))
+        .await;
+    let org = org.action_address().clone();
+    await_consistency_s(15, everyone).await.unwrap();
+    accept_entity(&conductors[0], alice, ENTITY_ORGANIZATIONS, org.clone()).await;
+    await_consistency_s(15, everyone).await.unwrap();
+
+    // (conductor, cell, user) of who invites this round, and of who is invited.
+    let people = [(&conductors[1], carol, &users[1]), (&conductors[2], &mallory, &users[2])];
+    // Carol's grant from the approval lies one step from the root; each handover adds one.
+    for round in 1..=7 {
+        let (from, to) = (people[(round + 1) % 2], people[round % 2]);
+        invite_and_accept(
+            (from.0, from.1),
+            "users_organizations",
+            "invite_coordinator_to_organization",
+            pair(&org, to.2),
+            (to.0, to.1),
+            &everyone,
+        )
+        .await;
+        let _: bool = to
+            .0
+            .call(&to.1.zome("users_organizations"), "remove_organization_coordinator", pair(&org, from.2))
+            .await;
+        await_consistency_s(15, everyone).await.unwrap();
+        assert!(
+            grant_over(&conductors[0], alice, to.1.agent_pubkey(), "AddMembers", &org).await.is_some(),
+            "round {round}: the new coordinator's grant, {} steps from the root, counts",
+            round + 1
+        );
+    }
+
+    // Round eight: Mallory, holding the grant seven handovers on, invites Carol back.
+    let (from, to) = (people[1], people[0]);
+    let too_deep = reason(
+        from.0
+            .call_fallible::<_, ActionHash>(
+                &from.1.zome("users_organizations"),
+                "invite_coordinator_to_organization",
+                pair(&org, to.2),
+            )
+            .await,
+    );
+    assert!(
+        too_deep.as_ref().is_err_and(|e| e.contains("too many invitations from the start of the network")),
+        "the eighth handover is refused: {too_deep:?}"
+    );
+}
+
+/// Whether an organisation counts a user among its members.
+async fn is_member(conductor: &SweetConductor, cell: &SweetCell, organization: &ActionHash, user: &ActionHash) -> bool {
+    let members: Vec<Link> = conductor
+        .call(&cell.zome("users_organizations"), "get_organization_members_links", organization.clone())
+        .await;
+    members.iter().any(|link| link.target == AnyLinkableHash::from(user.clone()))
+}
+
+/// The honest removals, through the app: a contact, a coordinator and a member are
+/// each ended by a removal record, and someone removed and invited back counts again.
+///
+/// Alice's organisation; Mallory accepts a coordinator invitation, becomes the contact,
+/// then Alice ends the contact, the coordinator role and the membership in turn. Each
+/// leaves the reader's view; none tombstones a link. Alice invites her back as a member,
+/// she accepts, and she counts again from her new link.
+///
+/// **To make it go red:** have `removed_links` in the organisations coordinator return
+/// nothing (every removal is ignored, and Mallory stays the contact, a coordinator and a
+/// member); or have it skip links a later link supersedes (she does not count again).
+#[tokio::test(flavor = "multi_thread")]
+async fn removals_end_each_link_and_someone_invited_back_counts_again() {
+    let (conductors, cells, mallory) = setup_agents_and_a_forger(1, true).await;
+    let alice = &cells[0];
+    let both = [alice, &mallory];
+    let users = everyone_accepted(&conductors, &both).await;
+
+    let org: Record = conductors[0]
+        .call(&alice.zome("users_organizations"), "create_organization", sample_organization("Alice's"))
+        .await;
+    let org = org.action_address().clone();
+    await_consistency_s(15, both).await.unwrap();
+    accept_entity(&conductors[0], alice, ENTITY_ORGANIZATIONS, org.clone()).await;
+    await_consistency_s(15, both).await.unwrap();
+
+    invite_and_accept(
+        (&conductors[0], alice),
+        "users_organizations",
+        "invite_coordinator_to_organization",
+        pair(&org, &users[1]),
+        (&conductors[1], &mallory),
+        &both,
+    )
+    .await;
+    await_consistency_s(15, both).await.unwrap();
+    assert!(is_member(&conductors[0], alice, &org, &users[1]).await, "Mallory is a member after accepting");
+    assert!(is_coordinator(&conductors[0], alice, &org, &users[1]).await, "and a coordinator");
+
+    let set: bool = conductors[0]
+        .call(
+            &alice.zome("users_organizations"),
+            "set_organization_contact",
+            serde_json::json!({
+                "organization_original_action_hash": org,
+                "user_original_action_hash": users[1],
+                "role": "Treasurer",
+            }),
+        )
+        .await;
+    assert!(set, "Alice makes Mallory the contact");
+    await_consistency_s(15, both).await.unwrap();
+    let contact: Option<(serde_json::Value, String)> = conductors[0]
+        .call(&alice.zome("users_organizations"), "get_organization_contact", org.clone())
+        .await;
+    assert_eq!(contact.map(|(_, role)| role), Some("Treasurer".to_string()), "Mallory is the contact");
+
+    // The contact, then the coordinator role, then the membership.
+    let ended: bool = conductors[0]
+        .call(&alice.zome("users_organizations"), "remove_organization_contact", org.clone())
+        .await;
+    assert!(ended, "Alice ends the contact");
+    await_consistency_s(15, both).await.unwrap();
+    let contact: Option<(serde_json::Value, String)> = conductors[0]
+        .call(&alice.zome("users_organizations"), "get_organization_contact", org.clone())
+        .await;
+    assert!(contact.is_none(), "a removal ends the contact link");
+
+    let stood_down: bool = conductors[0]
+        .call(&alice.zome("users_organizations"), "remove_organization_coordinator", pair(&org, &users[1]))
+        .await;
+    assert!(stood_down, "Alice removes Mallory as coordinator");
+    await_consistency_s(15, both).await.unwrap();
+    assert!(!is_coordinator(&conductors[0], alice, &org, &users[1]).await, "a removal ends the coordinator link");
+    assert!(is_member(&conductors[0], alice, &org, &users[1]).await, "she is still a member");
+
+    let _: ActionHash = conductors[0]
+        .call(&alice.zome("users_organizations"), "remove_organization_member", pair(&org, &users[1]))
+        .await;
+    await_consistency_s(15, both).await.unwrap();
+    assert!(!is_member(&conductors[0], alice, &org, &users[1]).await, "a removal ends the member link");
+
+    // Invited back, she counts again from her new link.
+    invite_and_accept(
+        (&conductors[0], alice),
+        "users_organizations",
+        "invite_member_to_organization",
+        pair(&org, &users[1]),
+        (&conductors[1], &mallory),
+        &both,
+    )
+    .await;
+    await_consistency_s(15, both).await.unwrap();
+    assert!(is_member(&conductors[0], alice, &org, &users[1]).await, "someone removed and invited back counts again");
 }

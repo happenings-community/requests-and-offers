@@ -155,10 +155,14 @@ export const OrganizationsServiceLive: Layer.Layer<
       organization_original_action_hash: ActionHash,
       user_original_action_hash: ActionHash
     ): E.Effect<boolean, OrganizationError> =>
-      wrapZomeCall('users_organizations', 'add_member_to_organization', {
-        organization_original_action_hash,
-        user_original_action_hash
-      });
+      // An invitation: the person becomes a member when they accept it (ruling 46).
+      E.map(
+        wrapZomeCall<ActionHash>('users_organizations', 'invite_member_to_organization', {
+          organization_original_action_hash,
+          user_original_action_hash
+        }),
+        () => true
+      );
 
     const removeOrganizationMember = (
       organization_original_action_hash: ActionHash,
@@ -173,10 +177,14 @@ export const OrganizationsServiceLive: Layer.Layer<
       organization_original_action_hash: ActionHash,
       user_original_action_hash: ActionHash
     ): E.Effect<boolean, OrganizationError> =>
-      wrapZomeCall('users_organizations', 'add_coordinator_to_organization', {
-        organization_original_action_hash,
-        user_original_action_hash
-      });
+      // An invitation: the person becomes a coordinator when they accept it (ruling 46).
+      E.map(
+        wrapZomeCall<ActionHash>('users_organizations', 'invite_coordinator_to_organization', {
+          organization_original_action_hash,
+          user_original_action_hash
+        }),
+        () => true
+      );
 
     const removeOrganizationCoordinator = (
       organization_original_action_hash: ActionHash,

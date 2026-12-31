@@ -1,5 +1,7 @@
-//! The chain of grants, written and read: `grant_role`, `revoke_role` and
-//! `can`, which every other coordinator reaches through `external_calls`.
+//! The chain of grants, written and read: the first administrators' grants,
+//! `revoke_role` and `can`, which every other coordinator reaches through
+//! `external_calls`. Every later grant is accepted from an invitation
+//! (`invitations.rs`).
 //!
 //! The entries and their validation are in `administration_integrity` and
 //! `utils::grants`. This file is the app's side: it decides what authority a
@@ -15,7 +17,7 @@ use hdk::prelude::*;
 use utils::{
   errors::{AdministrationError, CommonError},
   grants::{
-    grant_covers, grant_tag, Ability, Authority, CanInput, GrantBody, GrantRoleInput,
+    grant_covers, grant_tag, Ability, Authority, CanInput, GrantBody,
     RevokeRolesOfInput, Role, RoleGrant, RoleRevocation,
   },
   DnaProperties,
@@ -101,7 +103,7 @@ fn walk_grants<E>(
 fn grants_of(agent: &AgentPubKey, missing: Missing) -> ExternResult<Vec<(ActionHash, RoleGrant)>> {
   let mut links = links_from(agent.clone(), LinkTypes::AgentGrants)?;
   links.sort_by_key(|link| link.timestamp);
-  walk_grants(
+  let walked = walk_grants(
     links
       .into_iter()
       .filter_map(|link| link.target.into_action_hash()),
@@ -109,7 +111,17 @@ fn grants_of(agent: &AgentPubKey, missing: Missing) -> ExternResult<Vec<(ActionH
     is_revoked,
     fetch_grant,
     || CommonError::RecordNotFound("grant".to_string()).into(),
-  )
+  )?;
+  // A grant accepted from an invitation counts only if the invitation was still
+  // open when it was written (ruling 46): validation sees neither a withdrawal nor
+  // a revocation of the inviter's grant.
+  let mut live = Vec::with_capacity(walked.len());
+  for (hash, grant) in walked {
+    if crate::invitations::accepted_in_time(&hash, &grant)? {
+      live.push((hash, grant));
+    }
+  }
+  Ok(live)
 }
 
 /// Every grant an agent holds that has not been revoked, newest last.
@@ -162,9 +174,9 @@ pub fn was_ever_granted(
 /// grants themselves through the `AllGrants` index.
 ///
 /// The roster links cannot answer this. `revoke_role` ends a role without
-/// touching them and `grant_role` gives one without writing them, so a count
-/// of roster links can say two where one administrator is left, or none where
-/// there is one (found on the home server run of 12 November).
+/// touching them, so a count of roster links can say two where one
+/// administrator is left (found on the home server run of 12 November). A grant
+/// counts only if it is unrevoked and consented to, as `can` asks.
 pub fn live_administrators() -> ExternResult<HashSet<AgentPubKey>> {
   let mut holders = HashSet::new();
   for link in links_from(
@@ -178,7 +190,11 @@ pub fn live_administrators() -> ExternResult<HashSet<AgentPubKey>> {
     if grant.parsed_role() != Ok(Role::Admin) || grant.scope.is_some() || holders.contains(&grant.holder) {
       continue;
     }
-    if !is_revoked(&hash)? {
+    // Consent too, as `can` asks: a grant accepted from a withdrawn invitation is
+    // valid but confers nothing, so it must not count here either, where
+    // messaging addresses administrators' mail and the last-administrator guard
+    // counts them.
+    if !is_revoked(&hash)? && crate::invitations::accepted_in_time(&hash, &grant)? {
       holders.insert(grant.holder);
     }
   }
@@ -327,22 +343,6 @@ pub fn write_grant(
     grant_tag(&hash),
   )?;
   Ok(hash)
-}
-
-/// Gives an agent a role, resting on the caller's authority. Returns the grant
-/// already held if there is one, so a second grant is never written for the
-/// same role and scope.
-#[hdk_extern]
-pub fn grant_role(input: GrantRoleInput) -> ExternResult<ActionHash> {
-  // The caller's authority first: who holds what is not told to someone who may not grant it.
-  let authority = authority_for(input.role, &input.scope, &input.holder)?;
-  if let Some(existing) = live_grants_of(&input.holder)?
-    .into_iter()
-    .find(|(_, g)| g.parsed_role() == Ok(input.role) && g.scope == input.scope)
-  {
-    return Ok(existing.0);
-  }
-  write_grant(input.role, input.holder, input.scope, authority)
 }
 
 /// Input for `revoke_role`.

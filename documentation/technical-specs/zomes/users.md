@@ -102,7 +102,7 @@ pub fn update_user(input: UpdateUserInput) -> ExternResult<Record>
 ```
 
 - Updates existing user profile
-- Verifies update permissions
+- Only the profile's author, from the key that created it; anyone else is refused. Validation refuses a `User` update whose author is not the author of the revision it replaces ("a User is updated only by its author"), so every revision of a profile has its creator's key
 - Creates update links
 - Returns updated profile record
 

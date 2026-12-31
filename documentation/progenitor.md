@@ -61,7 +61,7 @@ So the progenitor can make themselves the first administrator before any adminis
 
 - Only the progenitor is auto-registered as admin when they call `create_user`.
 - Any other agent who creates a profile first receives standard `Pending` status — not admin.
-- After auto-registration the progenitor can add further administrators via `add_administrator`.
+- After auto-registration the progenitor invites further administrators (`invite`, in the administration zome), and each accepts by writing their own grant (stewarding ruling 46). `add_administrator` writes only the first administrators, on the root; validation refuses an administrator grant written by anyone else.
 
 ### Dev mode (no progenitor key)
 
@@ -73,7 +73,7 @@ So the progenitor can make themselves the first administrator before any adminis
 - **It is the mode of a build with no key**, which every desktop release was until releases were keyed with the steward key (see [Release builds](#release-builds-the-steward-key)), so on a network without one the creator installs first, creates the first profile with the box ticked, and appoints two or three further administrators on separate devices before the link goes to anyone else. The first admin's only unique power is that first grant; once others hold admin, the chain of grants carries on without them.
 - **What it does not protect.** The "no admins yet" check is a DHT read, not a lock: two people who both tick the box before either's administrator grant has reached the other can both become admin.
   Before #600 the check ran on every first profile, so a joiner whose node had not synced took the seat without asking (the 22 November rehearsal); now it runs only for someone who says they are creating the network.
-  That check and `add_administrator`'s refusal of a non-admin caller run in the coordinator zome, which is the member's own code.
+  That check and `add_administrator`'s refusal of anyone but the progenitor or, without a key, the first user, run in the coordinator zome, which is the member's own code.
   Without a key, validation accepts a root administrator grant from any author (`root_is_valid` returns no verdict, and the Sweettest `without_a_progenitor_key_the_root_is_accepted` pins it), so a member running a modified client can write themselves a root grant at any time.
   The key is what would give validation an anchor; without one, the practice above is the protection, and it holds on an invited network where the creator installs alone.
   Every grant, honest or not, is a signed record on its author's chain, so who did what stays visible.
@@ -224,9 +224,9 @@ const isProgenitor = await administrationService.isProgenitor();
 
 ### `add_administrator(input: EntityActionHashAgents) -> ExternResult<bool>` (administration coordinator)
 
-Adds an agent to the administrator list. Returns `true` when a new admin link was created, `false` if already admin.
+Writes the first administrators. Returns `true` when a new admin link was created, `false` if already admin.
 
-Authorization gate: caller must be the progenitor or an existing administrator.
+Authorization gate: caller must be the progenitor or, on a network with no progenitor key, the first user while no agent holds a live admin grant. Every later administrator accepts the role from an invitation (stewarding step 2).
 
 ### `check_if_progenitor() -> ExternResult<bool>` (utils lib — internal)
 

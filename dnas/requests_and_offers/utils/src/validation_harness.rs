@@ -198,6 +198,19 @@ pub fn created_record(entry_index: u8, bytes: SerializedBytes) -> Record {
   )
 }
 
+/// As [`created_record`], written by `by`: for rules that compare a later action's
+/// author with the original's.
+pub fn created_record_by(entry_index: u8, bytes: SerializedBytes, by: AgentPubKey) -> Record {
+  let entry = app_entry(bytes);
+  let create = CreateData {
+    entry_type: entry_type(entry_index),
+    entry_hash: EntryHash::with_data_sync(&entry),
+  };
+  let mut header = header(7, 2);
+  header.author = by;
+  Record::new(signed(header, ActionData::Create(create)), RecordEntry::Present(entry))
+}
+
 /// A created capability grant to put on the stand-in DHT: a system entry, private, so
 /// the record carries no entry. Its delete is shown to every integrity zome.
 pub fn created_cap_grant() -> Record {
@@ -209,6 +222,26 @@ pub fn created_cap_grant() -> Record {
     signed(header(7, 2), ActionData::Create(create)),
     RecordEntry::Hidden,
   )
+}
+
+/// As [`delete_ops`], written by `by` rather than the original's author: for rules
+/// that turn on who deletes.
+pub fn delete_ops_by(original: &Record, by: AgentPubKey) -> (Op, Op) {
+  let delete = DeleteData {
+    deletes_address: original.action_address().clone(),
+    deletes_entry_address: original
+      .action()
+      .entry_hash()
+      .cloned()
+      .unwrap_or_else(|| EntryHash::from_raw_36(vec![4; 36])),
+  };
+  let mut header = header(9, 6);
+  header.author = by;
+  let signed = signed(header, ActionData::Delete(delete));
+  let record_op = Op::CreateRecord(CreateRecord {
+    record: Record::new(signed.clone(), RecordEntry::NA),
+  });
+  (record_op, Op::Delete(Delete { delete: signed }))
 }
 
 /// The two ops of a delete of `original`, as `(CreateRecord, Delete)`: the record op, and

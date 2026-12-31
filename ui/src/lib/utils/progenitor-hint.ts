@@ -6,9 +6,9 @@ import { lineFor } from '$lib/utils/profile-status';
  *
  * Creating a profile makes the progenitor an administrator, but their own membership still
  * starts as pending, like everyone else's. Until they accept it themselves the app treats them
- * as a new member, and nothing else tells them so. The progenitor is the usual case; an
- * administrator who promotes a pending member (`add_administrator` checks the caller, not the
- * member's status) gives them the same hint, and it is as true for them.
+ * as a new member, and nothing else tells them so. On a network with no progenitor key, the
+ * first user who claims the seat is in the same position. Later administrators accept an
+ * invitation, which only an accepted member can do, so they never see it.
  *
  * The hint follows the state rather than a one-off event, so it survives a reload and goes
  * away by itself once the membership is accepted.

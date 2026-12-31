@@ -145,19 +145,19 @@ async fn organization_membership_management() {
 
     await_consistency_s(15, [&alice, &bob]).await.unwrap();
 
-    // Add Bob as member.
-    let _: bool = conductors[0]
-        .call(
-            &alice.zome("users_organizations"),
-            "add_member_to_organization",
-            serde_json::json!({
-                "organization_original_action_hash": org_hash,
-                "user_original_action_hash": bob_user_hash
-            }),
-        )
-        .await;
-
-    await_consistency_s(15, [&alice, &bob]).await.unwrap();
+    // Bob is invited as a member and accepts (ruling 46).
+    invite_and_accept(
+        (&conductors[0], &alice),
+        "users_organizations",
+        "invite_member_to_organization",
+        serde_json::json!({
+            "organization_original_action_hash": org_hash,
+            "user_original_action_hash": bob_user_hash
+        }),
+        (&conductors[1], &bob),
+        &[&alice, &bob],
+    )
+    .await;
 
     let members: Vec<Link> = conductors[0]
         .call(
@@ -294,12 +294,12 @@ async fn organization_tolerates_a_revision_handed_back_as_original() {
     let latest_org: Organization = latest.unwrap().entry().to_app_option().unwrap().expect("org");
     assert_eq!(latest_org.name, "Chain Org 3", "third edit must be readable from the Create");
 
-    // A member add with the same poisoned hash must be accepted and must land
-    // where members are read from.
-    let added = conductors[0]
-        .call_fallible::<_, bool>(
+    // A member invitation with the same poisoned hash must be accepted, and the
+    // accepted membership must land where members are read from.
+    let invited = conductors[0]
+        .call_fallible::<_, ActionHash>(
             &alice.zome("users_organizations"),
-            "add_member_to_organization",
+            "invite_member_to_organization",
             serde_json::json!({
                 "organization_original_action_hash": first_hash,
                 "user_original_action_hash": bob_user_hash
@@ -307,10 +307,15 @@ async fn organization_tolerates_a_revision_handed_back_as_original() {
         )
         .await;
     assert!(
-        added.is_ok(),
-        "member add with a revision as original must be accepted: {:?}",
-        added.err()
+        invited.is_ok(),
+        "member invitation with a revision as original must be accepted: {:?}",
+        invited.err()
     );
+    await_consistency_s(15, [&alice, &bob]).await.unwrap();
+    let accepted: bool = conductors[1]
+        .call(&bob.zome("administration"), "accept_invitation", invited.unwrap())
+        .await;
+    assert!(accepted, "Bob accepts the membership");
     await_consistency_s(15, [&alice, &bob]).await.unwrap();
 
     let members: Vec<Link> = conductors[1]

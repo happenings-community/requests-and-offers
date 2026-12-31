@@ -19,11 +19,11 @@ Each organization can designate a single **contact person** — a coordinator wh
 // In dnas/requests_and_offers/zomes/integrity/users_organizations/src/lib.rs
 pub enum LinkTypes {
     // ... existing link types ...
-    OrganizationContacts,  // Organization → User (tag = role string)
+    OrganizationContacts,  // Organization → User (tag = writer's grant, then role string)
 }
 ```
 
-The `OrganizationContacts` link connects an organization's `ActionHash` to a user's `ActionHash`, with the role/title encoded as the link tag bytes.
+The `OrganizationContacts` link connects an organization's `ActionHash` to a user's `ActionHash`. Its tag is the 39-byte ManageOrganisation grant its writer holds for the organisation (a coordinator's or an administrator's), then the role/title as text. Validation checks the grant; readers take the role from the bytes after it.
 
 ### New Types
 
@@ -89,7 +89,7 @@ Sets the contact person for an organization.
 
 **Behavior**:
 - Removes any existing contact link (single contact enforcement)
-- Creates a new `OrganizationContacts` link with the role as the tag
+- Creates a new `OrganizationContacts` link whose tag is the caller's ManageOrganisation grant, then the role
 
 #### `remove_organization_contact`
 
@@ -121,7 +121,7 @@ Contact links are automatically cleaned up in these existing functions:
 
 - **`leave_organization`**: If the leaving member is the contact, their contact link is removed
 - **`remove_organization_member`**: If the removed member is the contact, their contact link is removed
-- **`delete_organization`**: All contact links are deleted as part of organization cleanup
+- **`delete_organization`**: Withdraws only a proposal, which has no contact; an approved organisation is never deleted
 
 ## Frontend Service
 

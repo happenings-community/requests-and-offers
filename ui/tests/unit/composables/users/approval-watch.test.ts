@@ -28,6 +28,19 @@ vi.mock('$lib/stores/administration.store.svelte', () => ({
   default: { getLatestStatusForEntity: () => 'status' }
 }));
 
+// The administration zome's signals: the handler the watch registers, to call by hand.
+const signals = vi.hoisted(() => ({ handler: null as null | ((payload: unknown) => void) }));
+vi.mock('$lib/services/HolochainClientService.svelte', () => ({
+  default: {
+    onZomeSignal: (_zome: string, handler: (payload: unknown) => void) => {
+      signals.handler = handler;
+      return () => {
+        signals.handler = null;
+      };
+    }
+  }
+}));
+
 // The store methods return effects; here they are tokens resolved by this stub.
 vi.mock('$lib/utils/effect', () => ({
   runEffect: async (token: string) => {
@@ -38,6 +51,7 @@ vi.mock('$lib/utils/effect', () => ({
 }));
 
 import {
+  APPROVAL_POLL_MS,
   approvalChange,
   newInformationRequest,
   useApprovalWatch
@@ -136,10 +150,33 @@ describe('useApprovalWatch', () => {
       watch.start();
       expect(watch.watching).toBe(true);
       state.latest = { status_type: 'accepted' };
-      await vi.advanceTimersByTimeAsync(15_000);
+      await vi.advanceTimersByTimeAsync(APPROVAL_POLL_MS);
       expect(onAccepted).toHaveBeenCalledTimes(1);
       expect(watch.watching).toBe(false);
       expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('checks at once when the deciding node signals a status change', async () => {
+    vi.useFakeTimers();
+    try {
+      const onAccepted = vi.fn();
+      const watch = useApprovalWatch({ onAccepted });
+      state.latest = { status_type: 'pending' };
+      watch.start();
+      await vi.advanceTimersByTimeAsync(0);
+      state.latest = { status_type: 'accepted' };
+      // Another kind of signal does nothing; the status signal checks straight away,
+      // long before the fallback poll.
+      signals.handler?.({ type: 'EntryCreated' });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(onAccepted).not.toHaveBeenCalled();
+      signals.handler?.({ type: 'StatusChanged', hash: [], from: [] });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(onAccepted).toHaveBeenCalledTimes(1);
+      expect(signals.handler).toBeNull();
     } finally {
       vi.useRealTimers();
     }
@@ -197,7 +234,7 @@ describe('useApprovalWatch', () => {
       state.currentUser = null;
       const watch = useApprovalWatch({ onAccepted: vi.fn() });
       const stop = watch.start();
-      await vi.advanceTimersByTimeAsync(15_000);
+      await vi.advanceTimersByTimeAsync(APPROVAL_POLL_MS);
       expect(watch.watching).toBe(true);
       // A second start must not add a second timer.
       watch.start();
@@ -243,7 +280,7 @@ describe('useApprovalWatch information requests (#331)', () => {
       state.latest = { status_type: 'pending', reason: 'Please add a bio' };
       watch.start();
       await vi.advanceTimersByTimeAsync(0);
-      await vi.advanceTimersByTimeAsync(15_000);
+      await vi.advanceTimersByTimeAsync(APPROVAL_POLL_MS);
       expect(onInformationRequested).toHaveBeenCalledTimes(1);
       expect(onInformationRequested).toHaveBeenCalledWith('Please add a bio');
       expect(state.refreshed).toBeGreaterThanOrEqual(1);

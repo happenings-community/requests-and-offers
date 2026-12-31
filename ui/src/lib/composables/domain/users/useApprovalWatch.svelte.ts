@@ -2,20 +2,32 @@ import administrationStore from '$lib/stores/administration.store.svelte';
 import usersStore from '$lib/stores/users.store.svelte';
 import { AdministrationEntity } from '$lib/types/holochain';
 import { runEffect } from '$lib/utils/effect';
+import holochainClientService from '$lib/services/HolochainClientService.svelte';
 
 /**
  * Watches a pending member's own status so an administrator's decision shows
  * without a reload (#329).
  *
- * The member's status is otherwise read only at start-up and on a few pages,
- * and the administration zome's signals reach only the admin who acted. So
- * while the member is pending, the status is re-read on a short poll and when
- * the window regains focus. Nothing runs for anyone who is not pending. A
- * remote signal can replace the poll later (#12, #51); the poll stays as the
- * fallback for a member who was offline when the admin acted.
+ * The member's status is otherwise read only at start-up and on a few pages. So
+ * while the member is pending, it is re-read when the administrator's or steward's
+ * node signals that it changed (`update_entity_status` sends a `StatusChanged`
+ * remote signal to the member's devices), when the window regains focus, and on a
+ * slow poll. The signal is best effort: a device that is offline, or not yet known
+ * to the deciding node (likely for someone who joined minutes ago), is skipped
+ * without an error, so the poll is the fallback that bounds the wait. Nothing runs
+ * for anyone who is not pending.
  */
 
-export const APPROVAL_POLL_MS = 15_000;
+export const APPROVAL_POLL_MS = 120_000;
+
+/** Whether a signal from the administration zome says the member's status changed. */
+export function isStatusChanged(payload: unknown): boolean {
+  return (
+    typeof payload === 'object' &&
+    payload !== null &&
+    (payload as { type?: unknown }).type === 'StatusChanged'
+  );
+}
 
 export type ApprovalChange = 'accepted' | 'left-pending' | null;
 
@@ -157,9 +169,14 @@ export function useApprovalWatch({ onAccepted, onInformationRequested }: UseAppr
     const interval = setInterval(check, APPROVAL_POLL_MS);
     const onFocus = () => check();
     window.addEventListener('focus', onFocus);
+    // The hash is the sender's claim; the member's own read of their status decides.
+    const unsubscribe = holochainClientService.onZomeSignal('administration', (payload) => {
+      if (isStatusChanged(payload)) check();
+    });
     stopWatching = () => {
       clearInterval(interval);
       window.removeEventListener('focus', onFocus);
+      unsubscribe();
     };
     check();
     return stop;

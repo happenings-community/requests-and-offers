@@ -290,21 +290,22 @@ pub enum LinkTypes {
     MemberToOrganization,         // UserProfile -> Organization
     TypeToOrganization,           // Path("type.{org_type}") -> Organization
     LocationToOrganization,       // Path("location.{location}") -> Organization
-    OrganizationContacts,         // Organization -> UserProfile (tag = role string)
+    OrganizationContacts,         // Organization -> UserProfile (tag = writer's grant, then role string)
 }
 ```
 
 ### Organization Contact Person
 
-The `OrganizationContacts` link type designates a single coordinator as the public-facing contact person for an organization. The role/title is stored in the link tag.
+The `OrganizationContacts` link type designates a single coordinator as the public-facing contact person for an organization. The link tag carries the writer's ManageOrganisation grant (39 bytes), then the role/title as text.
 
 ```rust
-// Set contact person with role encoded in tag
+// Set contact person: the caller's ManageOrganisation grant, then the role
+let grant = require_on(Ability::ManageOrganisation, &organization_hash)?;
 create_link(
     organization_hash.clone(),
     user_hash.clone(),
     LinkTypes::OrganizationContacts,
-    role.as_bytes().to_vec(),
+    contact_tag(&grant, &role),
 )?;
 ```
 

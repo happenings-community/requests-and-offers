@@ -1,7 +1,7 @@
 use hdk::prelude::*;
 use utils::{
   external_local_call,
-  grants::{GrantRoleInput, RevokeRolesOfInput},
+  grants::RevokeRolesOfInput,
   EntityActionHash, EntityAgent, OriginalActionHash, UpdateServiceTypeLinksInput,
 };
 
@@ -97,13 +97,48 @@ pub fn update_service_type_links(input: UpdateServiceTypeLinksInput) -> ExternRe
   external_local_call("update_service_type_links", "service_types", input)
 }
 
-/// Gives an agent a role, resting on the caller's own grant (the administration zome
-/// settles the authority). Returns the grant's hash.
-pub fn grant_role(input: GrantRoleInput) -> ExternResult<ActionHash> {
-  external_local_call("grant_role", "administration", input)
-}
 
 /// Withdraws every live grant of one role an agent holds in a scope.
 pub fn revoke_roles_of(input: RevokeRolesOfInput) -> ExternResult<usize> {
   external_local_call("revoke_roles_of", "administration", input)
+}
+
+/// What an invitation offers, and the calls that make and accept one, in
+/// `administration`.
+pub use utils::grants::Offer;
+
+#[derive(Serialize, Deserialize, Debug, Clone)]
+pub struct InviteInput {
+  pub invitee: ActionHash,
+  pub offer: Offer,
+}
+
+/// Offers a role or a membership, on the caller's grant (ruling 46).
+pub fn invite(input: InviteInput) -> ExternResult<ActionHash> {
+  external_local_call("invite", "administration", input)
+}
+
+/// What `administration`'s `accept_invitation` passes to `accept_membership`
+/// and `link_accepted_coordinator`.
+#[derive(Serialize, Deserialize, Debug, Clone)]
+pub struct AcceptedInput {
+  pub invitation: ActionHash,
+  pub organization: ActionHash,
+  pub device: ActionHash,
+  pub grant: Option<ActionHash>,
+}
+
+/// The caller's User record and the `UserAgents` link that proves this device is
+/// theirs.
+#[derive(Serialize, Deserialize, Debug, Clone)]
+pub struct MyDevice {
+  pub user: ActionHash,
+  pub device: ActionHash,
+}
+
+/// Input to `administration`'s `invitation_was_open`.
+#[derive(Serialize, Deserialize, Debug, Clone)]
+pub struct InvitationOpenInput {
+  pub invitation: ActionHash,
+  pub at: Timestamp,
 }

@@ -1,6 +1,6 @@
 use hdk::prelude::*;
 use mediums_of_exchange_integrity::{EntryTypes, LinkTypes, MediumOfExchange, MediumOfExchangeStatus};
-use utils::errors::{AdministrationError, CommonError};
+use utils::errors::{AdministrationError, CatalogueError, CommonError};
 use utils::grants::{can_i, grant_tag, require_grant, Ability};
 use utils::links::CatalogueState;
 use utils::{
@@ -637,63 +637,14 @@ fn link_medium_of_exchange(input: MediumOfExchangeLinkInput, check_approval: boo
   Ok(())
 }
 
-/// Remove bidirectional links between a medium of exchange and a request or offer
+/// Refused: the links between a medium of exchange and a listing are never removed
+/// (#234). A listing's mediums never change, its entry names them, a removal leaves
+/// the links (readers leave a removed listing out, ruling 51), and a retired medium
+/// stays named by its listings. The call stays so a client that makes it is told why.
 #[hdk_extern]
 pub fn unlink_from_medium_of_exchange(input: MediumOfExchangeLinkInput) -> ExternResult<()> {
-  // Canonicalise at receipt: links must anchor at the chain root regardless
-  // of which revision hash the caller holds.
-  let mut input = input;
-  input.medium_of_exchange_hash =
-    OriginalActionHash(resolve_chain_root(input.medium_of_exchange_hash.0.clone()));
-  let (medium_to_entity_link_type, entity_to_medium_link_type) = match input.entity.as_str() {
-    "request" => (
-      LinkTypes::MediumOfExchangeToRequest,
-      LinkTypes::RequestToMediumOfExchange,
-    ),
-    "offer" => (
-      LinkTypes::MediumOfExchangeToOffer,
-      LinkTypes::OfferToMediumOfExchange,
-    ),
-    _ => return Err(CommonError::InvalidData("Must be request or offer".to_string()).into()),
-  };
-
-  // Find and delete MediumOfExchange -> Request/Offer links
-  let link_type_filter = medium_to_entity_link_type
-    .try_into_filter()
-    .map_err(|e| wasm_error!(WasmErrorInner::Guest(e.to_string())))?;
-  let medium_to_entity_links = get_links(
-    LinkQuery::new(input.medium_of_exchange_hash.clone(), link_type_filter),
-    GetStrategy::Network,
-  )?;
-
-  for link in medium_to_entity_links {
-    if let Some(target_hash) = link.target.clone().into_action_hash() {
-      if target_hash == input.action_hash.0 {
-        delete_link(link.create_link_hash, GetOptions::default())?;
-        break;
-      }
-    }
-  }
-
-  // Find and delete Request/Offer -> MediumOfExchange links
-  let link_type_filter = entity_to_medium_link_type
-    .try_into_filter()
-    .map_err(|e| wasm_error!(WasmErrorInner::Guest(e.to_string())))?;
-  let entity_to_medium_links = get_links(
-    LinkQuery::new(input.action_hash.clone(), link_type_filter),
-    GetStrategy::Network,
-  )?;
-
-  for link in entity_to_medium_links {
-    if let Some(target_hash) = link.target.clone().into_action_hash() {
-      if target_hash == input.medium_of_exchange_hash.0 {
-        delete_link(link.create_link_hash, GetOptions::default())?;
-        break;
-      }
-    }
-  }
-
-  Ok(())
+  let _ = input;
+  Err(CatalogueError::ListingLinksStay.into())
 }
 
 /// Update medium of exchange links for a request or offer
@@ -807,24 +758,14 @@ pub fn get_medium_of_exchange_status(medium_of_exchange_hash: ActionHash) -> Ext
   Ok(current_state(&resolve_chain_root(medium_of_exchange_hash))?.as_str().to_string())
 }
 
-/// Delete all medium of exchange links for a request or offer (used when deleting the entity)
+/// Refused, as [`unlink_from_medium_of_exchange`] is: listings are removed, never
+/// deleted (ruling 51), and their links stay (#234).
 #[hdk_extern]
 pub fn delete_all_medium_of_exchange_links_for_entity(
   input: GetMediumOfExchangeForEntityInput,
 ) -> ExternResult<()> {
-  let original_action_hash = input.original_action_hash.clone();
-  let entity = input.entity.clone();
-  let medium_of_exchange_hashes = get_mediums_of_exchange_for_entity(input)?;
-
-  for medium_of_exchange_hash in medium_of_exchange_hashes {
-    unlink_from_medium_of_exchange(MediumOfExchangeLinkInput {
-      medium_of_exchange_hash: OriginalActionHash(medium_of_exchange_hash),
-      action_hash: original_action_hash.clone(),
-      entity: entity.clone(),
-    })?;
-  }
-
-  Ok(())
+  let _ = input;
+  Err(CatalogueError::ListingLinksStay.into())
 }
 
 /// Check if a medium of exchange is approved (for internal use)

@@ -191,6 +191,20 @@ pub enum ServiceTypeError {
   AlreadyApproved,
 }
 
+/// Errors the service types and mediums of exchange coordinators return for the
+/// links between the catalogue and the listings that name it.
+#[derive(Debug, Error)]
+pub enum CatalogueError {
+  #[error("A listing's service type and mediums of exchange never change, so their links are never removed: remove or archive the listing instead")]
+  ListingLinksStay,
+}
+
+impl From<CatalogueError> for WasmError {
+  fn from(err: CatalogueError) -> Self {
+    wasm_error!(WasmErrorInner::Guest(err.to_string()))
+  }
+}
+
 /// Errors the exchanges coordinator returns to a caller, for the terms a proposal was
 /// made against (#687 review, points 3 and 4). The texts are what a member sees.
 #[derive(Debug, Error)]
@@ -1572,6 +1586,7 @@ mod validation_reason_tests {
       "listing must be referenced by its Create",
     );
     reads(E::NoEntry("agreement".into()), "agreement has no entry");
+    reads(CatalogueError::ListingLinksStay, "A listing's service type and mediums of exchange never change, so their links are never removed: remove or archive the listing instead");
     reads(ExchangeError::MediumRenamed, "This medium of exchange has been renamed since the page loaded: reload and propose again");
     reads(ExchangeError::ReturnOfferChanged, "The offer you named as the return has changed since the page loaded: reload and propose again");
     reads(ExchangeError::ListingRevised, "The listing has changed since this proposal was made: both of you need to agree its new terms, so propose again");

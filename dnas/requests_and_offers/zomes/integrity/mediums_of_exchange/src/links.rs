@@ -55,35 +55,37 @@ fn spec(link_type: &LinkTypes) -> Spec {
     },
     // A listing's links to its medium of exchange. Written by the listing's author, and
     // by an administrator editing someone else's listing, so the writer stays
-    // open; tombstoned on edit and rejection the same way. A removal leaves them:
-    // readers leave a removed listing out (ruling 51).
+    // open. Never tombstoned (#234): a listing's mediums never change and its
+    // entry names them, a removal leaves them (readers leave a removed listing
+    // out, ruling 51), and a retired medium stays named by the listings that
+    // name it.
     LinkTypes::MediumOfExchangeToRequest => Spec {
       name: "MediumOfExchangeToRequest",
       base: End::Record(&[MEDIUM_OF_EXCHANGE]),
       target: End::Record(&[REQUEST]),
       writer: Writer::Open,
-      tombstone: Tombstone::Open,
+      tombstone: Tombstone::Never,
     },
     LinkTypes::RequestToMediumOfExchange => Spec {
       name: "RequestToMediumOfExchange",
       base: End::Record(&[REQUEST]),
       target: End::Record(&[MEDIUM_OF_EXCHANGE]),
       writer: Writer::Open,
-      tombstone: Tombstone::Open,
+      tombstone: Tombstone::Never,
     },
     LinkTypes::MediumOfExchangeToOffer => Spec {
       name: "MediumOfExchangeToOffer",
       base: End::Record(&[MEDIUM_OF_EXCHANGE]),
       target: End::Record(&[OFFER]),
       writer: Writer::Open,
-      tombstone: Tombstone::Open,
+      tombstone: Tombstone::Never,
     },
     LinkTypes::OfferToMediumOfExchange => Spec {
       name: "OfferToMediumOfExchange",
       base: End::Record(&[OFFER]),
       target: End::Record(&[MEDIUM_OF_EXCHANGE]),
       writer: Writer::Open,
-      tombstone: Tombstone::Open,
+      tombstone: Tombstone::Never,
     },
   }
 }

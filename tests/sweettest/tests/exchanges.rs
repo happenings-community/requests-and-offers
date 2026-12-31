@@ -1446,6 +1446,8 @@ async fn a_retitled_return_offer_is_named_by_its_new_title() {
     let t = three_members(true).await;
     let (alice_c, bob_c) = (&t.conductors[0], &t.conductors[1]);
     let service_exchange = a_medium(alice_c, &t.alice, "EXCHANGE_SERVICES", "Service Exchange").await;
+    // Bob's conductor must see the medium, and its approval, before his offer names it.
+    t.sync().await;
     let offer: Record = bob_c
         .call(&t.bob.zome("offers"), "create_offer", sample_offer("Dog walking", t.service_type.clone(), service_exchange.clone()))
         .await;

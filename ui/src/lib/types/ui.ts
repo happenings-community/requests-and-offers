@@ -149,6 +149,11 @@ export type UIExchange = Timed & {
   cancellation?: import('$lib/types/holochain').CancellationInDHT & Timed;
   /** The counter-proposal that answers this one: the next round (#333). */
   countered_by?: ActionHash;
+  /**
+   * An open proposal whose listing, or service return's offer, changed after it was made:
+   * it can be declined, not accepted or countered, as the terms need agreeing again.
+   */
+  revised?: boolean;
 };
 
 // ============================================================================

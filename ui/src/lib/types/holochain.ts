@@ -238,6 +238,12 @@ export type AgreementInDHT = {
   medium_hash: ActionHash;
   /** Under Service Exchange, the giver's offer the return is; otherwise null. */
   reciprocal_offer: ActionHash | null;
+  /** The medium revision `medium` is read from; null for the original. */
+  medium_revision?: ActionHash | null;
+  /** The revision of the return's offer its title is read from; null for the original. */
+  reciprocal_offer_revision?: ActionHash | null;
+  /** The listing revision the agreement was made against; null for the original. */
+  listing_revision?: ActionHash | null;
   terms: string;
   delivery_timeframe: Timeframe;
   /** Set on a counter-proposal: the proposal it answers and the decline that closed it (#333). */
@@ -312,6 +318,8 @@ export type ExchangeReadModel = {
   status: ExchangeStatus;
   /** The counter-proposal that answers this one, if any (#333). */
   countered_by: ActionHash | null;
+  /** An open proposal whose listing or return offer changed since it was made. */
+  revised?: boolean;
 };
 
 /** The payload of `counter_agreement`: the proposal and the three things a counter may change. */

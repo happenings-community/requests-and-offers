@@ -82,7 +82,8 @@ const toUIExchange = (model: ExchangeReadModel): UIExchange => ({
   provider_review: entryWithTime<ReviewInDHT>(model.provider_review),
   receiver_review: entryWithTime<ReviewInDHT>(model.receiver_review),
   cancellation: entryWithTime<CancellationInDHT>(model.cancellation),
-  countered_by: model.countered_by ?? undefined
+  countered_by: model.countered_by ?? undefined,
+  revised: model.revised ?? false
 });
 
 // ============================================================================

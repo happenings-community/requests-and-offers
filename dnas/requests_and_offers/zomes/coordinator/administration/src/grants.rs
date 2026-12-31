@@ -117,7 +117,7 @@ fn grants_of(agent: &AgentPubKey, missing: Missing) -> ExternResult<Vec<(ActionH
   // a revocation of the inviter's grant.
   let mut live = Vec::with_capacity(walked.len());
   for (hash, grant) in walked {
-    if crate::invitations::accepted_in_time(&hash, &grant)? {
+    if crate::invitations::accepted_in_time(&hash, &grant, None)? {
       live.push((hash, grant));
     }
   }
@@ -196,7 +196,7 @@ pub fn live_administrators() -> ExternResult<HashSet<AgentPubKey>> {
     // counts them.
     // And only while they are accepted (ruling 59): a suspended administrator is
     // not addressed, not counted by the last-administrator guard, and acts on nothing.
-    if !is_revoked(&hash)? && crate::invitations::accepted_in_time(&hash, &grant)? && holder_accepted(&grant.holder)? {
+    if !is_revoked(&hash)? && crate::invitations::accepted_in_time(&hash, &grant, None)? && holder_accepted(&grant.holder)? {
       holders.insert(grant.holder);
     }
   }
@@ -333,20 +333,19 @@ pub fn entity_accepted(entity: &str, hash: &ActionHash) -> ExternResult<bool> {
 }
 
 /// Whether an entity's status in effect at `at` was accepted: the newest revision of
-/// its status chain written at or before `at`. A temporary suspension that had ended
+/// its status chain written at or before `at` that counts (`status_record_at`). A
+/// temporary suspension that had ended
 /// by `at` counts as accepted.
 pub fn entity_accepted_at(entity: &str, hash: &ActionHash, at: Timestamp) -> ExternResult<bool> {
-  let Some(root) = crate::status::status_chain_root(&EntityActionHash {
-    entity: entity.to_string(),
-    entity_original_action_hash: OriginalActionHash(hash.clone()),
-  })?
+  let Some(root) = crate::status::status_chain_root(
+    &EntityActionHash { entity: entity.to_string(), entity_original_action_hash: OriginalActionHash(hash.clone()) },
+    Some(at),
+  )?
   else {
     return Ok(false);
   };
-  let in_effect = crate::status::get_all_revisions_for_status(root)?
-    .into_iter()
-    .filter(|record| record.action().timestamp() <= at)
-    .max_by_key(|record| record.action().timestamp());
+  // The revision in effect then: the newest written by `at` that counts (ruling 61).
+  let in_effect = crate::status::status_record_at(root, Some(at))?;
   let Some(status) = in_effect.and_then(|r| r.entry().to_app_option::<status::Status>().ok().flatten()) else {
     return Ok(false);
   };
@@ -355,6 +354,37 @@ pub fn entity_accepted_at(entity: &str, hash: &ActionHash, at: Timestamp) -> Ext
     "suspended temporarily" => status.suspended_until.is_some_and(|until| until <= at),
     _ => false,
   })
+}
+
+/// Whether a status revision is the network's first administrator accepting their own
+/// profile: on a root grant (`Authority::Progenitor`) they hold, not revoked by `at`,
+/// to accepted, for the profile their key belongs to. The caller asks only of a chain's
+/// first decision; a root grant's holder needs no standing before it (they are the
+/// root of trust), and any later decision of theirs is judged as everyone's is.
+pub(crate) fn seats_itself(grant: &ActionHash, author: &AgentPubKey, status: &status::Status, at: Timestamp) -> ExternResult<bool> {
+  if status.status_type != "accepted" {
+    return Ok(false);
+  }
+  let Some(held) = fetch_grant(grant)? else {
+    return Ok(false);
+  };
+  if &held.holder != author || !matches!(held.authority, Authority::Progenitor { .. }) {
+    return Ok(false);
+  }
+  let mut links = crate::external_calls::get_agent_user(author.clone())?;
+  links.sort_by_key(|link| link.timestamp);
+  let own = links.first().and_then(|link| link.target.clone().into_action_hash());
+  if own.is_none() || status.entity != own {
+    return Ok(false);
+  }
+  let revocations = get_links(
+    LinkQuery::new(
+      grant.clone(),
+      LinkTypes::GrantRevocations.try_into_filter().map_err(|e| CommonError::LinkError(e.to_string()))?,
+    ),
+    GetStrategy::Network,
+  )?;
+  Ok(!revocations.iter().any(|link| link.timestamp <= at))
 }
 
 /// As [`holder_accepted`], as things stood at `at`.

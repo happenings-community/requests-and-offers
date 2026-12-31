@@ -1522,3 +1522,136 @@ async fn a_retitled_return_offer_is_named_by_its_new_title() {
         .call(&t.bob.zome("exchanges"), "respond_to_agreement", json!({ "agreement": after.action_address(), "accepted": true, "note": "" }))
         .await;
 }
+
+// ---------------------------------------------------------------------------
+// A retired service type or medium (#687 review, point 2)
+// ---------------------------------------------------------------------------
+
+/// A retired item and the active listings that still name it.
+#[derive(Debug, Serialize, Deserialize)]
+struct RetiredView {
+    item: ActionHash,
+    retired_at: Timestamp,
+    offers: Vec<ActionHash>,
+    requests: Vec<ActionHash>,
+}
+
+fn edit_of(listing: &ActionHash, kind: &str, title: &str, service_type: &ActionHash, medium: &ActionHash) -> Value {
+    let (field, entry) = if kind == "offer" {
+        ("updated_offer", serde_json::to_value(sample_offer(title, service_type.clone(), medium.clone()).offer).unwrap())
+    } else {
+        ("updated_request", serde_json::to_value(sample_request(title, service_type.clone(), medium.clone()).request).unwrap())
+    };
+    json!({
+        "original_action_hash": listing,
+        "previous_action_hash": listing,
+        field: entry,
+        "service_type_hash": service_type,
+        "medium_of_exchange_hashes": [medium],
+    })
+}
+
+/// **A retired service type or medium takes no new proposals, its listings can still be
+/// edited, and administrators get a list of them** (Sam, 31 December).
+///
+/// Alice retires Time bank hours, which her request names: a new proposal in it is
+/// refused, she can still edit the request, and it is listed under the retired medium;
+/// once archived it is not. She then retires Gardening, which her offer names: Bob
+/// cannot counter the proposal he was sent, a new proposal is refused, the offer can
+/// still be edited, and it is listed under the retired service type.
+///
+/// **To make it go red:** drop `refuse_if_retired` from `create_agreement` or
+/// `counter_agreement`; check approval again for an item the listing already names in
+/// `update_service_type_links` or `update_medium_of_exchange_links` (the edits fail, as
+/// in Sacha's review); or leave a listing out of the retired lists.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_retired_service_type_or_medium_takes_no_new_proposals() {
+    let t = three_members(true).await;
+    let (alice_c, bob_c) = (&t.conductors[0], &t.conductors[1]);
+
+    // The medium first, while Gardening is approved.
+    let request: Record = alice_c
+        .call(&t.alice.zome("requests"), "create_request", sample_request("Garden help", t.service_type.clone(), t.currency.clone()))
+        .await;
+    let request = request.action_address().clone();
+    t.sync().await;
+    let interest: Record = bob_c
+        .call(&t.bob.zome("exchanges"), "create_interest", json!({ "listing": request, "listing_type": "Request" }))
+        .await;
+    let interest = interest.action_address().clone();
+    t.sync().await;
+    let _: () = alice_c.call(&t.alice.zome("mediums_of_exchange"), "delete_medium_of_exchange", t.currency.clone()).await;
+    t.sync().await;
+
+    let in_retired = failure(
+        alice_c
+            .call_fallible::<_, Record>(&t.alice.zome("exchanges"), "create_agreement", currency_agreement(&request, "Request", &interest, &t.currency))
+            .await,
+    );
+    assert!(in_retired.contains("This medium of exchange has been retired"), "a proposal in a retired medium: {in_retired}");
+    let _: Record = alice_c
+        .call(&t.alice.zome("requests"), "update_request", edit_of(&request, "request", "Garden help, edited", &t.service_type, &t.currency))
+        .await;
+    t.sync().await;
+    let by_medium: Vec<RetiredView> = bob_c
+        .call(&t.bob.zome("mediums_of_exchange"), "get_listings_naming_retired_mediums_of_exchange", ())
+        .await;
+    let entry = by_medium.iter().find(|r| r.item == t.currency).expect("Time bank hours is listed as retired");
+    assert_eq!(entry.requests, vec![request.clone()], "with the request that names it, by its original");
+    let _: bool = alice_c.call(&t.alice.zome("requests"), "archive_request", request.clone()).await;
+    t.sync().await;
+    let by_medium: Vec<RetiredView> = bob_c
+        .call(&t.bob.zome("mediums_of_exchange"), "get_listings_naming_retired_mediums_of_exchange", ())
+        .await;
+    assert!(by_medium.iter().all(|r| r.item != t.currency), "an archived listing leaves the list");
+
+    // Then the service type.
+    let offer: Record = alice_c
+        .call(&t.alice.zome("offers"), "create_offer", sample_offer("Web design review", t.service_type.clone(), t.medium.clone()))
+        .await;
+    let offer = offer.action_address().clone();
+    t.sync().await;
+    let interest: Record = bob_c
+        .call(&t.bob.zome("exchanges"), "create_interest", json!({ "listing": offer, "listing_type": "Offer" }))
+        .await;
+    let interest = interest.action_address().clone();
+    t.sync().await;
+    let proposal: Record = alice_c
+        .call(&t.alice.zome("exchanges"), "create_agreement", agreement_input(&offer, &interest, &t.medium))
+        .await;
+    t.sync().await;
+    let _: ActionHash = alice_c.call(&t.alice.zome("service_types"), "delete_service_type", t.service_type.clone()).await;
+    t.sync().await;
+
+    let countered = failure(
+        bob_c
+            .call_fallible::<_, Record>(
+                &t.bob.zome("exchanges"),
+                "counter_agreement",
+                json!({
+                    "agreement": proposal.action_address(),
+                    "primary_quantity": null,
+                    "reciprocal_quantity": null,
+                    "delivery_timeframe": { "Preset": "Flexible" }
+                }),
+            )
+            .await,
+    );
+    assert!(countered.contains("service type has been retired"), "a counter on a retired service type: {countered}");
+    let fresh = failure(
+        alice_c
+            .call_fallible::<_, Record>(&t.alice.zome("exchanges"), "create_agreement", agreement_input(&offer, &interest, &t.medium))
+            .await,
+    );
+    assert!(fresh.contains("service type has been retired"), "a new proposal on a retired service type: {fresh}");
+    let _: Record = alice_c
+        .call(&t.alice.zome("offers"), "update_offer", edit_of(&offer, "offer", "Web design review, edited", &t.service_type, &t.medium))
+        .await;
+    t.sync().await;
+    let by_type: Vec<RetiredView> = bob_c
+        .call(&t.bob.zome("service_types"), "get_listings_naming_retired_service_types", ())
+        .await;
+    let entry = by_type.iter().find(|r| r.item == t.service_type).expect("Gardening is listed as retired");
+    assert_eq!(entry.offers, vec![offer.clone()], "with the active offer that names it");
+    assert!(entry.requests.is_empty(), "and not the archived request");
+}

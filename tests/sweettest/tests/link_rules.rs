@@ -1019,3 +1019,127 @@ async fn a_catalogue_item_changes_only_by_a_revision_that_counts() {
     let latest: ServiceType = latest.expect("the service type reads").entry().to_app_option().unwrap().expect("an entry");
     assert_eq!(latest.name, "Plumbing", "a revision written on a revoked grant is not read");
 }
+
+/// An organisation's index links stay, and readers leave out what has ended.
+///
+/// Alice's organisation is accepted, and Bob and Mallory join it. Mallory, with a
+/// modified client, tries to tombstone Bob's `UserOrganizations` pointer, the
+/// organisation's `AllOrganizations` entry and its `OrganizationStatus` link: each is
+/// refused, as nothing tombstones them (#234). Then, through the app, Bob leaves and
+/// Alice removes Mallory: their pointers stay, and neither lists the organisation any
+/// more; Alice still does. Bob then proposes an organisation of his own: he lists it
+/// while it is pending, and once he withdraws it, neither his list nor the
+/// administrators' list of all organisations shows it, though its index link stays.
+///
+/// Mallory with a modified client; the leaving, removal and withdrawal through the app.
+///
+/// **To make it go red:**
+/// - give `UserOrganizations`, `AllOrganizations` or `OrganizationStatus` back
+///   `Tombstone::Open` in `users_organizations_integrity`'s `links.rs`: that tombstone
+///   is written;
+/// - have `get_user_organizations_links` keep every pointer as a membership: Bob still
+///   lists the organisation he left;
+/// - drop `is_withdrawn` from `get_user_organizations_links`: Bob still lists his
+///   withdrawn proposal;
+/// - drop the `is_withdrawn` check from `get_all_organizations_links`: the
+///   administrators still list it.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_organisations_links_stay_and_readers_leave_out_what_ended() {
+    const USER_ORGANIZATIONS: u8 = 5;
+    const ALL_ORGANIZATIONS: u8 = 7;
+    const ORGANIZATION_STATUS: u8 = 10;
+    let (conductors, cells, mallory) = setup_agents_and_a_forger(2, true).await;
+    let (alice, bob) = (&cells[0], &cells[1]);
+    let everyone = [alice, bob, &mallory];
+    let users = everyone_accepted(&conductors, &everyone).await;
+    let uo = zome_index(&conductors[2], &mallory, "users_organizations_integrity").await;
+
+    let org: Record = conductors[0]
+        .call(&alice.zome("users_organizations"), "create_organization", sample_organization("Pointers Org"))
+        .await;
+    let org = org.signed_action.hashed.hash.clone();
+    await_consistency_s(15, everyone).await.unwrap();
+    accept_entity(&conductors[0], alice, ENTITY_ORGANIZATIONS, org.clone()).await;
+    await_consistency_s(15, everyone).await.unwrap();
+    for (i, cell, user) in [(1usize, bob, &users[1]), (2, &mallory, &users[2])] {
+        invite_and_accept(
+            (&conductors[0], alice),
+            "users_organizations",
+            "invite_member_to_organization",
+            serde_json::json!({ "organization_original_action_hash": org, "user_original_action_hash": user }),
+            (&conductors[i], cell),
+            &everyone,
+        )
+        .await;
+    }
+    await_consistency_s(15, everyone).await.unwrap();
+
+    // Past the app: none of the three can be tombstoned.
+    let bobs_pointers = links_of(&conductors[2], &mallory, users[1].clone().into(), uo, USER_ORGANIZATIONS).await;
+    let bobs_pointer = bobs_pointers.iter().find(|l| l.target == org.clone().into()).expect("Bob's pointer to the organisation").clone();
+    let gone = forge_delete_link(&conductors[2], &mallory, bobs_pointer.create_link_hash.clone()).await;
+    refused(&gone, "UserOrganizations: this link is never tombstoned", "Bob's pointer tombstoned");
+    let organizations_path = path_hash(&conductors[2], &mallory, "organizations").await;
+    let listed = links_of(&conductors[2], &mallory, organizations_path.clone().into(), uo, ALL_ORGANIZATIONS).await;
+    let entry = listed.iter().find(|l| l.target == org.clone().into()).expect("the organisation is indexed");
+    let gone = forge_delete_link(&conductors[2], &mallory, entry.create_link_hash.clone()).await;
+    refused(&gone, "AllOrganizations: this link is never tombstoned", "the organisation's index entry tombstoned");
+    let status = links_of(&conductors[2], &mallory, org.clone().into(), uo, ORGANIZATION_STATUS).await;
+    let status = status.first().expect("the organisation's status link");
+    let gone = forge_delete_link(&conductors[2], &mallory, status.create_link_hash.clone()).await;
+    refused(&gone, "OrganizationStatus: this link is never tombstoned", "the organisation's status link tombstoned");
+
+    // Through the app: Bob leaves, Alice removes Mallory.
+    let _: bool = conductors[1].call(&bob.zome("users_organizations"), "leave_organization", org.clone()).await;
+    let _: bool = conductors[0]
+        .call(
+            &alice.zome("users_organizations"),
+            "remove_organization_member",
+            serde_json::json!({ "organization_original_action_hash": org, "user_original_action_hash": users[2] }),
+        )
+        .await;
+    await_consistency_s(15, everyone).await.unwrap();
+    let lists = |user: ActionHash| {
+        let conductor = &conductors[0];
+        async move {
+            let links: Vec<Link> = conductor
+                .call(&alice.zome("users_organizations"), "get_user_organizations_links", user)
+                .await;
+            links.into_iter().filter_map(|l| l.target.into_action_hash()).collect::<Vec<_>>()
+        }
+    };
+    assert!(!lists(users[1].clone()).await.contains(&org), "Bob, who left, no longer lists the organisation");
+    assert!(!lists(users[2].clone()).await.contains(&org), "nor does Mallory, who was removed");
+    assert!(lists(users[0].clone()).await.contains(&org), "Alice still does");
+    let kept = links_of(&conductors[2], &mallory, users[1].clone().into(), uo, USER_ORGANIZATIONS).await;
+    assert!(
+        kept.iter().any(|l| l.create_link_hash == bobs_pointer.create_link_hash),
+        "Bob's pointer stays"
+    );
+
+    // Bob's own proposal, listed while pending, gone from every list once withdrawn.
+    let proposal: Record = conductors[1]
+        .call(&bob.zome("users_organizations"), "create_organization", sample_organization("Bob's Proposal"))
+        .await;
+    let proposal = proposal.signed_action.hashed.hash.clone();
+    await_consistency_s(15, everyone).await.unwrap();
+    assert!(lists(users[1].clone()).await.contains(&proposal), "Bob lists his pending proposal");
+    let _: ActionHash = conductors[1]
+        .call(&bob.zome("users_organizations"), "delete_organization", proposal.clone())
+        .await;
+    await_consistency_s(15, everyone).await.unwrap();
+    assert!(!lists(users[1].clone()).await.contains(&proposal), "withdrawn, Bob no longer lists it");
+    let all: Vec<Link> = conductors[0]
+        .call(&alice.zome("users_organizations"), "get_all_organizations_links", ())
+        .await;
+    assert!(
+        !all.iter().any(|l| l.target == proposal.clone().into()),
+        "nor do the administrators"
+    );
+    assert!(all.iter().any(|l| l.target == org.clone().into()), "who still list Alice's organisation");
+    let indexed = links_of(&conductors[2], &mallory, organizations_path.into(), uo, ALL_ORGANIZATIONS).await;
+    assert!(
+        indexed.iter().any(|l| l.target == proposal.clone().into()),
+        "the withdrawn proposal's index link stays"
+    );
+}

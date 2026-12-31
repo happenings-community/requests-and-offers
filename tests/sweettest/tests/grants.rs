@@ -5458,7 +5458,7 @@ async fn a_removed_member_returns_only_by_a_new_invitation() {
     )
     .await;
     assert!(is_member(&conductors[0], alice, &org, &users[1]).await, "Mallory joins");
-    let _: ActionHash = conductors[0]
+    let _: bool = conductors[0]
         .call(&alice.zome("users_organizations"), "remove_organization_member", pair(&org, &users[1]))
         .await;
     await_consistency_s(15, both).await.unwrap();
@@ -5894,7 +5894,7 @@ async fn removing_a_member_ends_every_member_link_they_hold() {
         .call(&alice.zome("users_organizations"), "remove_organization_coordinator", pair(&org, &users[1]))
         .await;
     await_consistency_s(15, both).await.unwrap();
-    let _: ActionHash = conductors[0]
+    let _: bool = conductors[0]
         .call(&alice.zome("users_organizations"), "remove_organization_member", pair(&org, &users[1]))
         .await;
     await_consistency_s(15, both).await.unwrap();
@@ -5978,7 +5978,7 @@ async fn an_invitation_written_before_a_removal_brings_no_one_back() {
         .call(&alice.zome("users_organizations"), "remove_organization_coordinator", pair(&org, &users[1]))
         .await;
     await_consistency_s(15, both).await.unwrap();
-    let _: ActionHash = conductors[0]
+    let _: bool = conductors[0]
         .call(&alice.zome("users_organizations"), "remove_organization_member", pair(&org, &users[1]))
         .await;
     await_consistency_s(15, both).await.unwrap();
@@ -6101,7 +6101,7 @@ async fn a_former_coordinator_does_not_rejoin_on_a_revoked_grant() {
     assert!(grant_over(&conductors[0], alice, &me, "AddMembers", &org).await.is_none(), "no longer a coordinator");
     assert!(is_member(&conductors[0], alice, &org, &users[1]).await, "still a member, from the link written while the grant stood");
 
-    let _: ActionHash = conductors[0]
+    let _: bool = conductors[0]
         .call(&alice.zome("users_organizations"), "remove_organization_member", pair(&org, &users[1]))
         .await;
     await_consistency_s(15, both).await.unwrap();
@@ -6157,7 +6157,7 @@ async fn a_removal_from_membership_spends_a_coordinator_invitation() {
         &both,
     )
     .await;
-    let _: ActionHash = conductors[0]
+    let _: bool = conductors[0]
         .call(&alice.zome("users_organizations"), "remove_organization_member", pair(&org, &users[1]))
         .await;
     await_consistency_s(15, both).await.unwrap();
@@ -6327,7 +6327,7 @@ async fn removals_end_each_link_and_someone_invited_back_counts_again() {
     assert!(!is_coordinator(&conductors[0], alice, &org, &users[1]).await, "a removal ends the coordinator link");
     assert!(is_member(&conductors[0], alice, &org, &users[1]).await, "she is still a member");
 
-    let _: ActionHash = conductors[0]
+    let _: bool = conductors[0]
         .call(&alice.zome("users_organizations"), "remove_organization_member", pair(&org, &users[1]))
         .await;
     await_consistency_s(15, both).await.unwrap();

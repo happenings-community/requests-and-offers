@@ -171,6 +171,8 @@ pub enum StatusError {
   AlreadyClosed,
   #[error("This would leave the network with no administrator")]
   LeavesNoAdministrator,
+  #[error("Only another administrator or steward can accept your profile, or give it a temporary suspension")]
+  OwnProfileRaised,
   #[error("This organisation is not approved yet, so there is nothing to close: withdraw the proposal instead")]
   CloseNotApproved,
   #[error("This organisation is suspended, so it cannot be closed until the suspension is lifted")]
@@ -718,6 +720,9 @@ pub enum StatusValidationError {
 
   #[error("{0} links are never tombstoned: readers decide from the status records")]
   IndexTombstoneRefused(String),
+
+  #[error("A profile is accepted, or given a temporary suspension, only by someone else; the one exception is the network's first administrator, on the root grant")]
+  OwnProfileRaised,
 }
 
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
@@ -1406,6 +1411,14 @@ mod validation_reason_tests {
       "EntityStatus links are never tombstoned: readers decide from the status records",
     );
     reads(StatusValidationError::EntityChanged, "a status keeps the record it belongs to");
+    reads(
+      StatusValidationError::OwnProfileRaised,
+      "A profile is accepted, or given a temporary suspension, only by someone else; the one exception is the network's first administrator, on the root grant",
+    );
+    reads(
+      StatusError::OwnProfileRaised,
+      "Only another administrator or steward can accept your profile, or give it a temporary suspension",
+    );
     reads(
       StatusValidationError::PendingForAnothersEntity,
       "an entity's first status is written by the entity's author",

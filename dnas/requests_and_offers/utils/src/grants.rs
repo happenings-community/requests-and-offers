@@ -51,6 +51,9 @@ pub const USERS_ORGANIZATIONS_INTEGRITY_ZOME: &str = "users_organizations_integr
 /// The index of `UserAgents` in that zome's link types. Pinned by a test there.
 pub const USER_AGENTS_LINK_INDEX: u8 = 3;
 
+/// The index of `User` in that zome's entry types. Pinned by a test there.
+pub const USER_ENTRY_INDEX: u8 = 0;
+
 /// The roles the chain of grants knows so far. Stored on the entry as a string, like
 /// `Status.status_type`, so the schema does not change when a role is added.
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
@@ -368,6 +371,21 @@ fn is_administration_entry(action: &Action, entry_index: u8) -> ExternResult<boo
     return Ok(false);
   };
   Ok(def.zome_index == administration_zome_index()? && def.entry_index == EntryDefIndex(entry_index))
+}
+
+/// Whether an action created a person's User record, in the users and
+/// organisations integrity zome.
+pub fn is_user_record(action: &Action) -> ExternResult<bool> {
+  let Some(EntryType::App(def)) = action.entry_type() else {
+    return Ok(false);
+  };
+  Ok(def.zome_index == zome_index_of(USERS_ORGANIZATIONS_INTEGRITY_ZOME)? && def.entry_index == EntryDefIndex(USER_ENTRY_INDEX))
+}
+
+/// Whether `grant` is a valid root grant, resting on the progenitor
+/// (`Authority::Progenitor`).
+pub fn is_root_grant(grant: &ActionHash) -> ExternResult<bool> {
+  Ok(matches!(load_grant(grant)?, Ok((RoleGrant { authority: Authority::Progenitor { .. }, .. }, _))))
 }
 
 /// A valid `Invitation` and its inviter, or the reason it is not one. As

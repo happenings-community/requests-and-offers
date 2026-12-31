@@ -383,6 +383,17 @@ pub(crate) fn write_status(input: UpdateEntityActionHash, authority: ActionHash)
   new_status.entity = Some(resolved_original_action_hash.0.clone());
   let accepted = new_status.status_type == "accepted";
 
+  // Only someone else raises a profile; the first administrator's seat, on the root
+  // grant, is the one exception (validation's rule 8). Asked before anything is
+  // revoked or written. Every device of the person counts here.
+  if input.entity == "users"
+    && matches!(new_status.status_type.as_str(), "accepted" | "suspended temporarily")
+    && get_user_agents(resolved_original_action_hash.0.clone())?.contains(&agent_info()?.agent_initial_pubkey)
+    && !utils::grants::is_root_grant(&authority)?
+  {
+    return Err(StatusError::OwnProfileRaised.into());
+  }
+
   // A member leaving accepted loses their grants before the status is written: each
   // revocation asks whether the actor counts, and an administrator rejecting or
   // suspending their own profile stops counting once that status is on their chain.

@@ -206,7 +206,7 @@ impl Status {
 
 /// Validates that a `Status` entry conforms to the zome's business rules.
 ///
-/// Enforces seven rules:
+/// Enforces eight rules:
 /// 1. `status_type` must match a known [`StatusType`] discriminant string.
 /// 2. Any `suspended*` status must include a non-`None` `reason`.
 /// 3. `"suspended temporarily"` must have a `suspended_until` timestamp.
@@ -219,6 +219,11 @@ impl Status {
 ///    exception is a coordinator closing their organisation (ruling 60): a move from
 ///    `"accepted"` to `"archived"` on a Dissolve grant for that organisation.
 ///    Reopening it, like every other change, needs ChangeStatus.
+/// 8. Nobody accepts their own profile or gives it a temporary suspension (which
+///    lapses into accepted): only someone else raises a profile. The one exception
+///    is the network's first administrator, accepting themselves on the root grant.
+///    The profile's own author is what validation can see; another device of the
+///    same person is inside the revocation limit (`validation.md`).
 pub fn validate_status(
   status: Status,
   author: &AgentPubKey,
@@ -279,6 +284,19 @@ pub fn validate_status(
 
   if let Err(reason) = check_act(&status.grant, author, &Ability::ChangeStatus, &None)? {
     return invalid(StatusValidationError::ChangeIsRoleAct(reason.to_string()));
+  }
+
+  if matches!(status.status_type.as_str(), "accepted" | "suspended temporarily") {
+    let profile = must_get_valid_record(entity)?;
+    if profile.action().author() == author && utils::grants::is_user_record(profile.action())? {
+      let on_root = match &status.grant {
+        Some(grant) => utils::grants::is_root_grant(grant)?,
+        None => false,
+      };
+      if !on_root {
+        return invalid(StatusValidationError::OwnProfileRaised);
+      }
+    }
   }
 
   Ok(ValidateCallbackResult::Valid)

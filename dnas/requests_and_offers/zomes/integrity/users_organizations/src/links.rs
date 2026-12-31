@@ -171,6 +171,12 @@ mod tests {
     assert_eq!(crate::LinkTypes::UserAgents as u8, utils::grants::USER_AGENTS_LINK_INDEX);
   }
 
+  /// Status validation recognises a person's profile by this index.
+  #[test]
+  fn user_is_at_the_index_status_validation_reads() {
+    assert_eq!(crate::UnitEntryTypes::User as u8, utils::grants::USER_ENTRY_INDEX);
+  }
+
   #[test]
   fn a_contact_tag_carries_a_grant_then_the_role() {
     let grant = ActionHash::from_raw_36(vec![7; 36]);

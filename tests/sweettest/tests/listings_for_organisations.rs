@@ -610,6 +610,7 @@ async fn a_listings_organisation_and_status_are_checked_past_the_coordinator() {
     let mut removed_and_renamed = offer_of(&mine);
     removed_and_renamed.status = "Removed".into();
     removed_and_renamed.title = "Renamed on the way out".into();
+    removed_and_renamed.grant = None; // a creator's change carries no grant, as the app sends it
     let forged = forge_update(&w.conductors[3], &w.mallory, mine.action_address(), removed_and_renamed).await;
     refused(&forged, "changes its status and nothing else", "a removal that also renames the listing");
 }
@@ -688,6 +689,7 @@ async fn an_edit_by_a_suspended_author_is_not_shown() {
 
     let mut edited = offer_of(&mine);
     edited.title = "Edited while suspended".into();
+    edited.grant = None; // a creator's change carries no grant, as the app sends it
     let forged = forge_update(&w.conductors[3], &w.mallory, &root, edited).await.expect("validation sees no status, so her edit is written");
     forge_offer_updates_link(&w, &root, &forged).await.expect("and its update link");
     w.sync().await;
@@ -732,6 +734,7 @@ async fn a_removal_stands_until_a_restore_follows_it() {
     let removal = removal.expect("the removal reads");
     let mut edited = offer_of(&removal);
     edited.title = "Edited while removed".into();
+    edited.grant = None; // not the removal's grant, which is Alice's
     let edited = forge_update(&w.conductors[3], &w.mallory, removal.action_address(), edited).await;
     refused(&edited, "takes no change but a restore to active", "an edit of a removed listing past the coordinator");
 

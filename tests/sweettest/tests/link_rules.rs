@@ -110,6 +110,62 @@ async fn forge_link(
     )
 }
 
+async fn forge_delete_link(
+    conductor: &SweetConductor,
+    mallory: &SweetCell,
+    create_link_hash: ActionHash,
+) -> Result<ActionHash, String> {
+    reason(
+        conductor
+            .call_fallible::<_, ActionHash>(&mallory.zome("forge"), "forge_delete_link", create_link_hash)
+            .await,
+    )
+}
+
+/// The links of one type from a base, read through the forge.
+async fn links_of(
+    conductor: &SweetConductor,
+    mallory: &SweetCell,
+    base: AnyLinkableHash,
+    zome_index: u8,
+    link_type: u8,
+) -> Vec<Link> {
+    conductor
+        .call(
+            &mallory.zome("forge"),
+            "forge_get_links",
+            serde_json::json!({ "base": base, "zome_index": zome_index, "link_type": link_type }),
+        )
+        .await
+}
+
+/// A user's latest status record, and the link to their status chain's first record.
+async fn status_record(conductor: &SweetConductor, cell: &SweetCell, user: &ActionHash) -> Record {
+    let status: Option<Record> = conductor
+        .call(
+            &cell.zome("administration"),
+            "get_latest_status_record_for_entity",
+            serde_json::json!({ "entity": ENTITY_USERS, "entity_original_action_hash": user }),
+        )
+        .await;
+    status.expect("a user has a status")
+}
+
+fn status_type(record: &Record) -> String {
+    let status: Status = record.entry().to_app_option().unwrap().expect("a status entry");
+    status.status_type
+}
+
+async fn status_link(conductor: &SweetConductor, cell: &SweetCell, user: &ActionHash) -> Link {
+    conductor
+        .call(
+            &cell.zome("administration"),
+            "get_entity_status_link",
+            serde_json::json!({ "entity": ENTITY_USERS, "entity_original_action_hash": user }),
+        )
+        .await
+}
+
 fn refused(outcome: &Result<ActionHash, String>, expected: &str, what: &str) {
     match outcome {
         Ok(hash) => panic!("{what} should be refused, but was written as {hash}"),
@@ -557,4 +613,171 @@ async fn a_listing_is_removed_never_tombstoned() {
         .await;
     let kept: Request = kept.expect("still read").entry().to_app_option().unwrap().expect("entry");
     assert_eq!(kept.status, "Removed", "removed, not erased");
+}
+
+
+/// A status is read from its own chain: the newest revision, by when it was written.
+/// Mallory, suspended, tries past the app to read as accepted again. She links Bob's
+/// acceptance into her status chain: refused, a `StatusUpdates` link points only at a
+/// revision of the chain it starts at. She links her own old acceptance again:
+/// refused, a revision is linked by its author, and Alice wrote it (the newest-revision
+/// read, which also makes a relink change nothing, is tested in
+/// `the_first_administrator_seat_never_reopens`). And none of the status links can be
+/// tombstoned: not Bob's
+/// `EntityStatus` link, nor his entry in the accepted index, nor an `AllStatuses` link.
+/// The accepted index keeps Mallory's entry, and the accepted list leaves her out: it
+/// asks each entity's status.
+///
+/// Mallory with a modified client.
+///
+/// **To make it go red:**
+/// - let `validate_create_link_status_updates` accept any two statuses: Bob's
+///   acceptance is linked into her chain;
+/// - drop the author check from `validate_create_link_status_updates`: her relink of
+///   Alice's revision is written;
+/// - drop any of the three `IndexTombstoneRefused` arms: that tombstone is written.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_status_is_read_from_its_own_chain_and_its_links_stay() {
+    const STATUS_UPDATES: u8 = 2;
+    const ALL_STATUSES: u8 = 3;
+    const ACCEPTED_ENTITY: u8 = 5;
+    let (conductors, cells, mallory) = setup_agents_and_a_forger(2, true).await;
+    let (alice, bob) = (&cells[0], &cells[1]);
+    let users = everyone_accepted(&conductors, &[alice, bob, &mallory]).await;
+    let (bobs, hers) = (users[1].clone(), users[2].clone());
+    let administration = zome_index(&conductors[2], &mallory, "administration_integrity").await;
+
+    let her_acceptance = status_record(&conductors[2], &mallory, &hers).await;
+    assert_eq!(status_type(&her_acceptance), "accepted");
+    suspend_entity(&conductors[0], alice, ENTITY_USERS, hers.clone(), "Under review").await;
+    await_consistency_s(15, [alice, bob, &mallory]).await.unwrap();
+    assert_eq!(status_type(&status_record(&conductors[0], alice, &hers).await), "suspended indefinitely");
+    let her_root = status_link(&conductors[2], &mallory, &hers).await.target;
+
+    // Bob's acceptance, linked into her chain: refused.
+    let bobs_acceptance = status_record(&conductors[2], &mallory, &bobs).await;
+    let borrowed = forge_link(
+        &conductors[2],
+        &mallory,
+        her_root.clone(),
+        bobs_acceptance.action_address().clone().into(),
+        administration,
+        STATUS_UPDATES,
+        vec![],
+    )
+    .await;
+    refused(&borrowed, "StatusUpdates link points at an update of the record it starts at", "another member's acceptance linked into her status chain");
+
+    // Her own old acceptance, linked again by her: refused, Alice wrote it.
+    let relinked = forge_link(
+        &conductors[2],
+        &mallory,
+        her_root,
+        her_acceptance.action_address().clone().into(),
+        administration,
+        STATUS_UPDATES,
+        vec![],
+    )
+    .await;
+    refused(&relinked, "StatusUpdates link is written by the author of the update it points at", "a revision relinked by someone other than its author");
+
+    // None of the status links can be tombstoned.
+    let bobs_pointer = status_link(&conductors[2], &mallory, &bobs).await;
+    let gone = forge_delete_link(&conductors[2], &mallory, bobs_pointer.create_link_hash).await;
+    refused(&gone, "EntityStatus links are never tombstoned", "Bob's status link tombstoned");
+
+    let accepted_path = path_hash(&conductors[2], &mallory, "users.status.accepted").await;
+    let index = links_of(&conductors[2], &mallory, accepted_path.into(), administration, ACCEPTED_ENTITY).await;
+    let bobs_entry = index.iter().find(|link| link.target == bobs.clone().into()).expect("Bob is in the accepted index");
+    let gone = forge_delete_link(&conductors[2], &mallory, bobs_entry.create_link_hash.clone()).await;
+    refused(&gone, "AcceptedEntity links are never tombstoned", "Bob's entry in the accepted index tombstoned");
+    assert!(
+        index.iter().any(|link| link.target == hers.clone().into()),
+        "the index keeps Mallory's entry: it records that she was accepted"
+    );
+
+    let statuses_path = path_hash(&conductors[2], &mallory, "users.status").await;
+    let all = links_of(&conductors[2], &mallory, statuses_path.into(), administration, ALL_STATUSES).await;
+    let gone = forge_delete_link(&conductors[2], &mallory, all[0].create_link_hash.clone()).await;
+    refused(&gone, "AllStatuses links are never tombstoned", "an AllStatuses link tombstoned");
+
+    // The honest reads.
+    await_consistency_s(15, [alice, bob, &mallory]).await.unwrap();
+    let bob_accepted: bool = conductors[0]
+        .call(
+            &alice.zome("administration"),
+            "check_if_entity_is_accepted",
+            serde_json::json!({ "entity": ENTITY_USERS, "entity_original_action_hash": bobs }),
+        )
+        .await;
+    assert!(bob_accepted, "Bob is accepted");
+    let accepted: Vec<Link> = conductors[0]
+        .call(&alice.zome("administration"), "get_accepted_entities", ENTITY_USERS.to_string())
+        .await;
+    assert!(accepted.iter().any(|link| link.target == bobs.clone().into()), "Bob is on the accepted list");
+    assert!(
+        !accepted.iter().any(|link| link.target == hers.clone().into()),
+        "Mallory, suspended, is not: the list asks each entity's status"
+    );
+}
+
+/// An entity has one status chain: the first one written for it. Mallory, suspended,
+/// starts a fresh "pending" chain for her own profile past the app and points her
+/// profile at it. Both are valid (an entity's author writes its first status), and
+/// she still reads suspended: readers take the earliest chain. An `EntityStatus` link
+/// must point at a status's first record, from the entity that status names; and an
+/// `AllStatuses` link at a status's first record.
+///
+/// Mallory with a modified client.
+///
+/// **To make it go red:** let `status_root_of` take the latest first record (or the
+/// first link `get_links` returns): her fresh chain reads pending.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_second_status_chain_does_not_escape_a_suspension() {
+    const ALL_STATUSES: u8 = 3;
+    const ENTITY_STATUS: u8 = 4;
+    let (conductors, cells, mallory) = setup_agents_and_a_forger(2, true).await;
+    let (alice, bob) = (&cells[0], &cells[1]);
+    let users = everyone_accepted(&conductors, &[alice, bob, &mallory]).await;
+    let (bobs, hers) = (users[1].clone(), users[2].clone());
+    let administration = zome_index(&conductors[2], &mallory, "administration_integrity").await;
+    let her_acceptance = status_record(&conductors[2], &mallory, &hers).await;
+    suspend_entity(&conductors[0], alice, ENTITY_USERS, hers.clone(), "Under review").await;
+    await_consistency_s(15, [alice, bob, &mallory]).await.unwrap();
+
+    let fresh = forge_entry(
+        &conductors[2],
+        &mallory,
+        administration,
+        0,
+        Status { status_type: "pending".into(), reason: None, suspended_until: None, grant: None, entity: Some(hers.clone()) },
+    )
+    .await
+    .expect("an entity's author may write a first status for it");
+    forge_link(&conductors[2], &mallory, hers.clone().into(), fresh.clone().into(), administration, ENTITY_STATUS, vec![])
+        .await
+        .expect("and point their profile at it");
+    await_consistency_s(15, [alice, bob, &mallory]).await.unwrap();
+    assert_eq!(
+        status_type(&status_record(&conductors[0], alice, &hers).await),
+        "suspended indefinitely",
+        "the first chain written for her stands"
+    );
+
+    let at_a_revision = forge_link(
+        &conductors[2],
+        &mallory,
+        hers.clone().into(),
+        her_acceptance.action_address().clone().into(),
+        administration,
+        ENTITY_STATUS,
+        vec![],
+    )
+    .await;
+    refused(&at_a_revision, "An EntityStatus link points at a status's first record, not a revision", "a status link to a revision");
+    let from_another = forge_link(&conductors[2], &mallory, bobs.clone().into(), fresh.clone().into(), administration, ENTITY_STATUS, vec![]).await;
+    refused(&from_another, "An EntityStatus link starts at the record its status names", "Bob's profile pointed at her status");
+    let statuses_path = path_hash(&conductors[2], &mallory, "users.status").await;
+    let not_a_status = forge_link(&conductors[2], &mallory, statuses_path.into(), hers.clone().into(), administration, ALL_STATUSES, vec![]).await;
+    refused(&not_a_status, "An AllStatuses link points at a status's first record", "an AllStatuses link to a profile");
 }

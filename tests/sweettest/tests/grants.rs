@@ -1820,12 +1820,26 @@ async fn an_administrator_who_suspended_the_other_cannot_then_step_down() {
 /// validation allows because she holds ChangeStatus. Nobody counts as an
 /// administrator now, and still Alice is not offered the seat, and her claim is refused.
 ///
-/// **To make this go red:** let `is_there_an_administrator` (or `authority_for`'s
-/// bootstrap) ask `live_administrators()` again: Alice is offered the seat.
+/// She then links her earlier acceptance, which she wrote herself, into her chain
+/// again: valid, and she still reads rejected, since a status is its newest revision
+/// by when it was written, not the target of the newest link. Nor can she point her
+/// profile, or the status index, at that revision: a status link and an index link
+/// point only at a status's first record. Nor, on her admin grant, can she put that
+/// revision into the accepted index: it points only at an entity's original record.
+///
+/// **To make this go red:**
+/// - let `is_there_an_administrator` (or `authority_for`'s bootstrap) ask
+///   `live_administrators()` again: Alice is offered the seat;
+/// - let `latest_status_record` take the target of the newest `StatusUpdates` link:
+///   her relinked acceptance reads as current, and she counts again;
+/// - drop the first-record check from `validate_create_link_entity_status`: her
+///   profile is pointed at a revision.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_first_administrator_seat_never_reopens() {
     const STATUS_UPDATES_LINK: u8 = 2; // LinkTypes::StatusUpdates in administration_integrity
-    const ENTITY_STATUS_LINK: u8 = 4; // LinkTypes::EntityStatus
+    const ALL_STATUSES_LINK: u8 = 3;
+    const ENTITY_STATUS_LINK: u8 = 4;
+    const ACCEPTED_ENTITY_LINK: u8 = 5;
     let (conductors, cells, mallory) = setup_agents_and_a_forger(1, false).await;
     let alice = &cells[0];
     let hers: Record = conductors[1]
@@ -1840,7 +1854,7 @@ async fn the_first_administrator_seat_never_reopens() {
         .await
         .expect("Mallory administers the network, accepted when seated");
 
-    // Past the app: a rejection of her own profile, and the link that makes it the latest.
+    // Past the app: a rejection of her own profile, linked into her status chain.
     let current = status_of(&conductors[1], &mallory, &her_user).await;
     // Pending, then accepted when she was seated: the accepted revision's original is the root.
     let root = match &current.action().data {
@@ -1855,30 +1869,57 @@ async fn the_first_administrator_seat_never_reopens() {
             status_type: "rejected".to_string(),
             reason: Some("stepping away".to_string()),
             suspended_until: None,
-            grant: Some(her_admin),
+            grant: Some(her_admin.clone()),
             entity: Some(her_user.clone()),
         },
     )
     .await
     .expect("validation lets an administrator change a status, her own included");
-    forge_link(&conductors[1], &mallory, root.into(), rejected.clone().into(), administration, STATUS_UPDATES_LINK, vec![])
+    forge_link(&conductors[1], &mallory, root.clone().into(), rejected.clone().into(), administration, STATUS_UPDATES_LINK, vec![])
         .await
         .expect("and link it into the status chain");
-    // Rotate her profile's EntityStatus link to it, as the app does on every change:
-    // readers start from that link.
-    let pointer: Link = conductors[1]
-        .call(
-            &mallory.zome("administration"),
-            "get_entity_status_link",
-            serde_json::json!({ "entity": ENTITY_USERS, "entity_original_action_hash": her_user }),
-        )
-        .await;
-    forge_delete_link(&conductors[1], &mallory, pointer.create_link_hash)
+    // Her acceptance, which she wrote when seated, linked again after the rejection:
+    // valid, and the rejection is still her newest revision.
+    forge_link(&conductors[1], &mallory, root.into(), current.action_address().clone().into(), administration, STATUS_UPDATES_LINK, vec![])
         .await
-        .expect("her old status pointer goes");
-    forge_link(&conductors[1], &mallory, her_user.clone().into(), rejected.into(), administration, ENTITY_STATUS_LINK, vec![])
-        .await
-        .expect("and points at the rejection");
+        .expect("a revision's author may link it again");
+    // A status link, or an index link, to a revision: refused.
+    let at_a_revision = forge_link(
+        &conductors[1],
+        &mallory,
+        her_user.clone().into(),
+        current.action_address().clone().into(),
+        administration,
+        ENTITY_STATUS_LINK,
+        vec![],
+    )
+    .await;
+    refused(&at_a_revision, "An EntityStatus link points at a status's first record, not a revision", "her profile pointed at a revision of her status");
+    let statuses: EntryHash = conductors[1].call(&mallory.zome("forge"), "forge_path_hash", "users.status".to_string()).await;
+    let indexed = forge_link(
+        &conductors[1],
+        &mallory,
+        statuses.into(),
+        current.action_address().clone().into(),
+        administration,
+        ALL_STATUSES_LINK,
+        vec![],
+    )
+    .await;
+    refused(&indexed, "An AllStatuses link points at a status's first record", "the status index pointed at a revision");
+    // The accepted index, on her admin grant, pointed at something that is no entity.
+    let accepted: EntryHash = conductors[1].call(&mallory.zome("forge"), "forge_path_hash", "users.status.accepted".to_string()).await;
+    let junk = forge_link(
+        &conductors[1],
+        &mallory,
+        accepted.into(),
+        current.action_address().clone().into(),
+        administration,
+        ACCEPTED_ENTITY_LINK,
+        her_admin.get_raw_39().to_vec(),
+    )
+    .await;
+    refused(&junk, "An AcceptedEntity link points at an entity's original record", "the accepted index pointed at a status revision");
 
     conductors[0]
         .call::<_, Record>(&alice.zome("users_organizations"), "create_user", sample_user("Alice"))

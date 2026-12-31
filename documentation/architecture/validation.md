@@ -58,7 +58,8 @@ It describes `dev`. A PR that changes what validation enforces updates this page
 - **Exchanges:**
   - each step names the record it answers, and its author must be the party allowed to write it (an agreement's order and count beyond one response per agreement are not checked, see the limits above);
   - records are append-only: no updates, and no tombstones except a member withdrawing their own interest;
-  - its links are checked, and tombstones of them are refused.
+  - its links are checked, and tombstones of them are refused;
+  - an agreement names the revisions its terms are read from: its medium label is the name of the medium revision it names, a service return's title that of the offer revision it names, and its listing revision is one of the listing's. Whether a newer revision exists is the app's check at acceptance, as validation cannot see which is latest.
 - **Administration:**
   - every link type has a creation rule. A status is one chain of records per entity: its `EntityStatus` link points once, from the entity, at the chain's first record, which names that entity; a `StatusUpdates` link points from that first record at a revision on the same chain (`check_update_link`); an `AllStatuses` link points at a status's first record;
   - readers take an entity's status from the earliest chain that names it, and its newest revision by when each was written, never by which link is newest. So relinking an older revision, or an entity's author starting a second "pending" chain, changes nothing. Whether an entity is accepted is asked of that status; the `AcceptedEntity` index records only that it once was;

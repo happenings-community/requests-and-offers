@@ -2022,7 +2022,12 @@ async fn no_listing_is_posted_for_a_suspended_organisation() {
     let posted = forge_entry(&w.conductors[3], &w.mallory, "offers_integrity", 0, forged)
         .await
         .expect("validation cannot see the organisation's status, so the offer is written");
-    let base: EntryHash = w.conductors[3].call(&w.mallory.zome("forge"), "forge_path_hash", "offers.active".to_string()).await;
+    // Into the bucket of the week it was written in, as the active list's rule asks (#626).
+    let written: Option<Record> = w.conductors[3].call(&w.mallory.zome("forge"), "forge_get", posted.clone()).await;
+    let week = written.expect("her offer is on her chain").action().timestamp().as_micros().div_euclid(604_800_000_000);
+    let base: EntryHash = w.conductors[3]
+        .call(&w.mallory.zome("forge"), "forge_path_hash", format!("offers.active.w{week}"))
+        .await;
     let index = zome_index(&w.conductors[3], &w.mallory, "offers_integrity").await;
     let _: ActionHash = w.conductors[3]
         .call(

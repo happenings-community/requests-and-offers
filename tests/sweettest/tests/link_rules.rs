@@ -1234,6 +1234,8 @@ async fn an_active_listing_sits_in_its_weeks_bucket() {
     everyone_accepted(&conductors, &[alice, &mallory]).await;
     let gardening = a_service_type(&conductors[0], alice, "Gardening").await;
     let fpf = a_medium(&conductors[0], alice, "PIF", "Free/Pay it Forward").await;
+    // Mallory's node must see both approved before she posts.
+    await_consistency_s(30, [alice, &mallory]).await.unwrap();
     let request: Record = conductors[1]
         .call(&mallory.zome("requests"), "create_request", sample_request("Mallory's request", gardening.clone(), fpf.clone()))
         .await;

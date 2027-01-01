@@ -6,8 +6,9 @@ use utils::{
   EntityActionHash, EntityActionHashAgents, EntityAgent, OriginalActionHash, PreviousActionHash,
 };
 
+use crate::external_calls::get_user_agents;
 use crate::grants::{
-  authority_for, can_local, holds_strict, refuse_to_leave_no_administrator, require,
+  authority_for, can_local, holds_strict, holds_unrevoked, refuse_to_leave_no_administrator, require,
   revoke_all, write_grant,
 };
 
@@ -117,21 +118,46 @@ fn accept_own_profile(user: &ActionHash, authority: ActionHash) -> ExternResult<
   Ok(())
 }
 
-/// Returns all `AllAdministrators` links anchored to the `"{entity}.administrators"` path.
+/// The administrators listed on the `"{entity}.administrators"` roster: one
+/// `AllAdministrators` link for each person whose admin grant stands.
 ///
-/// Each link's `target` is the original action hash of an administrator entity. Use
-/// [`check_if_entity_is_administrator`] to test membership efficiently.
+/// Each link's `target` is the original action hash of an administrator's profile.
+/// The roster is an index and its links are never tombstoned (#234): removing an
+/// administrator revokes their grant, and this read leaves out anyone whose every
+/// key has no unrevoked admin grant. A suspended administrator stays listed, as
+/// their grant stands; what they may do is `can`'s question.
 #[hdk_extern]
 pub fn get_all_administrators_links(entity: String) -> ExternResult<Vec<Link>> {
   let path = Path::from(format!("{}.administrators", entity));
   let link_type_filter = LinkTypes::AllAdministrators
     .try_into_filter()
     .map_err(|e| CommonError::LinkError(e.to_string()))?;
-  let links = get_links(
+  let mut listed: Vec<Link> = Vec::new();
+  for link in get_links(
     LinkQuery::new(path.path_entry_hash()?, link_type_filter),
     GetStrategy::Network,
-  )?;
-  Ok(links)
+  )? {
+    if listed.iter().any(|kept| kept.target == link.target) {
+      continue;
+    }
+    if names_an_administrator(&link)? {
+      listed.push(link);
+    }
+  }
+  Ok(listed)
+}
+
+/// Whether a roster link's person holds an unrevoked admin grant on any of their keys.
+fn names_an_administrator(link: &Link) -> ExternResult<bool> {
+  let Some(user) = link.target.clone().into_action_hash() else {
+    return Ok(false);
+  };
+  for agent in get_user_agents(user)? {
+    if holds_unrevoked(&agent, &Ability::Administer, &None)?.is_some() {
+      return Ok(true);
+    }
+  }
+  Ok(false)
 }
 
 /// Returns `true` if the entity identified by `input.entity_original_action_hash` appears in the `AllAdministrators` link index for `input.entity`.
@@ -169,14 +195,10 @@ pub fn check_if_agent_is_administrator(input: EntityAgent) -> ExternResult<bool>
 /// otherwise. Returns `Err(AdministrationError::LastAdmin)` if removing this administrator
 /// would leave the entity with no administrators (preventing lock-out).
 ///
-/// Revokes each agent's admin grant, which is what ends the role, then tidies the
-/// roster: the `AllAdministrators` link for the entity and the `AgentAdministrators`
-/// links of each agent in `input.agent_pubkeys`. The grants stand as records; what
-/// they authorised stands.
-///
-/// The roster is an index, so a roster link that is already gone is not an error. It
-/// used to be, and since anyone can tombstone a roster link, one forged tombstone
-/// would have made an administrator impossible to remove.
+/// Revokes each agent's admin grant, which is what ends the role. The roster
+/// links stay, as every roster link does (#234): the roster lists only people
+/// whose grant stands, so the revocation takes this person off it. The grants
+/// stand as records; what they authorised stands.
 #[hdk_extern]
 pub fn remove_administrator(input: EntityActionHashAgents) -> ExternResult<bool> {
   require(Ability::Grant(Role::Admin), None)?;
@@ -186,8 +208,6 @@ pub fn remove_administrator(input: EntityActionHashAgents) -> ExternResult<bool>
   }
   // Counted from the live grants, not the roster: see `live_administrators`.
   refuse_to_leave_no_administrator(&input.agent_pubkeys)?;
-
-  let administrators_links = get_all_administrators_links(input.entity.clone())?;
 
   // The grants first: they are the role. The caller's own key last, so an
   // administrator stepping down with several keys still holds the authority
@@ -199,27 +219,6 @@ pub fn remove_administrator(input: EntityActionHashAgents) -> ExternResult<bool>
     revoke_all(agent_pubkey, Role::Admin, &None, "removed as administrator")?;
   }
 
-  if let Some(administrator_link) = administrators_links
-    .iter()
-    .find(|link| link.target == input.entity_original_action_hash.clone().into())
-  {
-    delete_link(
-      administrator_link.create_link_hash.clone(),
-      GetOptions::default(),
-    )?;
-  }
-
-  for agent_pubkey in input.agent_pubkeys {
-    let link_type_filter = LinkTypes::AgentAdministrators
-      .try_into_filter()
-      .map_err(|e| CommonError::LinkError(e.to_string()))?;
-    for link in get_links(
-      LinkQuery::new(agent_pubkey, link_type_filter),
-      GetStrategy::Network,
-    )? {
-      delete_link(link.create_link_hash, GetOptions::default())?;
-    }
-  }
-
+  // The roster links stay: the revoked grants take this person off the roster.
   Ok(true)
 }

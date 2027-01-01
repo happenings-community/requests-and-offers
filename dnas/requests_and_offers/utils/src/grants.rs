@@ -51,6 +51,9 @@ pub const USERS_ORGANIZATIONS_INTEGRITY_ZOME: &str = "users_organizations_integr
 /// The index of `UserAgents` in that zome's link types. Pinned by a test there.
 pub const USER_AGENTS_LINK_INDEX: u8 = 3;
 
+/// The index of `User` in that zome's entry types. Pinned by a test there.
+pub const USER_ENTRY_INDEX: u8 = 0;
+
 /// The roles the chain of grants knows so far. Stored on the entry as a string, like
 /// `Status.status_type`, so the schema does not change when a role is added.
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
@@ -370,6 +373,21 @@ fn is_administration_entry(action: &Action, entry_index: u8) -> ExternResult<boo
   Ok(def.zome_index == administration_zome_index()? && def.entry_index == EntryDefIndex(entry_index))
 }
 
+/// Whether an action created a person's User record, in the users and
+/// organisations integrity zome.
+pub fn is_user_record(action: &Action) -> ExternResult<bool> {
+  let Some(EntryType::App(def)) = action.entry_type() else {
+    return Ok(false);
+  };
+  Ok(def.zome_index == zome_index_of(USERS_ORGANIZATIONS_INTEGRITY_ZOME)? && def.entry_index == EntryDefIndex(USER_ENTRY_INDEX))
+}
+
+/// Whether `grant` is a valid root grant, resting on the progenitor
+/// (`Authority::Progenitor`).
+pub fn is_root_grant(grant: &ActionHash) -> ExternResult<bool> {
+  Ok(matches!(load_grant(grant)?, Ok((RoleGrant { authority: Authority::Progenitor { .. }, .. }, _))))
+}
+
 /// A valid `Invitation` and its inviter, or the reason it is not one. As
 /// [`load_grant`]: the record passed validation, and its entry type is the
 /// administration zome's.
@@ -609,6 +627,47 @@ pub fn author_counted_at(grant: &ActionHash, author: &AgentPubKey, at: Timestamp
     "administration",
     CountedAtInput { grant: grant.clone(), author: author.clone(), at, while_organisation_out: false },
   )
+}
+
+/// The one field a catalogue reader needs of a revision: the grant it carries.
+#[derive(Serialize, Deserialize, Debug, Clone, SerializedBytes)]
+pub struct GrantOnly {
+  #[serde(default)]
+  pub grant: Option<ActionHash>,
+}
+
+/// The revision readers take as a catalogue item's latest (a service type, a medium of
+/// exchange): of the revisions its update links point at, the newest by when it was
+/// written whose author counted, on the grant it carries, just before writing it
+/// (ruling 61); else the original. Validation lets an update link point only at a
+/// revision of the same item, written by that revision's author, and a revision needs
+/// an admin grant; it cannot see whether the grant still counted, so a revision written
+/// by an administrator since removed or suspended is passed over here. A revision whose
+/// grant has not arrived on this node yet does not count either, so until it does the
+/// reader shows the revision before it (or the original).
+pub fn latest_counted_revision(original: ActionHash, links: Vec<Link>) -> ExternResult<ActionHash> {
+  let mut seen = std::collections::HashSet::new();
+  let mut revisions = Vec::new();
+  for link in links {
+    let Some(hash) = link.target.into_action_hash() else { continue };
+    if !seen.insert(hash.clone()) {
+      continue;
+    }
+    let Some(record) = get(hash.clone(), GetOptions::default())? else { continue };
+    if matches!(record.action().data, ActionData::Update(_)) {
+      revisions.push((record.action().timestamp(), hash, record));
+    }
+  }
+  revisions.sort_by_key(|(at, _, _)| std::cmp::Reverse(*at));
+  for (at, hash, record) in revisions {
+    let carried: Option<GrantOnly> = record.entry().to_app_option().ok().flatten();
+    let Some(grant) = carried.and_then(|carried| carried.grant) else { continue };
+    let just_before = Timestamp::from_micros(at.as_micros().saturating_sub(1));
+    if author_counted_at(&grant, record.action().author(), just_before)? {
+      return Ok(hash);
+    }
+  }
+  Ok(original)
 }
 
 /// As [`author_counted_at`], for a removal of an organisation's listing: the

@@ -19,7 +19,7 @@ async fn basic_offer_crud_operations() {
 
     await_consistency_s(15, [&alice, &bob]).await.unwrap();
 
-    // Accept Alice's user profile so she can create offers.
+    // Alice's user, accepted when she was seated as the first administrator.
     let alice_links: Vec<Link> = conductors[0]
         .call(&alice.zome("users_organizations"), "get_agent_user", alice.agent_pubkey().clone())
         .await;
@@ -117,10 +117,6 @@ async fn offer_archive_remove_and_restore() {
     conductors[0]
         .call::<_, Record>(&alice.zome("users_organizations"), "create_user", sample_user("Alice"))
         .await;
-
-    await_consistency_s(15, [&alice, &bob]).await.unwrap();
-
-    // Accept Alice's user profile so she can create offers.
 
     await_consistency_s(15, [&alice, &bob]).await.unwrap();
 

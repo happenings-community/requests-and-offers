@@ -55,6 +55,13 @@ struct Agreement {
     medium_hash: ActionHash,
     /// Under Service Exchange, the giver's offer the return is.
     reciprocal_offer: Option<ActionHash>,
+    /// The revisions the agreement relies on (#687 review, points 3 and 4).
+    #[serde(default)]
+    medium_revision: Option<ActionHash>,
+    #[serde(default)]
+    reciprocal_offer_revision: Option<ActionHash>,
+    #[serde(default)]
+    listing_revision: Option<ActionHash>,
     terms: String,
     delivery_timeframe: Timeframe,
     counters: Option<Countering>,
@@ -923,6 +930,8 @@ async fn an_agreements_medium_and_return_are_checked_past_the_coordinator() {
         let mut forged = base();
         forged.medium_hash = medium.clone();
         forged.medium = name.into();
+        // The label read from the medium's original, unless a case names a revision.
+        forged.medium_revision = None;
         forged.reciprocal = back;
         forged.reciprocal_offer = offer;
         forged
@@ -950,6 +959,22 @@ async fn an_agreements_medium_and_return_are_checked_past_the_coordinator() {
         ("written by the member who gives the return", "a service return naming the provider's own offer", under(se, "Service Exchange", term("Service", "Web design review"), Some(w.offer.clone()))),
         ("names its offer's title", "a service return naming another title", under(se, "Service Exchange", term("Service", "Hedge trimming"), Some(bobs.clone()))),
         ("only a service return names an offer", "a gift naming an offer", under(&w.medium, "Free/Pay it Forward", term("Gift", ""), Some(bobs.clone()))),
+        ("medium label is the name", "a label that is not the medium's name", under(&w.medium, "Pay it forward", term("Gift", ""), None)),
+        ("medium revision is a revision of its medium", "a medium revision that is another record", {
+            let mut forged = under(&w.medium, "Free/Pay it Forward", term("Gift", ""), None);
+            forged.medium_revision = Some(w.offer.clone());
+            forged
+        }),
+        ("offer revision is a revision of its offer", "a return offer revision that is another record", {
+            let mut forged = under(se, "Service Exchange", term("Service", "Dog walking"), Some(bobs.clone()));
+            forged.reciprocal_offer_revision = Some(w.offer.clone());
+            forged
+        }),
+        ("listing revision is a revision of its listing", "a listing revision that is another record", {
+            let mut forged = base();
+            forged.listing_revision = Some(w.interest.clone());
+            forged
+        }),
     ];
     for (reason, what, forged) in cases {
         refused(write(forged).await, reason, what);

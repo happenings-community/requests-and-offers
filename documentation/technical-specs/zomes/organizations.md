@@ -117,7 +117,7 @@ pub fn delete_organization(organization_original_action_hash: ActionHash) -> Ext
 - Withdraws a proposal: only its creator, and only while it has never had a coordinator, which means it was never approved. Anyone else is refused ("Only its creator withdraws an organisation, and only before it is approved"). The edit page offers "Withdraw proposal" only while the organisation is pending or rejected and has no coordinator, never for an approved one whose last coordinator was removed (`isWithdrawableProposal`)
 - **An approved organisation is never deleted** (ruling 32), not by its coordinators, a steward or an administrator. Its coordinators close it instead (`close_organization` in the administration zome: status `archived`), and an administrator or steward reopens it; an administrator or steward ends it by suspension. While it is out, closed or suspended, its listings leave the public lists and can only be removed (see the offers and requests specs).
 - Validation refuses a delete of an `Organization` by anyone but its creator. It cannot see an approval, so the app's check is what stops a creator deleting an approved organisation
-- Removes its status link, its entry in the list of all organisations, and the creator's own `UserOrganizations` pointer to it. A proposal has no members or coordinators; the clean-up that would revoke their grants stays until step 4 replaces it. Its links and update links stay
+- Deletes the proposal's record and tombstones none of its links (#234): its status link, its entry in the list of all organisations and the creator's `UserOrganizations` pointer stay, and readers leave a withdrawn organisation out. A proposal has no members or coordinators; the clean-up that would revoke their grants stays until step 4 replaces it
 - Revokes the coordinator grants of everyone on its coordinator links, the caller's own last. A coordinator grant with no coordinator link behind it (an acceptance whose links were never written, or one written by a modified client) is not found, and stays
 - Returns the hash of the delete action
 
@@ -168,13 +168,14 @@ pub fn accept_membership(input: AcceptedInput) -> ExternResult<bool>
 ##### `remove_organization_member`
 
 ```rust
-pub fn remove_organization_member(input: OrganizationUserInput) -> ExternResult<ActionHash>
+pub fn remove_organization_member(input: OrganizationUserInput) -> ExternResult<bool>
 ```
 
 - Removes member from organization
 - Needs a RemoveMembers grant for the organisation, and an accepted organisation
 - Refuses a member who is a coordinator (`AlreadyCoordinator`: remove the role first) and the last member
-- Writes a `Removal` for each of the member's counted links, carrying the caller's grant: someone can hold more than one (the app writes one per person, but a second device can accept a coordinator invitation before it sees the membership), and any left would keep them a member. A link that reaches the remover's node only later is not named, and counts if it stands on its own. The member's own `UserOrganizations` pointer is deleted
+- Writes a `Removal` for each of the member's counted links, carrying the caller's grant: someone can hold more than one (the app writes one per person, but a second device can accept a coordinator invitation before it sees the membership), and any left would keep them a member. A link that reaches the remover's node only later is not named, and counts if it stands on its own. The member's own `UserOrganizations` pointer stays (#234); readers leave the organisation out
+- Returns `true`
 - Ends the contact link the same way if the removed member is the contact person
 
 ##### `leave_organization`
@@ -186,6 +187,7 @@ pub fn leave_organization(original_action_hash: ActionHash) -> ExternResult<bool
 - Allows member to leave organization
 - A coordinator first stands down through `remove_organization_coordinator`, whose removal carries their own coordinator grant. Each of their member links, and the contact link, is then ended by a `Removal` carrying no grant but the caller's device proof
 - A coordinator cannot leave as the last coordinator (`LastCoordinator`)
+- Their `UserOrganizations` pointer stays (#234); readers leave the organisation out
 - The last member leaving deletes the organisation only while it is a proposal its creator may still withdraw. An organisation that has had a coordinator stays, with no members, for a steward or administrator to close: its last coordinator can be removed by one of them, so the last member can be someone who no longer coordinates
 - Returns success boolean
 
@@ -206,8 +208,9 @@ pub fn get_organization_members(organization_original_action_hash: ActionHash) -
 pub fn get_user_organizations(user_original_action_hash: ActionHash) -> ExternResult<Vec<Organization>>
 ```
 
-- Retrieves all organizations for user
-- Returns vector of organization entries
+- Retrieves the organisations a user belongs to now, and their own proposals that never had a coordinator; `get_user_organizations_links` returns the same as links, one per organisation, and is what the interface reads
+- `UserOrganizations` pointers are never tombstoned (#234): this read leaves out an organisation the user left or was removed from (its membership ended by a `Removal`) and one that was withdrawn (its record deleted)
+- `get_all_organizations_links`, for an administrator, leaves out a withdrawn organisation too; its `AllOrganizations` link stays
 
 ##### `is_organization_member`
 
@@ -281,11 +284,35 @@ pub fn check_if_agent_is_organization_coordinator(organization_original_action_h
 - Verifies if current agent is coordinator
 - Returns boolean status
 
+##### `am_i_member_of`
+
+```rust
+pub fn am_i_member_of(organization: ActionHash) -> ExternResult<bool>
+```
+
+- Whether the caller is a member of the organisation. The administration zome asks it to leave a membership invitation out of `get_my_invitations` once its invitee is already a member.
+
+##### `get_my_device`
+
+```rust
+pub fn get_my_device(_: ()) -> ExternResult<MyDevice>
+```
+
+- The caller's User record and the `UserAgents` link that proves this device is theirs: what an acceptance of an invitation, and a leaving, carry as proof.
+
+##### `membership_ended_between`
+
+```rust
+pub fn membership_ended_between(input: MembershipEndedInput) -> ExternResult<bool>
+```
+
+- Whether a member's membership of an organisation was ended, by a removal or by leaving, after `since` and at or before `until`. The administration zome reads it so that an invitation written before its invitee was removed is spent with the removal: they return only by a new invitation.
+
 ### Roles and grants
 
 A coordinator is whoever holds a live `org_coordinator` grant scoped to the organisation (see [administration](administration.md), "The chain of grants"). The `OrganizationCoordinators` link is the listing the interface reads; permission is the grant.
 
-**The abilities** (stewarding step 1). The coordinator grant covers six abilities, each scoped to the organisation: ManageOrganisation (profile, contact person), AddMembers, RemoveMembers, PostForOrganisation and ManageListings (enforced on listings from stewarding step 3), and Dissolve, which only the organisation's own coordinators hold: it marks the coordinator role, and is the ability to close the organisation (`close_organization`; no one deletes an approved organisation). Stewards (where the stewarding module is on) and administrators hold the first five for every organisation. Giving the role is `Grant(OrgCoordinator)`.
+**The abilities** (stewarding step 1). The coordinator grant covers six abilities, each scoped to the organisation: ManageOrganisation (profile, contact person), AddMembers, RemoveMembers, PostForOrganisation and ManageListings (enforced on listings from stewarding step 3), and Dissolve, which only the organisation's own coordinators hold: it marks the coordinator role, and is the ability to close the organisation (`close_organization`; no one deletes an approved organisation). Stewards (where the stewarding module is on) and administrators hold the first five for every organisation, and ModerateListings besides, a network ability no coordinator holds: removing or restoring any listing with a reason (stewarding step 3). Giving the role is `Grant(OrgCoordinator)`.
 
 **How the role is given.** The first coordinator is the creator, and the grant is issued by the administrator or steward who approves the organisation, on the first approval only. After that a coordinator, a steward or an administrator invites someone with `invite_coordinator_to_organization`, and they take it up themselves. The creator's powers over a proposal end at its first approval for good.
 

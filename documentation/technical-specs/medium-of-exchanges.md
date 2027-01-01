@@ -182,7 +182,7 @@ pub fn get_pending_mediums_of_exchange(_: ()) -> ExternResult<Vec<Record>>
 #[hdk_extern]
 pub fn link_to_medium_of_exchange(input: MediumOfExchangeLinkInput) -> ExternResult<()>
 
-// Remove bidirectional links
+// Refused with CatalogueError::ListingLinksStay: a listing's links to its mediums are never removed (#234)
 #[hdk_extern]
 pub fn unlink_from_medium_of_exchange(input: MediumOfExchangeLinkInput) -> ExternResult<()>
 

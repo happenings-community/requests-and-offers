@@ -58,6 +58,9 @@ pub struct MediumOfExchange {
   - **Base**: `ActionHash` of original `MediumOfExchange` entry.
   - **Target**: `ActionHash` of updated `MediumOfExchange` entry.
   - **Purpose**: Links original entries to their updates for version tracking.
+  - **Rule**: a revision of this very medium (`check_update_link`), linked by the revision's author; never tombstoned. Readers take the newest revision whose author counted, on the admin grant it carries, just before writing it (ruling 61, `utils::grants::latest_counted_revision`), else the original; so neither a member's own medium nor a revision by an administrator since removed or suspended is read as the latest. Catalogue revisions keep this check, though status revisions are read as written: it is one bounded step a revision (the author's grant, whether it was revoked, and whether its holder was accepted by the newest status revision written before it, read as written, with the consent walk capped at 8), not a reconstruction of status history, and it stops a revision dated ahead by an administrator since removed from standing as the latest.
+
+**The four links between a medium and the listings that name it are never tombstoned** (#234): a listing's entry names its mediums, which never change; a removal leaves the links (ruling 51); and a retired medium stays named by its listings.
 
 - **`MediumOfExchangeToRequest`**
   - **Base**: `ActionHash` of a `MediumOfExchange` entry.
@@ -196,12 +199,11 @@ Input/Output structs are defined in Rust for type safety and clarity.
   - **Returns**: Success confirmation.
 
 - **`unlink_from_medium_of_exchange(input: MediumOfExchangeLinkInput) -> ExternResult<()>`**
-  - **Description**: Removes bidirectional links between a medium of exchange and a request or offer.
-  - **Access Control**: Public.
-  - **Returns**: Success confirmation.
+  - **Description**: Refused with `CatalogueError::ListingLinksStay`: the links between a medium and a listing are never removed (#234). The call stays so a client that makes it is told why.
+  - **Returns**: The refusal.
 
 - **`update_medium_of_exchange_links(input: UpdateMediumOfExchangeLinksInput) -> ExternResult<()>`**
-  - **Description**: Updates all medium of exchange links for a request or offer, efficiently adding new links and removing outdated ones.
+  - **Description**: Updates all medium of exchange links for a request or offer, efficiently adding new links and removing outdated ones. A medium the listing's original already names is linked again whatever its state, so a listing naming a retired medium can still be edited; only a medium it does not yet name must be approved.
   - **Access Control**: Public.
   - **Returns**: Success confirmation.
 
@@ -211,9 +213,8 @@ Input/Output structs are defined in Rust for type safety and clarity.
   - **Returns**: Vector of `ActionHash`es.
 
 - **`delete_all_medium_of_exchange_links_for_entity(input: GetMediumOfExchangeForEntityInput) -> ExternResult<()>`**
-  - **Description**: Deletes all medium of exchange links for a request or offer. Listings are removed by status, never deleted, and a removed listing keeps its links; nothing in the app calls this.
-  - **Access Control**: Public.
-  - **Returns**: Success confirmation.
+  - **Description**: Refused with `CatalogueError::ListingLinksStay`, as `unlink_from_medium_of_exchange` is. Listings are removed by status, never deleted, and a removed listing keeps its links.
+  - **Returns**: The refusal.
 
 #### Cross-Entity Discovery Functions
 
@@ -226,6 +227,16 @@ Input/Output structs are defined in Rust for type safety and clarity.
   - **Description**: Retrieves all offers linked to a specific medium of exchange. Removed listings and unreadable links are left out, as for requests.
   - **Access Control**: Public.
   - **Returns**: A vector of Offer `Record`s.
+
+#### Retirement
+
+- **`get_medium_of_exchange_status(medium_of_exchange_hash: ActionHash) -> ExternResult<String>`**
+  - **Description**: The medium's state: `pending`, `approved`, `rejected` or `retired`. The listing page reads it to tell a listing's author that a medium they name was retired.
+  - **Access Control**: Public.
+
+- **`get_listings_naming_retired_mediums_of_exchange() -> ExternResult<Vec<RetiredItemListings>>`**
+  - **Description**: Each retired medium, when it was retired, and the active listings that still name it, by their originals (`utils::listings::RetiredItemListings`). Administrators and stewards review these: authors are told on the listing, and are given `RETIREMENT_GRACE_DAYS` (14) to archive it before it may be removed, though an administrator may remove one earlier, with a reason. A retired medium takes no new proposals or counters (`ExchangeError::MediumRetired`); open exchanges finish as they are.
+  - **Access Control**: Public.
 
 #### Utility Functions
 

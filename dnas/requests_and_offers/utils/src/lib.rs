@@ -137,9 +137,9 @@ pub fn get_all_revisions_for_entry(
   original_action_hash: OriginalActionHash,
   link_types: impl LinkTypeFilterExt,
 ) -> ExternResult<Vec<Record>> {
-  // Callers may hold a mid-chain Update hash (e.g. the rotating EntityStatus link
-  // target), so resolve the chain's true root: the revision links are anchored at
-  // the original creation action and would otherwise be invisible from here.
+  // Callers may hold a mid-chain Update hash (the latest revision they read back), so
+  // resolve the chain's true root: the revision links are anchored at the original
+  // creation action and would otherwise be invisible from here.
   let original_action_hash = OriginalActionHash(resolve_chain_root(original_action_hash.0));
   let Some(original_record) = get_original_record(original_action_hash.clone())? else {
     return Ok(vec![]);
@@ -153,8 +153,11 @@ pub fn get_all_revisions_for_entry(
     GetStrategy::Network,
   )?;
 
+  // A revision may be linked more than once; fetch each once.
+  let mut seen = std::collections::HashSet::new();
   let records: Vec<Option<Record>> = links
     .into_iter()
+    .filter(|link| seen.insert(link.target.clone()))
     .map(|link| {
       get(
         link

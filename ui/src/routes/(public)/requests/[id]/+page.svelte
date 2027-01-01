@@ -24,6 +24,7 @@
   import { useConnectionGuard } from '$lib/composables/connection/useConnectionGuard';
   import { useAdminStatusGuard } from '$lib/composables/connection/useAdminStatusGuard.svelte';
   import ListingInterest from '$lib/components/exchanges/ListingInterest.svelte';
+  import { listingRetirementNotice } from '$lib/composables/domain/catalogue/useRetirement.svelte';
   import MarkdownRenderer from '$lib/components/shared/MarkdownRenderer.svelte';
   import { stripMarkdown } from '$lib/utils/markdown';
   import { paths } from '$lib/paths';
@@ -87,6 +88,29 @@
    * offers neither Edit nor Remove; an archived one may be removed but not edited.
    */
   const canEdit = $derived.by(() => canDelete && request?.status === ListingStatus.Active);
+
+  /**
+   * Told to the request's author when its service type, or a medium it names, has been
+   * retired (Sam, 31 December): it takes no new proposals, and they are given 14 days to
+   * archive it. Read only for the author, and only while it is active.
+   */
+  let retirementNotice: string | null = $state(null);
+  $effect(() => {
+    const listing = request;
+    retirementNotice = null;
+    if (!listing || !isCreator || listing.status !== ListingStatus.Active) return;
+    let current = true;
+    listingRetirementNotice(listing.service_type_hash, listing.medium_of_exchange_hashes ?? [])
+      .then((notice) => {
+        if (current) retirementNotice = notice;
+      })
+      .catch((err) =>
+        console.warn('Could not read whether this request names a retired item:', err)
+      );
+    return () => {
+      current = false;
+    };
+  });
   const canRemove = $derived.by(
     () => (canDelete || agentIsAdministrator) && request?.status !== ListingStatus.Removed
   );
@@ -289,6 +313,12 @@
       </div>
     {/if}
   </div>
+
+  {#if retirementNotice}
+    <div class="alert variant-soft-warning" data-testid="retirement-notice">
+      <p><span class="variant-filled-warning chip">Retired</span> {retirementNotice}</p>
+    </div>
+  {/if}
 
   {#if error}
     <div class="alert variant-filled-error">

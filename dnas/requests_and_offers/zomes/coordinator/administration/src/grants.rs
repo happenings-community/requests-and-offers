@@ -336,14 +336,14 @@ pub fn entity_accepted(entity: &str, hash: &ActionHash) -> ExternResult<bool> {
 /// its status chain written at or before `at`. A temporary suspension that had ended
 /// by `at` counts as accepted.
 pub fn entity_accepted_at(entity: &str, hash: &ActionHash, at: Timestamp) -> ExternResult<bool> {
-  let Some(latest) = crate::status::get_latest_status_record_for_entity(EntityActionHash {
+  let Some(root) = crate::status::status_chain_root(&EntityActionHash {
     entity: entity.to_string(),
     entity_original_action_hash: OriginalActionHash(hash.clone()),
   })?
   else {
     return Ok(false);
   };
-  let in_effect = crate::status::get_all_revisions_for_status(latest.action_address().clone())?
+  let in_effect = crate::status::get_all_revisions_for_status(root)?
     .into_iter()
     .filter(|record| record.action().timestamp() <= at)
     .max_by_key(|record| record.action().timestamp());
@@ -427,6 +427,17 @@ pub fn holds_strict(
   scope: &Option<ActionHash>,
 ) -> ExternResult<Option<ActionHash>> {
   Ok(covering(live_grants_of(agent)?, ability, scope))
+}
+
+/// As [`holds_strict`], leaving out any grant whose record can't be fetched. For
+/// listing who holds a role (the administrator roster), read on any node: one grant
+/// out of reach must not fail the whole list.
+pub fn holds_unrevoked(
+  agent: &AgentPubKey,
+  ability: &Ability,
+  scope: &Option<ActionHash>,
+) -> ExternResult<Option<ActionHash>> {
+  Ok(covering(held_grants_of(agent)?, ability, scope))
 }
 
 /// The first of these grants that covers an ability in a scope.

@@ -171,6 +171,8 @@ pub enum StatusError {
   AlreadyClosed,
   #[error("This would leave the network with no administrator")]
   LeavesNoAdministrator,
+  #[error("Only another administrator or steward can accept your profile, or give it a temporary suspension")]
+  OwnProfileRaised,
   #[error("This organisation is not approved yet, so there is nothing to close: withdraw the proposal instead")]
   CloseNotApproved,
   #[error("This organisation is suspended, so it cannot be closed until the suspension is lifted")]
@@ -187,6 +189,44 @@ pub enum StatusError {
 pub enum ServiceTypeError {
   #[error("Service type is already approved")]
   AlreadyApproved,
+}
+
+/// Errors the service types and mediums of exchange coordinators return for the
+/// links between the catalogue and the listings that name it.
+#[derive(Debug, Error)]
+pub enum CatalogueError {
+  #[error("A listing's service type and mediums of exchange never change, so their links are never removed: remove or archive the listing instead")]
+  ListingLinksStay,
+}
+
+impl From<CatalogueError> for WasmError {
+  fn from(err: CatalogueError) -> Self {
+    wasm_error!(WasmErrorInner::Guest(err.to_string()))
+  }
+}
+
+/// Errors the exchanges coordinator returns to a caller, for the terms a proposal was
+/// made against (#687 review, points 3 and 4). The texts are what a member sees.
+#[derive(Debug, Error)]
+pub enum ExchangeError {
+  #[error("This medium of exchange has been renamed since the page loaded: reload and propose again")]
+  MediumRenamed,
+  #[error("The offer you named as the return has changed since the page loaded: reload and propose again")]
+  ReturnOfferChanged,
+  #[error("The listing has changed since this proposal was made: both of you need to agree its new terms, so propose again")]
+  ListingRevised,
+  #[error("The offer named as the return has changed since this proposal was made: propose again on its new terms")]
+  ReturnOfferRevised,
+  #[error("This listing's service type has been retired, so it takes no new proposals")]
+  ServiceTypeRetired,
+  #[error("This medium of exchange has been retired: choose another the listing names")]
+  MediumRetired,
+}
+
+impl From<ExchangeError> for WasmError {
+  fn from(err: ExchangeError) -> Self {
+    wasm_error!(WasmErrorInner::Guest(err.to_string()))
+  }
 }
 
 /// Errors the messaging coordinator returns to a caller. The texts are what a member
@@ -703,6 +743,24 @@ pub enum StatusValidationError {
 
   #[error("the accepted index is written with an admin or steward grant: {0}")]
   AcceptedIndexWithoutGrant(String),
+
+  #[error("An EntityStatus link points at a status's first record, not a revision")]
+  EntityStatusLinkNotRoot,
+
+  #[error("An EntityStatus link starts at the record its status names")]
+  EntityStatusLinkOtherEntity,
+
+  #[error("An AllStatuses link points at a status's first record")]
+  AllStatusesLinkTarget,
+
+  #[error("An AcceptedEntity link points at an entity's original record")]
+  AcceptedIndexTarget,
+
+  #[error("{0} links are never tombstoned: readers decide from the status records")]
+  IndexTombstoneRefused(String),
+
+  #[error("A profile is accepted, or given a temporary suspension, only by someone else; the one exception is the network's first administrator, on the root grant")]
+  OwnProfileRaised,
 }
 
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
@@ -846,6 +904,18 @@ pub enum ExchangeValidationError {
 
   #[error("agreement's medium of exchange must be one its listing names")]
   MediumNotOnListing,
+
+  #[error("an agreement's medium revision is a revision of its medium of exchange")]
+  MediumRevisionOfOtherMedium,
+
+  #[error("an agreement's medium label is the name of the medium revision it names")]
+  MediumLabelMismatch,
+
+  #[error("a service return's offer revision is a revision of its offer")]
+  ReturnOfferRevisionOfOtherOffer,
+
+  #[error("an agreement's listing revision is a revision of its listing")]
+  ListingRevisionOfOtherListing,
 
   #[error("a new agreement's return is a service, a currency or a gift, not to be decided")]
   ReciprocalToBeDecided,
@@ -1054,6 +1124,9 @@ pub enum GrantValidationError {
 
   #[error("a grant index is a record and is never tombstoned")]
   IndexTombstoneRefused,
+
+  #[error("an administrator roster link is never tombstoned: removing an administrator revokes their grant, and the roster lists only those whose grant stands")]
+  RosterTombstoneRefused,
 }
 
 /// The reasons an invitation, or a grant or membership accepted from one, is refused
@@ -1376,7 +1449,29 @@ mod validation_reason_tests {
   #[test]
   fn status_reasons_keep_their_text() {
     reads(StatusValidationError::EntityMissing, "a status names the record it belongs to");
+    reads(
+      StatusValidationError::EntityStatusLinkNotRoot,
+      "An EntityStatus link points at a status's first record, not a revision",
+    );
+    reads(
+      StatusValidationError::EntityStatusLinkOtherEntity,
+      "An EntityStatus link starts at the record its status names",
+    );
+    reads(StatusValidationError::AllStatusesLinkTarget, "An AllStatuses link points at a status's first record");
+    reads(StatusValidationError::AcceptedIndexTarget, "An AcceptedEntity link points at an entity's original record");
+    reads(
+      StatusValidationError::IndexTombstoneRefused("EntityStatus".into()),
+      "EntityStatus links are never tombstoned: readers decide from the status records",
+    );
     reads(StatusValidationError::EntityChanged, "a status keeps the record it belongs to");
+    reads(
+      StatusValidationError::OwnProfileRaised,
+      "A profile is accepted, or given a temporary suspension, only by someone else; the one exception is the network's first administrator, on the root grant",
+    );
+    reads(
+      StatusError::OwnProfileRaised,
+      "Only another administrator or steward can accept your profile, or give it a temporary suspension",
+    );
     reads(
       StatusValidationError::PendingForAnothersEntity,
       "an entity's first status is written by the entity's author",
@@ -1491,6 +1586,17 @@ mod validation_reason_tests {
       "listing must be referenced by its Create",
     );
     reads(E::NoEntry("agreement".into()), "agreement has no entry");
+    reads(CatalogueError::ListingLinksStay, "A listing's service type and mediums of exchange never change, so their links are never removed: remove or archive the listing instead");
+    reads(ExchangeError::MediumRenamed, "This medium of exchange has been renamed since the page loaded: reload and propose again");
+    reads(ExchangeError::ReturnOfferChanged, "The offer you named as the return has changed since the page loaded: reload and propose again");
+    reads(ExchangeError::ListingRevised, "The listing has changed since this proposal was made: both of you need to agree its new terms, so propose again");
+    reads(ExchangeError::ReturnOfferRevised, "The offer named as the return has changed since this proposal was made: propose again on its new terms");
+    reads(ExchangeError::ServiceTypeRetired, "This listing's service type has been retired, so it takes no new proposals");
+    reads(ExchangeError::MediumRetired, "This medium of exchange has been retired: choose another the listing names");
+    reads(E::MediumRevisionOfOtherMedium, "an agreement's medium revision is a revision of its medium of exchange");
+    reads(E::MediumLabelMismatch, "an agreement's medium label is the name of the medium revision it names");
+    reads(E::ReturnOfferRevisionOfOtherOffer, "a service return's offer revision is a revision of its offer");
+    reads(E::ListingRevisionOfOtherListing, "an agreement's listing revision is a revision of its listing");
     reads(
       E::TermGiftWithQuantity("primary".into()),
       "primary term of kind gift or tbd carries no quantity",
@@ -1744,6 +1850,10 @@ mod validation_reason_tests {
       "an accepted coordinator role carries its grant",
     );
     reads(
+      OrganizationsError::NotWithdrawable,
+      "Only its creator withdraws an organisation, and only before it is approved",
+    );
+    reads(
       OrganizationsError::ListingsPaused,
       "This organisation is suspended or closed: its listings can only be removed until it is accepted again",
     );
@@ -1871,6 +1981,10 @@ mod validation_reason_tests {
     reads(
       G::IndexTombstoneRefused,
       "a grant index is a record and is never tombstoned",
+    );
+    reads(
+      G::RosterTombstoneRefused,
+      "an administrator roster link is never tombstoned: removing an administrator revokes their grant, and the roster lists only those whose grant stands",
     );
   }
 

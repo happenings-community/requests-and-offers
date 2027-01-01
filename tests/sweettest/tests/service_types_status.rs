@@ -11,7 +11,7 @@
 //! Status zome functions covered here:
 //!   suggest_service_type, get_pending_service_types, get_approved_service_types,
 //!   get_rejected_service_types, approve_service_type, reject_service_type,
-//!   reject_approved_service_type, is_service_type_approved
+//!   delete_service_type (retiring), is_service_type_approved, get_service_type_status
 
 use holochain::prelude::*;
 use holochain::sweettest::*;
@@ -295,10 +295,18 @@ async fn admin_can_reject_pending_service_type() {
     assert!(!is_approved);
 }
 
-/// Admin rejects an already-approved service type.
-/// Translated from `admin-moderation.test.ts / Admin can reject an already approved service type`.
+/// An approved service type is retired, not rejected.
+///
+/// Rejection is for a suggestion still pending: on an approved type `reject_service_type`
+/// refuses. Retiring (`delete_service_type`) is the one way an approved type leaves the
+/// lists, and it is what tells the authors of listings that name it (#234). Once called
+/// `admin_can_reject_approved_service_type`, for a `reject_approved_service_type` that
+/// was removed: it left listings taking no proposals with nothing to tell their authors.
+///
+/// **To make it go red:** let `reject_service_type` decide a type that is not pending:
+/// the approved type is rejected.
 #[tokio::test(flavor = "multi_thread")]
-async fn admin_can_reject_approved_service_type() {
+async fn an_approved_service_type_is_retired_not_rejected() {
     let (conductors, alice, bob, _alice_user_hash, bob_user_hash) = setup().await;
 
     accept_entity(&conductors[0], &alice, ENTITY_USERS, bob_user_hash).await;
@@ -322,16 +330,30 @@ async fn admin_can_reject_approved_service_type() {
         .await;
     assert!(is_approved_before);
 
-    // Then reject the approved one.
-    let _: () = conductors[0]
-        .call(&alice.zome("service_types"), "reject_approved_service_type", hash.clone())
+    // Rejecting it now is refused: rejection is for a pending suggestion.
+    let refused = conductors[0]
+        .call_fallible::<_, ()>(&alice.zome("service_types"), "reject_service_type", hash.clone())
+        .await;
+    assert!(
+        refused.as_ref().is_err_and(|e| format!("{e:?}").contains("Service type is not pending")),
+        "an approved type is not rejected: {refused:?}"
+    );
+
+    // Retiring it takes it off the approved list.
+    let _: ActionHash = conductors[0]
+        .call(&alice.zome("service_types"), "delete_service_type", hash.clone())
         .await;
     await_consistency_s(15, [&alice, &bob]).await.unwrap();
 
+    let status: String = conductors[0]
+        .call(&alice.zome("service_types"), "get_service_type_status", hash.clone())
+        .await;
+    assert_eq!(status, "retired");
     let rejected: Vec<Record> = conductors[0]
         .call(&alice.zome("service_types"), "get_rejected_service_types", ())
         .await;
-    assert!(rejected.iter().any(|r| r.signed_action.hashed.hash == hash));
+    // Belt and braces: the "retired" status above already says it is not rejected.
+    assert!(!rejected.iter().any(|r| r.signed_action.hashed.hash == hash), "retired, not rejected");
 
     let approved: Vec<Record> = conductors[0]
         .call(&alice.zome("service_types"), "get_approved_service_types", ())
@@ -500,7 +522,7 @@ async fn regular_user_cannot_call_create_service_type_directly() {
 
 // ── Edge cases ────────────────────────────────────────────────────────────────
 
-/// A service type can only be in one status list at a time (pending → approved → rejected).
+/// A service type can only be in one status list at a time (pending → approved → retired).
 /// Translated from `edge-cases.test.ts / Service type cannot be in multiple status lists simultaneously`.
 #[tokio::test(flavor = "multi_thread")]
 async fn service_type_state_exclusivity() {
@@ -537,15 +559,15 @@ async fn service_type_state_exclusivity() {
     assert!(in_approved(&a), "Should be in approved");
     assert!(!in_rejected(&r), "Should not be in rejected");
 
-    // After rejection — rejected only.
-    let _: () = conductors[0].call(&alice.zome("service_types"), "reject_approved_service_type", hash.clone()).await;
+    // After retiring — in none of the three lists.
+    let _: ActionHash = conductors[0].call(&alice.zome("service_types"), "delete_service_type", hash.clone()).await;
     await_consistency_s(15, [&alice, &bob]).await.unwrap();
     let p: Vec<Record> = conductors[0].call(&alice.zome("service_types"), "get_pending_service_types", ()).await;
     let a: Vec<Record> = conductors[0].call(&alice.zome("service_types"), "get_approved_service_types", ()).await;
     let r: Vec<Record> = conductors[0].call(&alice.zome("service_types"), "get_rejected_service_types", ()).await;
-    assert!(!in_pending(&p), "Should not be in pending after rejection");
-    assert!(!in_approved(&a), "Should not be in approved after rejection");
-    assert!(in_rejected(&r), "Should be in rejected");
+    assert!(!in_pending(&p), "Should not be in pending after retiring");
+    assert!(!in_approved(&a), "Should not be in approved after retiring");
+    assert!(!in_rejected(&r), "Should not be in rejected after retiring");
 }
 
 /// Approving an already-approved service type fails gracefully.

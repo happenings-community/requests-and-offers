@@ -1019,6 +1019,13 @@ struct ForgedAgreement {
     medium: String,
     medium_hash: ActionHash,
     reciprocal_offer: Option<ActionHash>,
+    /// The revisions the agreement relies on (#687 review, points 3 and 4).
+    #[serde(default)]
+    medium_revision: Option<ActionHash>,
+    #[serde(default)]
+    reciprocal_offer_revision: Option<ActionHash>,
+    #[serde(default)]
+    listing_revision: Option<ActionHash>,
     terms: String,
     delivery_timeframe: serde_json::Value,
     counters: Option<ForgedCountering>,

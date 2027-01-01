@@ -1,7 +1,7 @@
 use hdk::prelude::*;
 use service_types_integrity::{EntryTypes, LinkTypes, ServiceType, ServiceTypeStatus};
 use utils::{
-  errors::{AdministrationError, CommonError, ServiceTypeError},
+  errors::{AdministrationError, CatalogueError, CommonError, ServiceTypeError},
   grants::{can_i, grant_tag, require_grant, Ability},
   links::CatalogueState,
   resolve_chain_root, GetServiceTypeForEntityInput, OriginalActionHash, PreviousActionHash,
@@ -198,17 +198,8 @@ fn latest_service_type_record(original_action_hash: ActionHash) -> ExternResult<
     LinkQuery::new(original_action_hash.clone(), link_type_filter),
     GetStrategy::Network,
   )?;
-  let latest_link = links
-    .into_iter()
-    .max_by(|link_a, link_b| link_a.timestamp.cmp(&link_b.timestamp));
-  let latest_action_hash = match latest_link {
-    Some(link) => link
-      .target
-      .clone()
-      .into_action_hash()
-      .ok_or(CommonError::ActionHashNotFound("service_type".to_string()))?,
-    None => original_action_hash.clone(),
-  };
+  // The newest revision that counts, not the newest link (`latest_counted_revision`).
+  let latest_action_hash = utils::grants::latest_counted_revision(original_action_hash, links)?;
   get(latest_action_hash, GetOptions::default())
 }
 
@@ -319,8 +310,12 @@ fn get_service_types_by_status(status_path: &str) -> ExternResult<Vec<Record>> {
       if !seen.insert(target_hash.clone()) || current_state(&target_hash)? != wanted {
         continue;
       }
-      if let Some(record) = latest_service_type_record(target_hash.clone())? {
-        records.push(record);
+      // One whose latest revision can't be read here is left out, rather than failing
+      // the list, as the mediums list does.
+      match latest_service_type_record(target_hash.clone()) {
+        Ok(Some(record)) => records.push(record),
+        Ok(None) => {}
+        Err(error) => warn!("service type {target_hash} left out of the list: {error:?}"),
       }
     }
   }
@@ -368,68 +363,6 @@ pub fn reject_service_type(service_type_hash: ActionHash) -> ExternResult<()> {
     return Err(CommonError::InvalidData("Service type is not pending".to_string()).into());
   }
   decide(&service_type_hash, CatalogueState::Rejected)?;
-
-  Ok(())
-}
-
-/// Reject an approved service type (admin only)
-/// This will also clean up links to requests and offers
-#[hdk_extern]
-pub fn reject_approved_service_type(service_type_hash: ActionHash) -> ExternResult<()> {
-  // Check if the agent is an administrator
-  let is_admin = check_if_agent_is_administrator(agent_info()?.agent_initial_pubkey)?;
-  if !is_admin {
-    return Err(AdministrationError::Unauthorized.into());
-  }
-
-  // Status paths are keyed by the chain root (see approve_service_type).
-  let service_type_hash = resolve_chain_root(service_type_hash);
-
-  if current_state(&service_type_hash)? != CatalogueState::Approved {
-    return Err(CommonError::InvalidData("Service type is not approved".to_string()).into());
-  }
-  decide(&service_type_hash, CatalogueState::Rejected)?;
-
-  // Clean up links to requests and offers
-  // 1. Get all requests linked to this service type
-  let link_type_filter = LinkTypes::ServiceTypeToRequest
-    .try_into_filter()
-    .map_err(|e| wasm_error!(WasmErrorInner::Guest(e.to_string())))?;
-  let request_links = get_links(
-    LinkQuery::new(service_type_hash.clone(), link_type_filter),
-    GetStrategy::Network,
-  )?;
-
-  // 2. Remove links for each request
-  for link in request_links {
-    if let Some(request_hash) = link.target.clone().into_action_hash() {
-      unlink_from_service_type(ServiceTypeLinkInput {
-        service_type_hash: OriginalActionHash(service_type_hash.clone()),
-        action_hash: OriginalActionHash(request_hash),
-        entity: "request".to_string(),
-      })?;
-    }
-  }
-
-  // 3. Get all offers linked to this service type
-  let link_type_filter = LinkTypes::ServiceTypeToOffer
-    .try_into_filter()
-    .map_err(|e| wasm_error!(WasmErrorInner::Guest(e.to_string())))?;
-  let offer_links = get_links(
-    LinkQuery::new(service_type_hash.clone(), link_type_filter),
-    GetStrategy::Network,
-  )?;
-
-  // 4. Remove links for each offer
-  for link in offer_links {
-    if let Some(offer_hash) = link.target.clone().into_action_hash() {
-      unlink_from_service_type(ServiceTypeLinkInput {
-        service_type_hash: OriginalActionHash(service_type_hash.clone()),
-        action_hash: OriginalActionHash(offer_hash),
-        entity: "offer".to_string(),
-      })?;
-    }
-  }
 
   Ok(())
 }
@@ -555,6 +488,14 @@ pub fn get_service_type_for_entity(
 /// Create a bidirectional link between a service type and a request, offer, or user
 #[hdk_extern]
 pub fn link_to_service_type(input: ServiceTypeLinkInput) -> ExternResult<()> {
+  link_service_type(input, true)
+}
+
+/// Writes the two links between a service type and a request, offer or user. With
+/// `check_approval`, a listing may name only an approved one; an edit relinking the
+/// service type its listing already names skips that, so a listing whose service type
+/// was retired can still be edited (#687 review, point 2).
+fn link_service_type(input: ServiceTypeLinkInput, check_approval: bool) -> ExternResult<()> {
   // Canonicalise at receipt: links must anchor at the chain root regardless
   // of which revision hash the caller holds.
   let mut input = input;
@@ -573,7 +514,7 @@ pub fn link_to_service_type(input: ServiceTypeLinkInput) -> ExternResult<()> {
   };
 
   // For requests and offers, check if the service type is approved
-  if input.entity == "request" || input.entity == "offer" {
+  if check_approval && (input.entity == "request" || input.entity == "offer") {
     let is_approved = is_service_type_approved(input.service_type_hash.0.clone())?;
     if !is_approved {
       return Err(
@@ -602,63 +543,14 @@ pub fn link_to_service_type(input: ServiceTypeLinkInput) -> ExternResult<()> {
   Ok(())
 }
 
-/// Remove bidirectional links between a service type and a request, offer, or user
+/// Refused: the links between a service type and a listing are never removed (#234).
+/// A listing's service type never changes (#257), its entry names it, a removal
+/// leaves the links (readers leave a removed listing out, ruling 51), and a retired
+/// service type stays named by its listings. The call stays so a client
+/// that makes it is told why.
 #[hdk_extern]
-pub fn unlink_from_service_type(input: ServiceTypeLinkInput) -> ExternResult<()> {
-  // Canonicalise at receipt: links must anchor at the chain root regardless
-  // of which revision hash the caller holds.
-  let mut input = input;
-  input.service_type_hash =
-    OriginalActionHash(resolve_chain_root(input.service_type_hash.0.clone()));
-  let (service_to_entity_link_type, entity_to_service_link_type) = match input.entity.as_str() {
-    "request" => (
-      LinkTypes::ServiceTypeToRequest,
-      LinkTypes::RequestToServiceType,
-    ),
-    "offer" => (LinkTypes::ServiceTypeToOffer, LinkTypes::OfferToServiceType),
-    "user" => (LinkTypes::ServiceTypeToUser, LinkTypes::UserToServiceType),
-    _ => {
-      return Err(CommonError::InvalidData("Must be request, offer, or user".to_string()).into())
-    }
-  };
-
-  // Find and delete ServiceType -> Request/Offer links
-  let link_type_filter = service_to_entity_link_type
-    .try_into_filter()
-    .map_err(|e| wasm_error!(WasmErrorInner::Guest(e.to_string())))?;
-  let service_to_entity_links = get_links(
-    LinkQuery::new(input.service_type_hash.clone(), link_type_filter),
-    GetStrategy::Network,
-  )?;
-
-  for link in service_to_entity_links {
-    if let Some(target_hash) = link.target.clone().into_action_hash() {
-      if target_hash == input.action_hash.0 {
-        delete_link(link.create_link_hash, GetOptions::default())?;
-        break;
-      }
-    }
-  }
-
-  // Find and delete Request/Offer -> ServiceType links
-  let link_type_filter = entity_to_service_link_type
-    .try_into_filter()
-    .map_err(|e| wasm_error!(WasmErrorInner::Guest(e.to_string())))?;
-  let entity_to_service_links = get_links(
-    LinkQuery::new(input.action_hash.clone(), link_type_filter),
-    GetStrategy::Network,
-  )?;
-
-  for link in entity_to_service_links {
-    if let Some(target_hash) = link.target.clone().into_action_hash() {
-      if target_hash == input.service_type_hash.0 {
-        delete_link(link.create_link_hash, GetOptions::default())?;
-        break;
-      }
-    }
-  }
-
-  Ok(())
+pub fn unlink_from_service_type(_input: ServiceTypeLinkInput) -> ExternResult<()> {
+  Err(CatalogueError::ListingLinksStay.into())
 }
 
 /// Update service type links for a request, offer, or user
@@ -707,14 +599,36 @@ pub fn update_service_type_links(input: UpdateServiceTypeLinksInput) -> ExternRe
     }
   }
 
+  // What the listing's original already names is kept whatever its state now: a
+  // retired service type stays on a listing being edited. Only a new one must be approved.
+  let named_by_original = if input.entity == "user" {
+    Vec::new()
+  } else {
+    get_links(
+      LinkQuery::new(
+        resolve_chain_root(input.action_hash.0.clone()),
+        entity_to_service_link_type
+          .try_into_filter()
+          .map_err(|e| CommonError::LinkError(e.to_string()))?,
+      ),
+      GetStrategy::Network,
+    )?
+    .into_iter()
+    .filter_map(|link| link.target.into_action_hash())
+    .collect::<Vec<_>>()
+  };
+
   // Add new links
   for new_hash in &input.new_service_type_hashes {
     if !existing_service_type_hashes.contains(new_hash) {
-      link_to_service_type(ServiceTypeLinkInput {
-        service_type_hash: OriginalActionHash(new_hash.clone()),
-        action_hash: input.action_hash.clone(),
-        entity: input.entity.clone(),
-      })?;
+      link_service_type(
+        ServiceTypeLinkInput {
+          service_type_hash: OriginalActionHash(new_hash.clone()),
+          action_hash: input.action_hash.clone(),
+          entity: input.entity.clone(),
+        },
+        !named_by_original.contains(new_hash),
+      )?;
     }
   }
 
@@ -751,22 +665,13 @@ pub fn get_service_types_for_entity(
   Ok(service_type_hashes)
 }
 
-/// Delete all service type links for a request or offer (used when deleting the entity)
+/// Refused, as [`unlink_from_service_type`] is: listings are removed, never deleted
+/// (ruling 51), and their links stay (#234).
 #[hdk_extern]
 pub fn delete_all_service_type_links_for_entity(
-  input: GetServiceTypeForEntityInput,
+  _input: GetServiceTypeForEntityInput,
 ) -> ExternResult<()> {
-  let service_type_hashes = get_service_types_for_entity(input.clone())?;
-
-  for service_type_hash in service_type_hashes {
-    unlink_from_service_type(ServiceTypeLinkInput {
-      service_type_hash: OriginalActionHash(service_type_hash),
-      action_hash: input.original_action_hash.clone(),
-      entity: input.entity.clone(),
-    })?;
-  }
-
-  Ok(())
+  Err(CatalogueError::ListingLinksStay.into())
 }
 
 /// Leaves out each listing whose latest revision is removed (ruling 51).
@@ -784,4 +689,57 @@ fn without_removed(records: Vec<Record>, zome: &str) -> ExternResult<Vec<Record>
   }
   // And one of an organisation that is not accepted, as every public list does.
   Ok(utils::listing_authority::keep_public(kept))
+}
+
+/// Each retired service type, when it was retired, and the active listings that still name
+/// it (#687 review, point 2): what administrators and stewards review after a retirement.
+/// Their authors are told on the listing; after `RETIREMENT_GRACE_DAYS` the listing may be
+/// removed. Every service type ever approved keeps its index link, so the retired ones are
+/// found among them. A listing whose state cannot be read is left out, as the lists do.
+#[hdk_extern]
+pub fn get_listings_naming_retired_service_types(_: ()) -> ExternResult<Vec<utils::listings::RetiredItemListings>> {
+  let filter = |link_type: LinkTypes| {
+    link_type
+      .try_into_filter()
+      .map_err(|e| CommonError::LinkError(e.to_string()))
+  };
+  let mut seen: Vec<ActionHash> = Vec::new();
+  let mut retired = Vec::new();
+  let approved = get_links(
+    LinkQuery::new(get_status_path_hash(APPROVED_SERVICE_TYPES_PATH)?, filter(LinkTypes::AllServiceTypes)?),
+    GetStrategy::Network,
+  )?;
+  for link in approved {
+    let Some(item) = link.target.into_action_hash() else { continue };
+    if seen.contains(&item) {
+      continue;
+    }
+    seen.push(item.clone());
+    let decisions = get_links(LinkQuery::new(item.clone(), filter(LinkTypes::ServiceTypeStatusUpdates)?), GetStrategy::Network)?;
+    let Some((CatalogueState::Retired, retired_at)) = utils::links::latest_catalogue_decision_at(&decisions) else {
+      continue;
+    };
+    let listings = |link_type: LinkTypes, zome: &str| -> ExternResult<Vec<ActionHash>> {
+      let mut roots: Vec<ActionHash> = Vec::new();
+      for link in get_links(LinkQuery::new(item.clone(), filter(link_type)?), GetStrategy::Network)? {
+        let Some(hash) = link.target.into_action_hash() else { continue };
+        let root = resolve_chain_root(hash);
+        if roots.contains(&root) {
+          continue;
+        }
+        match utils::listing_authority::listing_is_active(zome, root.clone()) {
+          Ok(true) => roots.push(root),
+          Ok(false) => {}
+          Err(e) => warn!("leaving out a listing in {zome} whose state could not be read ({root}): {e:?}"),
+        }
+      }
+      Ok(roots)
+    };
+    let offers = listings(LinkTypes::ServiceTypeToOffer, "offers")?;
+    let requests = listings(LinkTypes::ServiceTypeToRequest, "requests")?;
+    if !offers.is_empty() || !requests.is_empty() {
+      retired.push(utils::listings::RetiredItemListings { item, retired_at, offers, requests });
+    }
+  }
+  Ok(retired)
 }

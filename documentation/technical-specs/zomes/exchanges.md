@@ -32,7 +32,12 @@ pub struct Agreement {
   pub receiver: ActionHash,
   pub primary: ExchangeTerm,    // the service provided
   pub reciprocal: ExchangeTerm, // what the provider receives
-  pub medium: String,
+  pub medium: String,             // the medium's name, as the revision below reads
+  pub medium_hash: ActionHash,    // the medium, by its original
+  pub reciprocal_offer: Option<ActionHash>, // a service return's offer, by its original
+  pub medium_revision: Option<ActionHash>,           // the revision `medium` is read from; None for the original
+  pub reciprocal_offer_revision: Option<ActionHash>, // the revision the return's title is read from
+  pub listing_revision: Option<ActionHash>,          // the revision of the listing the agreement was made against
   pub terms: String,
   pub delivery_timeframe: Timeframe, // a preset counted from acceptance, or a window of dates (#380)
   pub counters: Option<Countering>, // set on a counter-proposal (#333)
@@ -56,7 +61,7 @@ Validation may read only what the entry names, through `must_get_valid_record`; 
 | Entry | Who may write it | What must hold |
 |---|---|---|
 | `Interest` | the member the `user` hash resolves to | the listing is a Create; the interest names its own author's user; the author holds no other interest on that listing that they have not withdrawn (read on their own chain) |
-| `Agreement` | either party | provider, receiver and counterparty agree with the listing type and its parties; primary is `Provide` + `Service`; reciprocal is `Receive`; both terms pass the kind rule; `medium` is not blank; `delivery_timeframe` passes the timeframe rule (a window ends after the action that writes it, within 365 days, and does not start after it ends); when `counters` is set, the author is the countered proposal's counterparty, or someone standing for an organisation's listing on that side (`listing_grant`), the previous action is their declining Response to it, and only quantities and the timeframe differ, each quantity present on both sides keeping its unit, and the timeframes compared as values |
+| `Agreement` | either party | provider, receiver and counterparty agree with the listing type and its parties; primary is `Provide` + `Service`; reciprocal is `Receive`; both terms pass the kind rule; `medium` is the name of the medium revision it names (`medium_revision`, or the original), which is a revision of `medium_hash`; a service return's title is read from `reciprocal_offer_revision` (or the original offer), a revision of `reciprocal_offer`; `listing_revision`, when set, is a revision of `listing`; `delivery_timeframe` passes the timeframe rule (a window ends after the action that writes it, within 365 days, and does not start after it ends); when `counters` is set, the author is the countered proposal's counterparty, or someone standing for an organisation's listing on that side (`listing_grant`), the previous action is their declining Response to it, and only quantities and the timeframe differ, each quantity present on both sides keeping its unit, and the timeframes compared as values |
 | `Response` | the agreement's `counterparty`, or a stand-in for it (below) | the agreement is a Create; the author has not already answered it (read on their own chain) |
 | `Completion` | either party, or a stand-in for the listing's side | the agreement is a Create |
 | `Review` | either party, or a stand-in for the listing's side | `rating` is 0 to 5 (a `u8`, so negatives cannot be expressed) |
@@ -143,13 +148,13 @@ A cancellation written before any response reads as *withdrawn* rather than *can
 | `withdraw_interest` | `ActionHash` | `ActionHash` | deletes the interest; the only delete the zome allows |
 | `get_interests_for_listing` | `ActionHash` | `Vec<Record>` | |
 | `get_my_interests` | `()` | `Vec<Record>` | |
-| `create_agreement` | `CreateAgreementInput` | `Record` | parties derived here and re-derived in validation; refuses a removed listing (the coordinator's rule: validation cannot see which revision is latest); refuses a suspended or closed organisation's listing (`ListingsPaused`), and a return offer that is not shown publicly |
-| `respond_to_agreement` | `RespondInput` | `Record` | the counterparty accepts or declines; once, and never after a cancellation, so a withdrawn proposal cannot be accepted; a stand-in never answers a proposal about their own interest; a proposal on a removed listing can be declined, not accepted; an acceptance is refused on a suspended or closed organisation's listing, and when the return offer has since been removed or paused |
-| `counter_agreement` | `CounterAgreementInput` | `Record` | declines the proposal and writes the counter in one call; counterparty (or a stand-in, never for a proposal about their own interest) only, while unanswered and not cancelled; refuses a removed listing, since a counter is a new proposal; refuses a suspended or closed organisation's listing, and a return offer since removed or paused |
+| `create_agreement` | `CreateAgreementInput` | `Record` | parties derived here and re-derived in validation; refuses a removed listing (the coordinator's rule: validation cannot see which revision is latest); refuses a suspended or closed organisation's listing (`ListingsPaused`), and a return offer that is not shown publicly; records the listing's latest revision, and the medium's and the return offer's revisions their label and title come from, refusing a label or title that is not the latest (`MediumRenamed`, `ReturnOfferChanged`); refuses a listing whose service type, or a medium, is no longer approved (`ServiceTypeRetired`, `MediumRetired`) |
+| `respond_to_agreement` | `RespondInput` | `Record` | the counterparty accepts or declines; once, and never after a cancellation, so a withdrawn proposal cannot be accepted; a stand-in never answers a proposal about their own interest; a proposal on a removed listing can be declined, not accepted; an acceptance is refused on a suspended or closed organisation's listing, when the return offer has since been removed or paused, and when the listing or the return offer has a newer revision than the agreement names (`ListingRevised`, `ReturnOfferRevised`): changed terms need both parties to agree again, so a new proposal. Declining is never refused. Validation cannot see which revision is latest, so a modified client can still accept; the parties see the revision the agreement names |
+| `counter_agreement` | `CounterAgreementInput` | `Record` | declines the proposal and writes the counter in one call; counterparty (or a stand-in, never for a proposal about their own interest) only, while unanswered and not cancelled; refuses a removed listing, since a counter is a new proposal; refuses a suspended or closed organisation's listing, a return offer since removed or paused, and a proposal whose listing or return offer has changed since (`ListingRevised`, `ReturnOfferRevised`), as a counter keeps its terms, or whose service type or medium has been retired |
 | `complete_agreement` | `ActionHash` | `Record` | one completion per side (a party, or someone standing for the listing's side) |
 | `review_agreement` | `ReviewInput` | `Record` | |
 | `cancel_agreement` | `CancelInput` | `Record` | |
-| `get_exchange` | `ActionHash` | `Exchange` | the read model: agreement, children, derived status, and `countered_by` when a counter answers it |
+| `get_exchange` | `ActionHash` | `Exchange` | the read model: agreement, children, derived status, `countered_by` when a counter answers it, and `revised` on an open proposal whose listing or return offer has changed since it was made (the exchange page then offers Decline or Withdraw, with a "Revised" chip, and neither Accept nor Counter) |
 | `get_my_exchanges` | `()` | `Vec<Exchange>` | both roles, through `UserAgreements` |
 | `get_exchanges_for_listing` | `ActionHash` | `Vec<Exchange>` | |
 

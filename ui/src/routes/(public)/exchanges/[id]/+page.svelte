@@ -234,8 +234,22 @@
     {#if role && state !== 'withdrawn' && state !== 'declined' && state !== 'cancelled'}
       <div class="card space-y-3 p-4">
         {#if state === 'proposed'}
+          {#if exchange.revised}
+            <!--
+              The listing, or the offer named as the return, changed after this proposal
+              was made (Sam, 31 December): the terms need agreeing again, so the zome takes
+              a decline or a withdrawal and nothing else.
+            -->
+            <p data-testid="revised">
+              <span class="variant-soft-warning chip">Revised</span>
+              The listing or the offer named as the return has changed since this proposal was made.
+              To agree on the new terms, {iWroteIt ? 'withdraw it' : 'decline it'} and propose again.
+            </p>
+          {/if}
           {#if iWroteIt}
-            <p>Waiting for {other?.name ?? 'them'} to accept, counter or decline.</p>
+            {#if !exchange.revised}
+              <p>Waiting for {other?.name ?? 'them'} to accept, counter or decline.</p>
+            {/if}
             <button class="variant-ghost-surface btn btn-sm" onclick={withdraw} disabled={busy}>
               Withdraw proposal
             </button>
@@ -245,18 +259,20 @@
               top of the page, Go to chat where this network has messaging and Contact
               where it has not. A second door beside the actions showed both at once.
             -->
-            <p>
-              {other?.name ?? 'They'} sent this proposal. Accept it to form the agreement, counter with
-              your own, or decline.
-            </p>
-            <div class="flex flex-wrap gap-2">
-              <button class="variant-filled-secondary btn" onclick={counter} disabled={busy}
-                >Counter</button
-              >
-              <button class="variant-filled-primary btn" onclick={accept} disabled={busy}
-                >Accept and form agreement</button
-              >
-            </div>
+            {#if !exchange.revised}
+              <p>
+                {other?.name ?? 'They'} sent this proposal. Accept it to form the agreement, counter
+                with your own, or decline.
+              </p>
+              <div class="flex flex-wrap gap-2">
+                <button class="variant-filled-secondary btn" onclick={counter} disabled={busy}
+                  >Counter</button
+                >
+                <button class="variant-filled-primary btn" onclick={accept} disabled={busy}
+                  >Accept and form agreement</button
+                >
+              </div>
+            {/if}
             <!--
               The note goes with Decline alone (Sam, 5 November). It sat above all three
               buttons as "A note, if declining", so a note typed before Accept was written

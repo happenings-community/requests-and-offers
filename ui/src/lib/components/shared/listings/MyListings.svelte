@@ -17,6 +17,9 @@
     type MyListingSets
   } from '$lib/utils/my-listings';
   import { paths, readView } from '$lib/paths';
+  import { encodeHashToBase64 } from '@holochain/client';
+  import { retiredListingIds } from '$lib/composables/domain/catalogue/useRetirement.svelte';
+  import { RETIREMENT_GRACE_DAYS } from '$lib/utils/retirement';
 
   /**
    * My Listings (#344), as the design system lays it out: count cards that
@@ -95,6 +98,25 @@
   const counts = $derived(listingCounts(sets));
   const shown = $derived(listingsFor(view, sets));
 
+  /**
+   * Active listings that name a retired service type or medium (Sam, 31 December): they
+   * take no new proposals, and their author is asked to archive them. Read once with the
+   * lists; a failed read only leaves the notice out.
+   */
+  let retiredIds = $state<Set<string>>(new Set());
+  const needsAttention = $derived(
+    [
+      ...sets.activeRequests.map((listing) => ({
+        listing,
+        href: paths.requestDetail(listing.original_action_hash)
+      })),
+      ...sets.activeOffers.map((listing) => ({
+        listing,
+        href: paths.offerDetail(listing.original_action_hash)
+      }))
+    ].filter(({ listing }) => retiredIds.has(encodeHashToBase64(listing.original_action_hash)))
+  );
+
   async function load() {
     error = null;
     try {
@@ -128,6 +150,9 @@
 
   onMount(() => {
     load();
+    retiredListingIds()
+      .then((ids) => (retiredIds = ids))
+      .catch(() => {});
     // For where each interest's exchange stands. If this read fails, Send a
     // proposal shows where a status would have.
     runEffect(exchangesStore.loadMyExchanges()).catch(() => {});
@@ -162,6 +187,27 @@
       </button>
     {/each}
   </div>
+
+  {#if needsAttention.length > 0}
+    <div class="alert variant-soft-warning" data-testid="retired-listings">
+      <div class="alert-message">
+        <p>
+          <span class="variant-filled-warning chip">Retired</span>
+          {needsAttention.length === 1
+            ? 'One of your listings names'
+            : `${needsAttention.length} of your listings name`}
+          a retired service type or medium of exchange, so takes no new proposals. Archive it, and post
+          a new listing if you still want to; after {RETIREMENT_GRACE_DAYS} days an administrator may
+          remove it.
+        </p>
+        <ul class="list-inside list-disc">
+          {#each needsAttention as { listing, href } (href)}
+            <li><a class="anchor" {href}>{listing.title}</a></li>
+          {/each}
+        </ul>
+      </div>
+    </div>
+  {/if}
 
   {#if error}
     <div class="card space-y-3 p-6 text-center">

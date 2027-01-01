@@ -1,13 +1,16 @@
 use exchanges_integrity::*;
 use hdk::prelude::*;
 use utils::{
-  errors::{AdministrationError, CommonError},
+  errors::{AdministrationError, CommonError, ExchangeError},
   find_original_action_hash,
   grants::{can_i, require_grant, Ability},
   listing_authority::ListingOrganisation,
 };
 
-use crate::external_calls::{check_if_entity_is_accepted, get_agent_user, get_user_active_offers};
+use crate::external_calls::{
+  check_if_entity_is_accepted, get_agent_user, get_latest_medium_of_exchange_record, get_latest_offer_record,
+  get_latest_request_record, get_user_active_offers, is_medium_of_exchange_approved, is_service_type_approved,
+};
 
 // ---------------------------------------------------------------------------
 // Inputs
@@ -104,6 +107,9 @@ pub struct Exchange {
   /// same negotiation. The previous round is on the agreement itself, in
   /// `counters`.
   pub countered_by: Option<ActionHash>,
+  /// An open proposal whose listing, or service return's offer, has changed since it
+  /// was made: it can be declined, not accepted or countered. False once answered.
+  pub revised: bool,
 }
 
 // ---------------------------------------------------------------------------
@@ -211,7 +217,67 @@ fn refuse_if_removed(listing: &ActionHash, kind: &ListingType) -> ExternResult<(
   Ok(())
 }
 
-/// The same for a proposal's return offer, when it names one: nothing is agreed on an
+/// The revision of `original` its readers show as the latest, or `None` when that is
+/// the original itself. What an agreement records, so validation reads that revision.
+fn beyond_original(original: &ActionHash, latest: Option<Record>) -> Option<ActionHash> {
+  latest.map(|record| record.action_address().clone()).filter(|hash| hash != original)
+}
+
+/// The listing's latest revision, as its readers show it, beyond the original.
+fn listing_revision_now(listing: &ActionHash, listing_type: &ListingType) -> ExternResult<Option<ActionHash>> {
+  let latest = match listing_type {
+    ListingType::Offer => get_latest_offer_record(listing.clone())?,
+    ListingType::Request => get_latest_request_record(listing.clone())?,
+  };
+  Ok(beyond_original(listing, latest))
+}
+
+/// An agreement is accepted only on the terms it was made against: the listing, and a
+/// service return's offer, as they read then (Sam, 31 December). A revised one needs
+/// both parties to agree again, so a new proposal. Declining is never refused.
+fn refuse_if_terms_moved(agreement: &Agreement) -> ExternResult<()> {
+  match terms_moved(agreement)? {
+    Some(moved) => Err(moved.into()),
+    None => Ok(()),
+  }
+}
+
+/// Which of an agreement's terms has a newer revision than it names, if any.
+fn terms_moved(agreement: &Agreement) -> ExternResult<Option<ExchangeError>> {
+  if listing_revision_now(&agreement.listing, &agreement.listing_type)? != agreement.listing_revision {
+    return Ok(Some(ExchangeError::ListingRevised));
+  }
+  if let Some(offer) = &agreement.reciprocal_offer {
+    if beyond_original(offer, get_latest_offer_record(offer.clone())?) != agreement.reciprocal_offer_revision {
+      return Ok(Some(ExchangeError::ReturnOfferRevised));
+    }
+  }
+  Ok(None)
+}
+
+/// A proposal or counter is new business, which a retired catalogue item takes no more
+/// of (Sam, 31 December): the listing's service type, and the medium it is settled in,
+/// must still be approved. Open exchanges finish as they are.
+fn refuse_if_retired(listing: &ActionHash, listing_type: &ListingType, medium: &ActionHash) -> ExternResult<()> {
+  let latest = match listing_type {
+    ListingType::Offer => get_latest_offer_record(listing.clone())?,
+    ListingType::Request => get_latest_request_record(listing.clone())?,
+  };
+  let service_type = latest
+    .and_then(|record| record.entry().to_app_option::<utils::listings::ListingServiceType>().ok().flatten())
+    .and_then(|named| named.service_type_hash);
+  if let Some(service_type) = service_type {
+    if !is_service_type_approved(service_type)? {
+      return Err(ExchangeError::ServiceTypeRetired.into());
+    }
+  }
+  if !is_medium_of_exchange_approved(medium.clone())? {
+    return Err(ExchangeError::MediumRetired.into());
+  }
+  Ok(())
+}
+
+/// As [`refuse_if_removed`], for a proposal's return offer when it names one: nothing is agreed on an
 /// offer since removed, or one whose organisation is suspended or closed (Sam, 30
 /// December). Asked on accepting and countering; proposing asks it of the giver's
 /// offers directly.
@@ -425,6 +491,7 @@ fn assemble(agreement_record: Record) -> ExternResult<Exchange> {
     receiver_completion.is_some(),
     provider_review.is_some() && receiver_review.is_some(),
   )?;
+  let revised = matches!(status, ExchangeStatus::Proposed) && terms_moved(&agreement)?.is_some();
   Ok(Exchange {
     agreement: agreement_record,
     response,
@@ -435,6 +502,7 @@ fn assemble(agreement_record: Record) -> ExternResult<Exchange> {
     cancellation,
     status,
     countered_by,
+    revised,
   })
 }
 
@@ -561,25 +629,45 @@ pub fn create_agreement(input: CreateAgreementInput) -> ExternResult<Record> {
   };
 
   let medium_hash = root(input.medium_hash)?;
+  refuse_if_retired(&listing, &input.listing_type, &medium_hash)?;
+  // The label names the revision whose name it shows: the latest, as the page reads
+  // it. A label that is not the latest name was read before a rename.
+  let latest_medium = get_latest_medium_of_exchange_record(medium_hash.clone())?;
+  let latest_name = latest_medium
+    .as_ref()
+    .and_then(|record| record.entry().to_app_option::<utils::listings::MediumName>().ok().flatten())
+    .map(|medium| medium.name);
+  if latest_name.as_deref() != Some(input.medium.as_str()) {
+    return Err(ExchangeError::MediumRenamed.into());
+  }
+  let medium_revision = beyond_original(&medium_hash, latest_medium);
+  let listing_revision = listing_revision_now(&listing, &input.listing_type)?;
   // Validation reads the offer itself but not whether it is still active, which is a
   // status on its latest revision: that is checked here, once, at writing.
-  let reciprocal_offer = match input.reciprocal_offer {
-    None => None,
+  let (reciprocal_offer, reciprocal_offer_revision) = match input.reciprocal_offer {
+    None => (None, None),
     Some(offer) => {
       let offer = root(offer)?;
-      let active = get_user_active_offers(receiver.clone())?
-        .iter()
-        .map(|record| root(record.action_address().clone()))
-        .collect::<ExternResult<Vec<_>>>()?;
-      if !active.contains(&offer) {
+      let mut latest = None;
+      for record in get_user_active_offers(receiver.clone())? {
+        if root(record.action_address().clone())? == offer {
+          latest = Some(record);
+        }
+      }
+      let Some(latest) = latest else {
         return Err(CommonError::InvalidData("the return's offer is not one of the giver's active offers".to_string()).into());
+      };
+      let title = latest.entry().to_app_option::<utils::listings::OfferTitle>().ok().flatten().map(|offer| offer.title);
+      if title.as_deref() != Some(input.reciprocal.resource_conforms_to.as_str()) {
+        return Err(ExchangeError::ReturnOfferChanged.into());
       }
       // The giver's own list shows them everything, a paused organisation's offers
       // included, so whether the return's offer is shown publicly is asked here.
       if !utils::listing_authority::revision_shown_publicly(&offer)? {
         return Err(utils::errors::OrganizationsError::ListingsPaused.into());
       }
-      Some(offer)
+      let revision = beyond_original(&offer, Some(latest));
+      (Some(offer), revision)
     }
   };
   let grant = require_grant(Ability::Participate, None)?;
@@ -595,6 +683,9 @@ pub fn create_agreement(input: CreateAgreementInput) -> ExternResult<Record> {
     medium: input.medium,
     medium_hash,
     reciprocal_offer,
+    medium_revision,
+    reciprocal_offer_revision,
+    listing_revision,
     terms: input.terms,
     delivery_timeframe: input.delivery_timeframe,
     counters: None,
@@ -622,6 +713,9 @@ pub fn counter_agreement(input: CounterAgreementInput) -> ExternResult<Record> {
   // A counter is a new proposal, which a removed listing does not take (ruling 51).
   refuse_if_removed(&countered.listing, &countered.listing_type)?;
   refuse_if_return_gone(&countered.reciprocal_offer)?;
+  // A counter keeps the proposal's terms, so it cannot go ahead on terms that moved.
+  refuse_if_terms_moved(&countered)?;
+  refuse_if_retired(&countered.listing, &countered.listing_type, &countered.medium_hash)?;
   if !links_from(countered_hash.clone(), LinkTypes::AgreementResponses)?.is_empty() {
     return Err(CommonError::InvalidData("this proposal already has a response".to_string()).into());
   }
@@ -662,6 +756,9 @@ pub fn counter_agreement(input: CounterAgreementInput) -> ExternResult<Record> {
     medium: countered.medium.clone(),
     medium_hash: countered.medium_hash.clone(),
     reciprocal_offer: countered.reciprocal_offer.clone(),
+    medium_revision: countered.medium_revision.clone(),
+    reciprocal_offer_revision: countered.reciprocal_offer_revision.clone(),
+    listing_revision: countered.listing_revision.clone(),
     terms: countered.terms.clone(),
     delivery_timeframe: input.delivery_timeframe,
     grant: Some(grant),
@@ -706,6 +803,7 @@ pub fn respond_to_agreement(input: RespondInput) -> ExternResult<Record> {
   if input.accepted {
     refuse_if_removed(&agreement.listing, &agreement.listing_type)?;
     refuse_if_return_gone(&agreement.reciprocal_offer)?;
+    refuse_if_terms_moved(&agreement)?;
   }
   let hash = create_entry(&EntryTypes::Response(Response {
     agreement: agreement_hash.clone(),

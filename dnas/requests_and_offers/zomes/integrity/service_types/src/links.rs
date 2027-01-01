@@ -55,35 +55,37 @@ fn spec(link_type: &LinkTypes) -> Spec {
     },
     // A listing's links to its service type. Written by the listing's author, and
     // by an administrator editing someone else's listing, so the writer stays
-    // open; tombstoned on edit and rejection the same way. A removal leaves them:
-    // readers leave a removed listing out (ruling 51).
+    // open. Never tombstoned (#234): a listing's service type never changes
+    // (#257) and its entry names it, a removal leaves them (readers leave a
+    // removed listing out, ruling 51), and a retired service type stays
+    // named by the listings that name it.
     LinkTypes::ServiceTypeToRequest => Spec {
       name: "ServiceTypeToRequest",
       base: End::Record(&[SERVICE_TYPE]),
       target: End::Record(&[REQUEST]),
       writer: Writer::Open,
-      tombstone: Tombstone::Open,
+      tombstone: Tombstone::Never,
     },
     LinkTypes::RequestToServiceType => Spec {
       name: "RequestToServiceType",
       base: End::Record(&[REQUEST]),
       target: End::Record(&[SERVICE_TYPE]),
       writer: Writer::Open,
-      tombstone: Tombstone::Open,
+      tombstone: Tombstone::Never,
     },
     LinkTypes::ServiceTypeToOffer => Spec {
       name: "ServiceTypeToOffer",
       base: End::Record(&[SERVICE_TYPE]),
       target: End::Record(&[OFFER]),
       writer: Writer::Open,
-      tombstone: Tombstone::Open,
+      tombstone: Tombstone::Never,
     },
     LinkTypes::OfferToServiceType => Spec {
       name: "OfferToServiceType",
       base: End::Record(&[OFFER]),
       target: End::Record(&[SERVICE_TYPE]),
       writer: Writer::Open,
-      tombstone: Tombstone::Open,
+      tombstone: Tombstone::Never,
     },
     // Nothing writes these: the coordinator's generic "user" branch has no
     // caller, in the DNA or the interface. So every create is refused (see
@@ -155,7 +157,13 @@ pub fn validate_create_link(
     LinkTypes::ServiceTypeToRequest => listing_link(link_type, author, base, target, tag, target, base, REQUESTS_INTEGRITY_ZOME),
     LinkTypes::OfferToServiceType => listing_link(link_type, author, base, target, tag, base, target, OFFERS_INTEGRITY_ZOME),
     LinkTypes::ServiceTypeToOffer => listing_link(link_type, author, base, target, tag, target, base, OFFERS_INTEGRITY_ZOME),
-    other => check_create(&spec(other), author, base, target, tag),
+    // The update chain: the revision's author links it, and it must be a revision of
+    // this very item (`check_update_link`). Without the second, a member could create an
+    // item of their own and link it as the latest revision of an approved one.
+    LinkTypes::ServiceTypeUpdates => match check_create(&spec(link_type), author, base, target, tag)? {
+      ValidateCallbackResult::Valid => utils::listing_authority::check_update_link(base, target, "ServiceTypeUpdates", "a service type"),
+      other => Ok(other),
+    },
   }
 }
 

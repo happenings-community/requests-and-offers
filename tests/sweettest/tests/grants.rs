@@ -1820,12 +1820,26 @@ async fn an_administrator_who_suspended_the_other_cannot_then_step_down() {
 /// validation allows because she holds ChangeStatus. Nobody counts as an
 /// administrator now, and still Alice is not offered the seat, and her claim is refused.
 ///
-/// **To make this go red:** let `is_there_an_administrator` (or `authority_for`'s
-/// bootstrap) ask `live_administrators()` again: Alice is offered the seat.
+/// She then links her earlier acceptance, which she wrote herself, into her chain
+/// again: valid, and she still reads rejected, since a status is its newest revision
+/// by when it was written, not the target of the newest link. Nor can she point her
+/// profile, or the status index, at that revision: a status link and an index link
+/// point only at a status's first record. Nor, on her admin grant, can she put that
+/// revision into the accepted index: it points only at an entity's original record.
+///
+/// **To make this go red:**
+/// - let `is_there_an_administrator` (or `authority_for`'s bootstrap) ask
+///   `live_administrators()` again: Alice is offered the seat;
+/// - let `latest_status_record` take the target of the newest `StatusUpdates` link:
+///   her relinked acceptance reads as current, and she counts again;
+/// - drop the first-record check from `validate_create_link_entity_status`: her
+///   profile is pointed at a revision.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_first_administrator_seat_never_reopens() {
     const STATUS_UPDATES_LINK: u8 = 2; // LinkTypes::StatusUpdates in administration_integrity
-    const ENTITY_STATUS_LINK: u8 = 4; // LinkTypes::EntityStatus
+    const ALL_STATUSES_LINK: u8 = 3;
+    const ENTITY_STATUS_LINK: u8 = 4;
+    const ACCEPTED_ENTITY_LINK: u8 = 5;
     let (conductors, cells, mallory) = setup_agents_and_a_forger(1, false).await;
     let alice = &cells[0];
     let hers: Record = conductors[1]
@@ -1840,7 +1854,7 @@ async fn the_first_administrator_seat_never_reopens() {
         .await
         .expect("Mallory administers the network, accepted when seated");
 
-    // Past the app: a rejection of her own profile, and the link that makes it the latest.
+    // Past the app: a rejection of her own profile, linked into her status chain.
     let current = status_of(&conductors[1], &mallory, &her_user).await;
     // Pending, then accepted when she was seated: the accepted revision's original is the root.
     let root = match &current.action().data {
@@ -1855,30 +1869,57 @@ async fn the_first_administrator_seat_never_reopens() {
             status_type: "rejected".to_string(),
             reason: Some("stepping away".to_string()),
             suspended_until: None,
-            grant: Some(her_admin),
+            grant: Some(her_admin.clone()),
             entity: Some(her_user.clone()),
         },
     )
     .await
     .expect("validation lets an administrator change a status, her own included");
-    forge_link(&conductors[1], &mallory, root.into(), rejected.clone().into(), administration, STATUS_UPDATES_LINK, vec![])
+    forge_link(&conductors[1], &mallory, root.clone().into(), rejected.clone().into(), administration, STATUS_UPDATES_LINK, vec![])
         .await
         .expect("and link it into the status chain");
-    // Rotate her profile's EntityStatus link to it, as the app does on every change:
-    // readers start from that link.
-    let pointer: Link = conductors[1]
-        .call(
-            &mallory.zome("administration"),
-            "get_entity_status_link",
-            serde_json::json!({ "entity": ENTITY_USERS, "entity_original_action_hash": her_user }),
-        )
-        .await;
-    forge_delete_link(&conductors[1], &mallory, pointer.create_link_hash)
+    // Her acceptance, which she wrote when seated, linked again after the rejection:
+    // valid, and the rejection is still her newest revision.
+    forge_link(&conductors[1], &mallory, root.into(), current.action_address().clone().into(), administration, STATUS_UPDATES_LINK, vec![])
         .await
-        .expect("her old status pointer goes");
-    forge_link(&conductors[1], &mallory, her_user.clone().into(), rejected.into(), administration, ENTITY_STATUS_LINK, vec![])
-        .await
-        .expect("and points at the rejection");
+        .expect("a revision's author may link it again");
+    // A status link, or an index link, to a revision: refused.
+    let at_a_revision = forge_link(
+        &conductors[1],
+        &mallory,
+        her_user.clone().into(),
+        current.action_address().clone().into(),
+        administration,
+        ENTITY_STATUS_LINK,
+        vec![],
+    )
+    .await;
+    refused(&at_a_revision, "An EntityStatus link points at a status's first record, not a revision", "her profile pointed at a revision of her status");
+    let statuses: EntryHash = conductors[1].call(&mallory.zome("forge"), "forge_path_hash", "users.status".to_string()).await;
+    let indexed = forge_link(
+        &conductors[1],
+        &mallory,
+        statuses.into(),
+        current.action_address().clone().into(),
+        administration,
+        ALL_STATUSES_LINK,
+        vec![],
+    )
+    .await;
+    refused(&indexed, "An AllStatuses link points at a status's first record", "the status index pointed at a revision");
+    // The accepted index, on her admin grant, pointed at something that is no entity.
+    let accepted: EntryHash = conductors[1].call(&mallory.zome("forge"), "forge_path_hash", "users.status.accepted".to_string()).await;
+    let junk = forge_link(
+        &conductors[1],
+        &mallory,
+        accepted.into(),
+        current.action_address().clone().into(),
+        administration,
+        ACCEPTED_ENTITY_LINK,
+        her_admin.get_raw_39().to_vec(),
+    )
+    .await;
+    refused(&junk, "An AcceptedEntity link points at an entity's original record", "the accepted index pointed at a status revision");
 
     conductors[0]
         .call::<_, Record>(&alice.zome("users_organizations"), "create_user", sample_user("Alice"))
@@ -3273,10 +3314,10 @@ async fn a_grant_index_link_is_the_granters_record_of_a_real_grant() {
 
 /// The network is never left with no administrator, counted from the grants.
 ///
-/// Mallory, the second administrator, revokes her own admin grant past the app, so the
-/// roster still lists two administrators where the grants say one. The guard used to
-/// count roster links, and so let the one administrator who was left be removed (found
-/// on the home server run of 12 November). Removing Alice is refused; and `revoke_role`
+/// Mallory, the second administrator, revokes her own admin grant past the app; her
+/// roster link stays, so there are two roster links where the grants say one
+/// administrator. The guard used to count roster links, and so let the one
+/// administrator who was left be removed (found on the home server run of 12 November). Removing Alice is refused; and `revoke_role`
 /// and `revoke_roles_of`, which once revoked an admin grant alone, refuse any admin
 /// grant: an administrator leaves only by `remove_administrator`.
 ///
@@ -3499,38 +3540,51 @@ async fn a_grant_is_refused_when_its_author_has_no_authority_for_it() {
     );
 }
 
-/// An administrator whose roster link is gone can still be removed.
+/// Removing an administrator leaves their roster links, and takes them off the roster.
 ///
-/// The roster is an index for listing administrators, and anyone can
-/// tombstone a roster link (no rule refuses it yet). `remove_administrator`
-/// used to fail when it could not find the link, so one forged tombstone made
-/// an administrator impossible to remove. Mallory tombstones her own.
+/// The roster is an index for listing administrators. Its links are never
+/// tombstoned: a tombstone carries no grant, so one open to anyone could hide an
+/// administrator from the list. Mallory, an administrator with a modified client,
+/// tries to tombstone her own `AllAdministrators` and `AgentAdministrators` links:
+/// both refused. Alice then removes her through the app. Her grant is revoked, her
+/// roster links stay, and the roster no longer lists her: it lists only people whose
+/// admin grant stands.
 ///
-/// **To make it go red:** have `remove_administrator` return an error when the
-/// entity's `AllAdministrators` link is not found.
+/// Mallory with a modified client; the removal through the app.
+///
+/// **To make it go red:**
+/// - drop the `RosterTombstoneRefused` arm from the administration integrity zome:
+///   her tombstones are written;
+/// - have `get_all_administrators_links` return every link, unfiltered: the roster
+///   still lists her after the removal.
 #[tokio::test(flavor = "multi_thread")]
-async fn an_administrator_whose_roster_link_is_gone_can_still_be_removed() {
+async fn removing_an_administrator_leaves_their_roster_links_and_takes_them_off_the_roster() {
+    const ALL_ADMINISTRATORS_LINK: u8 = 0; // LinkTypes::AllAdministrators
+    const AGENT_ADMINISTRATORS_LINK: u8 = 1; // LinkTypes::AgentAdministrators
     let (conductors, cells, mallory) = setup_agents_and_a_forger(1, true).await;
     let alice = &cells[0];
     let users = everyone_accepted(&conductors, &[alice, &mallory]).await;
     let me = mallory.agent_pubkey().clone();
     made_administrator(&conductors, alice, &mallory, &users[1]).await;
+    let administration = zome_index(&conductors[1], &mallory, "administration_integrity").await;
+    let roster_path: EntryHash = conductors[1]
+        .call(&mallory.zome("forge"), "forge_path_hash", "network.administrators".to_string())
+        .await;
+    let roster_path = AnyLinkableHash::from(roster_path);
 
     let roster: Vec<Link> = conductors[1]
-        .call(
-            &mallory.zome("administration"),
-            "get_all_administrators_links",
-            "network".to_string(),
-        )
+        .call(&mallory.zome("administration"), "get_all_administrators_links", "network".to_string())
         .await;
     let mine = roster
         .into_iter()
         .find(|link| link.target == users[1].clone().into())
-        .expect("Mallory's entity is on the roster");
-    forge_delete_link(&conductors[1], &mallory, mine.create_link_hash)
-        .await
-        .expect("no rule refuses a tombstone on a roster link yet");
-    await_consistency_s(15, [alice, &mallory]).await.unwrap();
+        .expect("Mallory's profile is on the roster");
+    let gone = forge_delete_link(&conductors[1], &mallory, mine.create_link_hash.clone()).await;
+    refused(&gone, "an administrator roster link is never tombstoned", "Mallory's roster entry tombstoned");
+    let agent_links = links_of(&conductors[1], &mallory, me.clone().into(), administration, AGENT_ADMINISTRATORS_LINK).await;
+    let agent_link = agent_links.first().expect("Mallory's key links to the roster");
+    let gone = forge_delete_link(&conductors[1], &mallory, agent_link.create_link_hash.clone()).await;
+    refused(&gone, "an administrator roster link is never tombstoned", "Mallory's AgentAdministrators link tombstoned");
 
     let removed: bool = conductors[0]
         .call(
@@ -3543,12 +3597,30 @@ async fn an_administrator_whose_roster_link_is_gone_can_still_be_removed() {
             }),
         )
         .await;
-    assert!(removed, "Alice removes Mallory though her roster link is gone");
+    assert!(removed, "Alice removes Mallory through the app");
     await_consistency_s(15, [alice, &mallory]).await.unwrap();
-    assert_eq!(
-        admin_grant_of(&conductors[0], alice, &me).await,
-        None,
-        "and the removal took her grant"
+    assert_eq!(admin_grant_of(&conductors[0], alice, &me).await, None, "the removal took her grant");
+
+    let listed: Vec<Link> = conductors[0]
+        .call(&alice.zome("administration"), "get_all_administrators_links", "network".to_string())
+        .await;
+    assert!(
+        !listed.iter().any(|link| link.target == users[1].clone().into()),
+        "the roster no longer lists her"
+    );
+    assert!(
+        listed.iter().any(|link| link.target == users[0].clone().into()),
+        "and still lists Alice"
+    );
+    let kept = links_of(&conductors[1], &mallory, roster_path, administration, ALL_ADMINISTRATORS_LINK).await;
+    assert!(
+        kept.iter().any(|link| link.create_link_hash == mine.create_link_hash),
+        "her roster link stays"
+    );
+    let kept = links_of(&conductors[1], &mallory, me.clone().into(), administration, AGENT_ADMINISTRATORS_LINK).await;
+    assert!(
+        kept.iter().any(|link| link.create_link_hash == agent_link.create_link_hash),
+        "and so does her AgentAdministrators link"
     );
 }
 
@@ -3585,21 +3657,24 @@ async fn an_administrator_revoked_past_the_app_can_be_added_again() {
     );
 }
 
-/// With the roster emptied by a forged tombstone, a new user still registers,
-/// and does not become an administrator.
-///
-/// No progenitor key. Alice claims the first administrator seat. Mallory
-/// tombstones Alice's roster link, which no rule refuses yet. `create_user`
-/// once offered the root to the first user and decided "first" by the roster:
-/// read that way, Bob would have been made an administrator, or `create_user`
-/// would have failed for him and everyone after him. Since #600 `create_user`
-/// asks nothing on a keyless network, and Bob must still register as a plain
+/// The roster cannot be emptied by tombstones, and a new user registers as a plain
 /// member.
 ///
-/// **To make it go red:** have `create_user` register the first user again and
-/// decide "first" from `get_all_administrators_links`: Bob's registration fails.
+/// No progenitor key. Alice claims the first administrator seat. Mallory, with a
+/// modified client, tries to tombstone every roster link: each is refused, and the
+/// roster still lists Alice. `create_user` once offered the root to the first user and
+/// decided "first" by the roster, so an emptied roster would have made Bob an
+/// administrator. Since #600 `create_user` asks nothing on a keyless network, and Bob
+/// registers as a plain member.
+///
+/// Mallory with a modified client.
+///
+/// **To make it go red:**
+/// - drop the `RosterTombstoneRefused` arm: her tombstones are written;
+/// - have `create_user` register the first user again and decide "first" from
+///   `get_all_administrators_links`: Bob is made an administrator.
 #[tokio::test(flavor = "multi_thread")]
-async fn a_new_user_registers_when_the_roster_has_been_emptied() {
+async fn a_new_user_registers_as_a_member_and_the_roster_cannot_be_emptied() {
     let (conductors, cells, mallory) = setup_agents_and_a_forger(2, false).await;
     let (alice, bob) = (&cells[0], &cells[1]);
 
@@ -3626,12 +3701,15 @@ async fn a_new_user_registers_when_the_roster_has_been_emptied() {
         )
         .await;
     assert!(!roster.is_empty(), "the roster lists Alice before the tombstone");
-    for link in roster {
-        forge_delete_link(&conductors[2], &mallory, link.create_link_hash)
-            .await
-            .expect("no rule refuses a tombstone on a roster link yet");
+    for link in &roster {
+        let gone = forge_delete_link(&conductors[2], &mallory, link.create_link_hash.clone()).await;
+        refused(&gone, "an administrator roster link is never tombstoned", "a roster link tombstoned");
     }
     await_consistency_s(15, [alice, bob, &mallory]).await.unwrap();
+    let still: Vec<Link> = conductors[1]
+        .call(&bob.zome("administration"), "get_all_administrators_links", "network".to_string())
+        .await;
+    assert_eq!(still.len(), roster.len(), "the roster still lists Alice");
 
     let registered = reason(
         conductors[1]
@@ -3644,7 +3722,7 @@ async fn a_new_user_registers_when_the_roster_has_been_emptied() {
     );
     assert!(
         registered.is_ok(),
-        "Bob registers though the roster reads empty; got {registered:?}"
+        "Bob registers; got {registered:?}"
     );
     await_consistency_s(15, [alice, bob, &mallory]).await.unwrap();
     assert_eq!(
@@ -3709,7 +3787,7 @@ async fn an_administrator_who_removes_their_appointer_still_stands() {
 /// her own key listed first. Each revocation rests on the caller's own grant,
 /// so her own key has to go last or she could not revoke the other. Bob is
 /// left administering. An empty list of keys is refused first: it would pass
-/// the last-administrator rule and tidy a roster link while removing nobody.
+/// the last-administrator rule while removing nobody.
 ///
 /// **To make it go red:** have `remove_administrator` revoke the keys in the
 /// order given: revoking Mallory then fails as `Unauthorized`.
@@ -5380,7 +5458,7 @@ async fn a_removed_member_returns_only_by_a_new_invitation() {
     )
     .await;
     assert!(is_member(&conductors[0], alice, &org, &users[1]).await, "Mallory joins");
-    let _: ActionHash = conductors[0]
+    let _: bool = conductors[0]
         .call(&alice.zome("users_organizations"), "remove_organization_member", pair(&org, &users[1]))
         .await;
     await_consistency_s(15, both).await.unwrap();
@@ -5816,7 +5894,7 @@ async fn removing_a_member_ends_every_member_link_they_hold() {
         .call(&alice.zome("users_organizations"), "remove_organization_coordinator", pair(&org, &users[1]))
         .await;
     await_consistency_s(15, both).await.unwrap();
-    let _: ActionHash = conductors[0]
+    let _: bool = conductors[0]
         .call(&alice.zome("users_organizations"), "remove_organization_member", pair(&org, &users[1]))
         .await;
     await_consistency_s(15, both).await.unwrap();
@@ -5900,7 +5978,7 @@ async fn an_invitation_written_before_a_removal_brings_no_one_back() {
         .call(&alice.zome("users_organizations"), "remove_organization_coordinator", pair(&org, &users[1]))
         .await;
     await_consistency_s(15, both).await.unwrap();
-    let _: ActionHash = conductors[0]
+    let _: bool = conductors[0]
         .call(&alice.zome("users_organizations"), "remove_organization_member", pair(&org, &users[1]))
         .await;
     await_consistency_s(15, both).await.unwrap();
@@ -6023,7 +6101,7 @@ async fn a_former_coordinator_does_not_rejoin_on_a_revoked_grant() {
     assert!(grant_over(&conductors[0], alice, &me, "AddMembers", &org).await.is_none(), "no longer a coordinator");
     assert!(is_member(&conductors[0], alice, &org, &users[1]).await, "still a member, from the link written while the grant stood");
 
-    let _: ActionHash = conductors[0]
+    let _: bool = conductors[0]
         .call(&alice.zome("users_organizations"), "remove_organization_member", pair(&org, &users[1]))
         .await;
     await_consistency_s(15, both).await.unwrap();
@@ -6079,7 +6157,7 @@ async fn a_removal_from_membership_spends_a_coordinator_invitation() {
         &both,
     )
     .await;
-    let _: ActionHash = conductors[0]
+    let _: bool = conductors[0]
         .call(&alice.zome("users_organizations"), "remove_organization_member", pair(&org, &users[1]))
         .await;
     await_consistency_s(15, both).await.unwrap();
@@ -6249,7 +6327,7 @@ async fn removals_end_each_link_and_someone_invited_back_counts_again() {
     assert!(!is_coordinator(&conductors[0], alice, &org, &users[1]).await, "a removal ends the coordinator link");
     assert!(is_member(&conductors[0], alice, &org, &users[1]).await, "she is still a member");
 
-    let _: ActionHash = conductors[0]
+    let _: bool = conductors[0]
         .call(&alice.zome("users_organizations"), "remove_organization_member", pair(&org, &users[1]))
         .await;
     await_consistency_s(15, both).await.unwrap();

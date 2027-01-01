@@ -67,7 +67,9 @@
   function handleDelete(serviceType: UIServiceType) {
     if (
       serviceType.original_action_hash &&
-      confirm('Retire this service type? It leaves every list, and listings that name it keep it.')
+      confirm(
+        'Retire this service type? It leaves every list, and listings that name it keep it but take no new proposals, and are listed under Retired items.'
+      )
     ) {
       onDeleteServiceType(serviceType.original_action_hash);
     }

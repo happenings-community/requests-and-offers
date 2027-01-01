@@ -60,12 +60,13 @@ pub enum LinkTypes {
   /// Enables listing all status entries ever created for a given entity type.
   AllStatuses,
 
-  /// Direct link from an entity's original action hash to its current status action hash.
-  /// Enables `O(1)` lookup of an entity's active status without traversing all revisions.
+  /// Link from an entity's original action hash to the first record of its status chain,
+  /// written once and never tombstoned. Readers take the chain's newest revision.
   EntityStatus,
 
   /// Index link from the `"{entity}.status.accepted"` path entry hash to an entity's original
-  /// action hash. Enables listing all currently accepted entities of a given type.
+  /// action hash, written once when it is first accepted and never tombstoned. Readers ask
+  /// each entity's status for which are accepted now.
   AcceptedEntity,
 
   // New variants are appended, never inserted. Link type discriminants are positional,
@@ -273,15 +274,15 @@ pub fn validate(op: Op) -> ExternResult<ValidateCallbackResult> {
         LinkTypes::AgentGrants => validate_grant_index_link(author, base, target, tag, true),
         LinkTypes::AllGrants => validate_grant_index_link(author, base, target, tag, false),
         LinkTypes::GrantRevocations => validate_grant_revocation_link(author, base, target),
-        LinkTypes::EntityStatus => validate_create_link_entity_status(author, target),
-        LinkTypes::AcceptedEntity => validate_create_link_accepted_entity(author, tag),
+        LinkTypes::EntityStatus => validate_create_link_entity_status(author, base, target),
+        LinkTypes::AcceptedEntity => validate_create_link_accepted_entity(author, target, tag),
         LinkTypes::StatusUpdates => validate_create_link_status_updates(
           action.clone(),
           base.clone(),
           target.clone(),
           tag.clone(),
         ),
-        LinkTypes::AllStatuses => Ok(ValidateCallbackResult::Valid),
+        LinkTypes::AllStatuses => validate_create_link_all_statuses(target),
         LinkTypes::InvitationsFor => validate_invitations_for_link(author, base, target),
       }
     }
@@ -305,10 +306,19 @@ pub fn validate(op: Op) -> ExternResult<ValidateCallbackResult> {
         invalid(GrantValidationError::IndexTombstoneRefused)
       }
       LinkTypes::InvitationsFor => invalid(InvitationValidationError::IndexTombstoneRefused),
-      // The administrator roster links are tombstoned by `remove_administrator`,
-      // by another administrator; a tombstone carries no grant, so who may
-      // write one is still open (#234's list). `can` does not read them.
-      _ => Ok(ValidateCallbackResult::Valid),
+      // A status is read from its chain of records, never from which links remain, so
+      // none of its links is ever tombstoned: a tombstone carries no grant, and these
+      // were open to anyone, who could hide an acceptance or a status outright.
+      LinkTypes::EntityStatus => invalid(StatusValidationError::IndexTombstoneRefused("EntityStatus".into())),
+      LinkTypes::AcceptedEntity => invalid(StatusValidationError::IndexTombstoneRefused("AcceptedEntity".into())),
+      LinkTypes::AllStatuses => invalid(StatusValidationError::IndexTombstoneRefused("AllStatuses".into())),
+      // The administrator roster is an index: removing an administrator revokes
+      // their grant and the roster lists only holders whose grant stands. A
+      // tombstone carries no grant, so one open to anyone could hide an
+      // administrator from the list; none is written (#234).
+      LinkTypes::AllAdministrators | LinkTypes::AgentAdministrators => {
+        invalid(GrantValidationError::RosterTombstoneRefused)
+      }
     },
     _ => Ok(ValidateCallbackResult::Valid),
   }

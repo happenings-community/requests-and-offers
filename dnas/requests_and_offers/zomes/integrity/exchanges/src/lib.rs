@@ -2,7 +2,7 @@ use hdi::prelude::*;
 use utils::errors::{invalid, CommonError, ExchangeValidationError};
 use utils::grants::{check_act, Ability};
 use utils::listing_rules::timeframe_problem;
-use utils::listings::{ListingMediums, MediumKind, OfferTitle};
+use utils::listings::{ListingMediums, MediumKind, MediumName, OfferTitle};
 use utils::links::{writes, MEDIUM_OF_EXCHANGE, OFFER};
 use utils::listing_authority::ListingOrganisation;
 pub use utils::{Timeframe, TimeframePreset};
@@ -102,6 +102,19 @@ pub struct Agreement {
   /// the return, and named by title in the reciprocal term. `None` for any other return.
   #[serde(default)]
   pub reciprocal_offer: Option<ActionHash>,
+  /// The revision of the medium whose name `medium` shows; `None` for the original.
+  /// Validation checks it is a revision of `medium_hash` and that the names match.
+  #[serde(default)]
+  pub medium_revision: Option<ActionHash>,
+  /// Under Service Exchange, the revision of `reciprocal_offer` whose title the
+  /// return names; `None` for the original.
+  #[serde(default)]
+  pub reciprocal_offer_revision: Option<ActionHash>,
+  /// The revision of the listing this agreement was made against; `None` for the
+  /// original. A listing changed since then has changed the terms, so the app refuses
+  /// to accept the agreement until both parties agree again.
+  #[serde(default)]
+  pub listing_revision: Option<ActionHash>,
   pub terms: String,
   /// When the exchange is due: a preset or a window of dates (#380), typed so the
   /// counter rule compares values and the hREA mirror can set a due date.
@@ -517,6 +530,9 @@ fn validate_agreement(action: &TypedAction<CreateData>, agreement: &Agreement) -
   if let Some(reason) = medium_problem(agreement, &listing, &receiver_agent)? {
     return invalid(reason);
   }
+  if !is_revision_of(&agreement.listing_revision, &agreement.listing)? {
+    return invalid(ExchangeValidationError::ListingRevisionOfOtherListing);
+  }
   // Against this action's own timestamp: a counter is a new agreement, so its
   // window is checked when the counter is written, even when it copies the
   // proposal's.
@@ -558,6 +574,19 @@ fn medium_problem(
     return Ok(Some(ExchangeValidationError::MediumNotOnListing));
   }
   let kind: MediumKind = medium_record.entry().to_app_option().ok().flatten().unwrap_or_default();
+  // The label is the name of the revision the agreement names: a name is display
+  // text an administrator may edit, so the original's alone would refuse a renamed one.
+  if !is_revision_of(&agreement.medium_revision, &agreement.medium_hash)? {
+    return Ok(Some(ExchangeValidationError::MediumRevisionOfOtherMedium));
+  }
+  let shown = match &agreement.medium_revision {
+    Some(revision) => must_get_valid_record(revision.clone())?,
+    None => medium_record.clone(),
+  };
+  let name: MediumName = shown.entry().to_app_option().ok().flatten().unwrap_or_default();
+  if name.name != agreement.medium {
+    return Ok(Some(ExchangeValidationError::MediumLabelMismatch));
+  }
   let back = &agreement.reciprocal;
   if back.resource_kind != ResourceKind::Service && agreement.reciprocal_offer.is_some() {
     return Ok(Some(ExchangeValidationError::ReturnOfferUnexpected));
@@ -589,10 +618,27 @@ fn medium_problem(
       if offer.action().author() != giver {
         return Ok(Some(ExchangeValidationError::ReturnOfferNotGivers));
       }
+      if !is_revision_of(&agreement.reciprocal_offer_revision, offer_hash)? {
+        return Ok(Some(ExchangeValidationError::ReturnOfferRevisionOfOtherOffer));
+      }
+      let offer = match &agreement.reciprocal_offer_revision {
+        Some(revision) => must_get_valid_record(revision.clone())?,
+        None => offer,
+      };
       let title: OfferTitle = offer.entry().to_app_option().ok().flatten().unwrap_or_default();
       Ok((title.title != back.resource_conforms_to).then_some(ExchangeValidationError::ReturnOfferTitleMismatch))
     }
   }
+}
+
+/// Whether `revision`, if named, is an `Update` whose chain roots at `original`. `None`
+/// stands for the original itself. One walk back through validated records.
+fn is_revision_of(revision: &Option<ActionHash>, original: &ActionHash) -> ExternResult<bool> {
+  let Some(revision) = revision else { return Ok(true) };
+  if !matches!(must_get_valid_record(revision.clone())?.action().data, ActionData::Update(_)) {
+    return Ok(false);
+  }
+  Ok(matches!(utils::grants::chain_root(revision)?, Ok((root, _)) if &root == original))
 }
 
 /// A counter-proposal answers one proposal (#332, #333).
@@ -667,15 +713,21 @@ pub fn counter_terms_problem(counter: &Agreement, countered: &Agreement) -> Opti
     || counter.interest != countered.interest
     || counter.provider != countered.provider
     || counter.receiver != countered.receiver
+    || counter.listing_revision != countered.listing_revision
   {
     return Some(ExchangeValidationError::CounterChangesParties);
   }
-  if counter.medium != countered.medium || counter.medium_hash != countered.medium_hash || counter.terms != countered.terms {
+  if counter.medium != countered.medium
+    || counter.medium_hash != countered.medium_hash
+    || counter.medium_revision != countered.medium_revision
+    || counter.terms != countered.terms
+  {
     return Some(ExchangeValidationError::CounterChangesMediumOrTerms);
   }
   if !same_except_quantity(&counter.primary, &countered.primary)
     || !same_except_quantity(&counter.reciprocal, &countered.reciprocal)
     || counter.reciprocal_offer != countered.reciprocal_offer
+    || counter.reciprocal_offer_revision != countered.reciprocal_offer_revision
   {
     return Some(ExchangeValidationError::CounterChangesServices);
   }
@@ -1060,6 +1112,9 @@ mod counter_tests {
       medium: "Time bank hours".into(),
       medium_hash: hash(6),
       reciprocal_offer: None,
+      medium_revision: None,
+      reciprocal_offer_revision: None,
+      listing_revision: None,
       terms: "".into(),
       delivery_timeframe: Timeframe::Preset(TimeframePreset::WithinTwoWeeks),
       counters: None,
@@ -1094,12 +1149,27 @@ mod counter_tests {
       |a: &mut Agreement| a.provider = hash(9),
       |a: &mut Agreement| a.receiver = hash(9),
       |a: &mut Agreement| a.listing_type = ListingType::Offer,
+      |a: &mut Agreement| a.listing_revision = Some(hash(9)),
     ] {
       let mut c = proposal();
       c.delivery_timeframe = Timeframe::Preset(TimeframePreset::Flexible);
       change(&mut c);
       assert!(counter_terms_problem(&c, &proposal()).unwrap().to_string().contains("listing, the interest"));
     }
+  }
+
+  /// A counter answers the proposal on the same terms it was made against: the medium
+  /// revision whose name it shows and the return offer's revision.
+  #[test]
+  fn the_revisions_named_are_kept() {
+    let mut c = proposal();
+    c.delivery_timeframe = Timeframe::Preset(TimeframePreset::Flexible);
+    c.medium_revision = Some(hash(9));
+    assert!(counter_terms_problem(&c, &proposal()).unwrap().to_string().contains("medium"));
+    let mut c = proposal();
+    c.delivery_timeframe = Timeframe::Preset(TimeframePreset::Flexible);
+    c.reciprocal_offer_revision = Some(hash(9));
+    assert!(counter_terms_problem(&c, &proposal()).unwrap().to_string().contains("both services"));
   }
 
   #[test]

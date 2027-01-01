@@ -217,6 +217,7 @@ export const paths = {
   adminMediumsOfExchange: () => '/admin/mediums-of-exchange',
   adminMediumOfExchangeEdit: (id: IdLike) => `/admin/mediums-of-exchange/${h(id)}/edit`,
   adminMediumOfExchangeCreate: () => '/admin/mediums-of-exchange/create',
+  adminRetiredListings: () => '/admin/retired-listings',
   adminHrea: () => '/admin/hrea'
 } as const;
 

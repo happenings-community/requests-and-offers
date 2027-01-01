@@ -560,6 +560,16 @@ pub struct ListingStatusOnly {
 /// A latest revision that is missing or does not decode is an error, not "not
 /// removed": the lists leave out a listing whose state they cannot read.
 pub fn listing_is_removed(zome: &str, listing: ActionHash) -> ExternResult<bool> {
+  Ok(listing_status(zome, listing)? == ListingStatus::Removed)
+}
+
+/// Whether a listing's latest revision is active: neither archived nor removed.
+pub fn listing_is_active(zome: &str, listing: ActionHash) -> ExternResult<bool> {
+  Ok(listing_status(zome, listing)? == ListingStatus::Active)
+}
+
+/// The status on a listing's latest revision; an error when it cannot be read.
+fn listing_status(zome: &str, listing: ActionHash) -> ExternResult<ListingStatus> {
   let function = match zome {
     "offers" => "get_latest_offer_record",
     "requests" => "get_latest_request_record",
@@ -572,5 +582,5 @@ pub fn listing_is_removed(zome: &str, listing: ActionHash) -> ExternResult<bool>
     .to_app_option::<ListingStatusOnly>()
     .map_err(crate::errors::CommonError::Serialize)?
     .ok_or_else(|| crate::errors::CommonError::EntryNotFound(format!("listing {listing} has no entry")))?;
-  Ok(state.status == ListingStatus::Removed)
+  Ok(state.status)
 }

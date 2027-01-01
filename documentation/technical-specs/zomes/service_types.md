@@ -45,7 +45,7 @@ pub struct ServiceType {
   - `description`: Must not be empty. Max length (e.g., 500 chars) can be enforced.
   - `technical`: Boolean field for technical classification (no validation needed).
 - **Grant** (#378): a `ServiceType` carries, in its `grant` field, the grant it rests on, held by its author. A create needs an admin grant, or else a member grant: an accepted member suggests a service type and it waits for an administrator. An update needs an admin grant. The rule runs on the entry op, the record op and the op an update's original receives. The coordinator sets the field; it is never taken from the client.
-- **Deletes**: a delete carries no entry, so no grant. `delete_service_type` checks for an administrator in the coordinator; validation does not check a tombstone (see `documentation/architecture/validation.md`).
+- **Retiring**: a service type is never deleted (#234). `delete_service_type` checks for an administrator and writes a Retired status; its links and listings stay.
 
 ### 2.3. Link Types
 
@@ -133,19 +133,9 @@ Input/Output structs (e.g., `SuggestServiceTypeInput`) are defined in Rust for c
   - **Access Control**: Admin only.
   - **Returns**: The `ActionHash` of the approved `ServiceType`.
 
-- **`reject_service_type(service_type_ah: ActionHash, reason: Option<String>) -> ExternResult<ActionHash>`**
-  - **Description**: Allows an administrator to reject a `ServiceType` (whether `pending` or `approved`).
-  - `reason` is optional and currently not stored directly on DHT, but could be logged or emitted as a signal.
-  - **Actions**:
-    1.  Validates `service_type_ah`.
-    2.  Removes links from `service_types.status.pending` or `service_types.status.approved` to `service_type_ah`.
-    3.  Creates a link from `service_types.status.rejected` to `service_type_ah`.
-    4.  If the `ServiceType` was previously approved:
-        - Fetches the `ServiceType` entry to get its technical classification.
-        - Removes links from appropriate technical classification anchors to `service_type_ah`.
-        - **Crucially**: Triggers cross-zome calls or signals to `requests_coordinator` and `offers_coordinator` to handle cleanup of links from existing `Request` and `Offer` entries that referenced this `service_type_ah`. (Requires granted capabilities).
+- **`reject_service_type(service_type_hash: ActionHash) -> ExternResult<()>`**
+  - **Description**: Rejects a suggestion that is still `pending`, writing a Rejected status. Anything else is refused ("Service type is not pending"): an approved service type is retired, not rejected (see `delete_service_type`).
   - **Access Control**: Admin only.
-  - **Returns**: The `ActionHash` of the rejected `ServiceType`.
 
 - **`admin_update_service_type(original_action_hash: ActionHash, updated_input: ServiceType) -> ExternResult<Record>`**
   - **Description**: Allows an administrator to update an existing `ServiceType`.
@@ -158,16 +148,10 @@ Input/Output structs (e.g., `SuggestServiceTypeInput`) are defined in Rust for c
   - **Access Control**: Admin only.
   - **Returns**: The `Record` of the updated `ServiceType` entry (new ActionHash, same EntryHash).
 
-- **`admin_delete_service_type(original_action_hash: ActionHash) -> ExternResult<ActionHash>`**
-  - **Description**: Allows an administrator to delete a `ServiceType` entry.
-  - **Actions**:
-    1.  Creates a delete action for the entry identified by `original_action_hash`.
-    2.  Removes all links from status anchors (`pending`, `approved`, `rejected`) to this `ServiceType`'s ActionHash(es).
-    3.  If the `ServiceType` was `approved`:
-        - Removes all links from technical classification anchors.
-        - Triggers cross-zome calls/signals for `Request`/`Offer` link cleanup if it was `approved`.
+- **`delete_service_type(service_type_hash: ActionHash) -> ExternResult<ActionHash>`**
+  - **Description**: Retires a service type: writes a Retired status and tombstones nothing (#234). It leaves every list and takes no new listings or proposals; listings that name it stay, their authors are told, and administrators may remove them after 14 days (see retirement above).
   - **Access Control**: Admin only.
-  - **Returns**: The `ActionHash` of the delete action.
+  - **Returns**: The `ActionHash` of the status entry.
 
 #### Getter Functions
 

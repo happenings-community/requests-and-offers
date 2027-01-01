@@ -500,9 +500,9 @@ Service Types follow a three-state validation workflow managed through path anch
 
 - **`create_service_type()`**: Direct creation and immediate approval by administrators
 - **`approve_service_type()`**: Approve pending service types, creates tag anchor links
-- **`reject_service_type()`**: Reject service types, triggers cross-zome cleanup
+- **`reject_service_type()`**: Reject a pending suggestion
 - **`update_service_type()`**: Update existing service types with tag link management
-- **`delete_service_type()`**: Delete service types with comprehensive cleanup
+- **`delete_service_type()`**: Retire a service type; its listings stay and their authors are told
 
 ### 4.2 Tag-Based Discovery System
 

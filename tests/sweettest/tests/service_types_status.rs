@@ -352,6 +352,7 @@ async fn an_approved_service_type_is_retired_not_rejected() {
     let rejected: Vec<Record> = conductors[0]
         .call(&alice.zome("service_types"), "get_rejected_service_types", ())
         .await;
+    // Belt and braces: the "retired" status above already says it is not rejected.
     assert!(!rejected.iter().any(|r| r.signed_action.hashed.hash == hash), "retired, not rejected");
 
     let approved: Vec<Record> = conductors[0]
@@ -521,7 +522,7 @@ async fn regular_user_cannot_call_create_service_type_directly() {
 
 // ── Edge cases ────────────────────────────────────────────────────────────────
 
-/// A service type can only be in one status list at a time (pending → approved → rejected).
+/// A service type can only be in one status list at a time (pending → approved → retired).
 /// Translated from `edge-cases.test.ts / Service type cannot be in multiple status lists simultaneously`.
 #[tokio::test(flavor = "multi_thread")]
 async fn service_type_state_exclusivity() {

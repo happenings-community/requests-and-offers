@@ -217,10 +217,6 @@ fn refuse_if_removed(listing: &ActionHash, kind: &ListingType) -> ExternResult<(
   Ok(())
 }
 
-/// The same for a proposal's return offer, when it names one: nothing is agreed on an
-/// offer since removed, or one whose organisation is suspended or closed (Sam, 30
-/// December). Asked on accepting and countering; proposing asks it of the giver's
-/// offers directly.
 /// The revision of `original` its readers show as the latest, or `None` when that is
 /// the original itself. What an agreement records, so validation reads that revision.
 fn beyond_original(original: &ActionHash, latest: Option<Record>) -> Option<ActionHash> {
@@ -281,6 +277,10 @@ fn refuse_if_retired(listing: &ActionHash, listing_type: &ListingType, medium: &
   Ok(())
 }
 
+/// As [`refuse_if_removed`], for a proposal's return offer when it names one: nothing is agreed on an
+/// offer since removed, or one whose organisation is suspended or closed (Sam, 30
+/// December). Asked on accepting and countering; proposing asks it of the giver's
+/// offers directly.
 fn refuse_if_return_gone(offer: &Option<ActionHash>) -> ExternResult<()> {
   match offer {
     Some(offer) => refuse_if_removed(offer, &ListingType::Offer),

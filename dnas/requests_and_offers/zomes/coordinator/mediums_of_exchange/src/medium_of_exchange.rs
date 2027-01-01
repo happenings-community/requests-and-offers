@@ -642,8 +642,7 @@ fn link_medium_of_exchange(input: MediumOfExchangeLinkInput, check_approval: boo
 /// the links (readers leave a removed listing out, ruling 51), and a retired medium
 /// stays named by its listings. The call stays so a client that makes it is told why.
 #[hdk_extern]
-pub fn unlink_from_medium_of_exchange(input: MediumOfExchangeLinkInput) -> ExternResult<()> {
-  let _ = input;
+pub fn unlink_from_medium_of_exchange(_input: MediumOfExchangeLinkInput) -> ExternResult<()> {
   Err(CatalogueError::ListingLinksStay.into())
 }
 
@@ -699,7 +698,7 @@ pub fn update_medium_of_exchange_links(
       resolve_chain_root(input.action_hash.0.clone()),
       entity_to_medium_link_type
         .try_into_filter()
-        .map_err(|e| wasm_error!(WasmErrorInner::Guest(e.to_string())))?,
+        .map_err(|e| CommonError::LinkError(e.to_string()))?,
     ),
     GetStrategy::Network,
   )?
@@ -762,9 +761,8 @@ pub fn get_medium_of_exchange_status(medium_of_exchange_hash: ActionHash) -> Ext
 /// deleted (ruling 51), and their links stay (#234).
 #[hdk_extern]
 pub fn delete_all_medium_of_exchange_links_for_entity(
-  input: GetMediumOfExchangeForEntityInput,
+  _input: GetMediumOfExchangeForEntityInput,
 ) -> ExternResult<()> {
-  let _ = input;
   Err(CatalogueError::ListingLinksStay.into())
 }
 
@@ -819,7 +817,7 @@ pub fn get_listings_naming_retired_mediums_of_exchange(_: ()) -> ExternResult<Ve
   let filter = |link_type: LinkTypes| {
     link_type
       .try_into_filter()
-      .map_err(|e| wasm_error!(WasmErrorInner::Guest(e.to_string())))
+      .map_err(|e| CommonError::LinkError(e.to_string()))
   };
   let mut seen: Vec<ActionHash> = Vec::new();
   let mut retired = Vec::new();

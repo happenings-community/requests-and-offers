@@ -367,29 +367,6 @@ pub fn reject_service_type(service_type_hash: ActionHash) -> ExternResult<()> {
   Ok(())
 }
 
-/// Reject an approved service type (admin only). The listings that name it keep
-/// their links; retiring it (`delete_service_type`) is how listings are told.
-#[hdk_extern]
-pub fn reject_approved_service_type(service_type_hash: ActionHash) -> ExternResult<()> {
-  // Check if the agent is an administrator
-  let is_admin = check_if_agent_is_administrator(agent_info()?.agent_initial_pubkey)?;
-  if !is_admin {
-    return Err(AdministrationError::Unauthorized.into());
-  }
-
-  // Status paths are keyed by the chain root (see approve_service_type).
-  let service_type_hash = resolve_chain_root(service_type_hash);
-
-  if current_state(&service_type_hash)? != CatalogueState::Approved {
-    return Err(CommonError::InvalidData("Service type is not approved".to_string()).into());
-  }
-  decide(&service_type_hash, CatalogueState::Rejected)?;
-
-  // The listings that name it keep their links (#234): a listing's service type
-  // never changes, and its entry names it.
-  Ok(())
-}
-
 /// Check if a service type is approved (for internal/cross-zome use)
 #[hdk_extern]
 pub fn is_service_type_approved(service_type_hash: ActionHash) -> ExternResult<bool> {
@@ -569,11 +546,10 @@ fn link_service_type(input: ServiceTypeLinkInput, check_approval: bool) -> Exter
 /// Refused: the links between a service type and a listing are never removed (#234).
 /// A listing's service type never changes (#257), its entry names it, a removal
 /// leaves the links (readers leave a removed listing out, ruling 51), and a retired
-/// or rejected service type stays named by its listings. The call stays so a client
+/// service type stays named by its listings. The call stays so a client
 /// that makes it is told why.
 #[hdk_extern]
-pub fn unlink_from_service_type(input: ServiceTypeLinkInput) -> ExternResult<()> {
-  let _ = input;
+pub fn unlink_from_service_type(_input: ServiceTypeLinkInput) -> ExternResult<()> {
   Err(CatalogueError::ListingLinksStay.into())
 }
 
@@ -633,7 +609,7 @@ pub fn update_service_type_links(input: UpdateServiceTypeLinksInput) -> ExternRe
         resolve_chain_root(input.action_hash.0.clone()),
         entity_to_service_link_type
           .try_into_filter()
-          .map_err(|e| wasm_error!(WasmErrorInner::Guest(e.to_string())))?,
+          .map_err(|e| CommonError::LinkError(e.to_string()))?,
       ),
       GetStrategy::Network,
     )?
@@ -693,9 +669,8 @@ pub fn get_service_types_for_entity(
 /// (ruling 51), and their links stay (#234).
 #[hdk_extern]
 pub fn delete_all_service_type_links_for_entity(
-  input: GetServiceTypeForEntityInput,
+  _input: GetServiceTypeForEntityInput,
 ) -> ExternResult<()> {
-  let _ = input;
   Err(CatalogueError::ListingLinksStay.into())
 }
 
@@ -726,7 +701,7 @@ pub fn get_listings_naming_retired_service_types(_: ()) -> ExternResult<Vec<util
   let filter = |link_type: LinkTypes| {
     link_type
       .try_into_filter()
-      .map_err(|e| wasm_error!(WasmErrorInner::Guest(e.to_string())))
+      .map_err(|e| CommonError::LinkError(e.to_string()))
   };
   let mut seen: Vec<ActionHash> = Vec::new();
   let mut retired = Vec::new();

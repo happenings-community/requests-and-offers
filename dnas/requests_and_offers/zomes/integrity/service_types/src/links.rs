@@ -57,8 +57,8 @@ fn spec(link_type: &LinkTypes) -> Spec {
     // by an administrator editing someone else's listing, so the writer stays
     // open. Never tombstoned (#234): a listing's service type never changes
     // (#257) and its entry names it, a removal leaves them (readers leave a
-    // removed listing out, ruling 51), and a retired or rejected service type
-    // stays named by the listings that name it.
+    // removed listing out, ruling 51), and a retired service type stays
+    // named by the listings that name it.
     LinkTypes::ServiceTypeToRequest => Spec {
       name: "ServiceTypeToRequest",
       base: End::Record(&[SERVICE_TYPE]),

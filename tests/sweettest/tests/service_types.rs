@@ -487,7 +487,7 @@ async fn editing_a_listing_keeps_its_service_type() {
 /// never deleted (ruling 51), and their catalogue links stay (#234), so the old
 /// clean-up calls `delete_all_service_type_links_for_entity` and
 /// `unlink_from_service_type` refuse with `ListingLinksStay`, and both listings are
-/// still found by the type. Rejecting the approved type keeps them too.
+/// still found by the type. Retiring the type keeps them too.
 ///
 /// **To make it go red:** have `delete_all_service_type_links_for_entity` return
 /// `Ok(())`: the clean-up call is not refused.
@@ -550,8 +550,8 @@ async fn a_listings_service_type_links_are_never_removed() {
         "and so is unlinking one: {refusal:?}"
     );
 
-    let _: () = conductors[0]
-        .call(&alice.zome("service_types"), "reject_approved_service_type", st_hash.clone())
+    let _: ActionHash = conductors[0]
+        .call(&alice.zome("service_types"), "delete_service_type", st_hash.clone())
         .await;
     await_consistency_s(15, [&alice, &bob]).await.unwrap();
 

@@ -72,7 +72,7 @@ pub struct ServiceType {
 
 (Note: `RequestToServiceType` and `OfferToServiceType` links are defined in their respective zomes but are crucial for understanding how `ServiceTypes` are consumed. These links should only target _approved_ `ServiceType` entries.)
 
-**The four links between a service type and the listings that name it (`ServiceTypeToRequest`, `RequestToServiceType`, `ServiceTypeToOffer`, `OfferToServiceType`) are never tombstoned** (#234). A listing's entry names its service type, which never changes (#257); a removal leaves the links (readers leave a removed listing out, ruling 51); and a retired or rejected service type stays named by its listings. `unlink_from_service_type` and `delete_all_service_type_links_for_entity` refuse with `CatalogueError::ListingLinksStay`, and `reject_approved_service_type` no longer removes any link.
+**The four links between a service type and the listings that name it (`ServiceTypeToRequest`, `RequestToServiceType`, `ServiceTypeToOffer`, `OfferToServiceType`) are never tombstoned** (#234). A listing's entry names its service type, which never changes (#257); a removal leaves the links (readers leave a removed listing out, ruling 51); and a retired service type stays named by its listings. `unlink_from_service_type` and `delete_all_service_type_links_for_entity` refuse with `CatalogueError::ListingLinksStay`. An approved service type leaves the lists only by being retired (`delete_service_type`), which tells the authors of its listings; `reject_service_type` is for a pending suggestion, and `reject_approved_service_type` was removed (#234).
 
 ## 3. Coordinator Zome (`service_types_coordinator`)
 

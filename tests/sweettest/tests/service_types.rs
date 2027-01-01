@@ -413,9 +413,11 @@ async fn a_listing_cannot_name_a_rejected_service_type() {
 }
 
 /// Editing a listing keeps its one service type (#257). Moving it to another
-/// through the link extern is refused by validation, because the request's
-/// own entry names the first type, and nothing changes: the request still
-/// names the first type and only it.
+/// through the link extern is refused, and nothing changes: the request still
+/// names the first type and only it. The coordinator refuses first, as the old
+/// link would have to be removed and catalogue links never are (#234); past the
+/// coordinator, validation refuses the new link, as the request's own entry
+/// names the first type.
 ///
 /// This replaces `editing_a_listing_replaces_its_service_type` from #256,
 /// which tested the opposite rule.
@@ -456,8 +458,8 @@ async fn editing_a_listing_keeps_its_service_type() {
     match moved {
         Ok(()) => panic!("relinking a request to another service type should be refused"),
         Err(e) => assert!(
-            format!("{e:?}").contains("its entry names"),
-            "the refusal should come from the link rule; got {e:?}"
+            format!("{e:?}").contains("never removed: remove or archive the listing instead"),
+            "the refusal should say catalogue links stay; got {e:?}"
         ),
     }
 

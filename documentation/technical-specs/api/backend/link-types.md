@@ -107,12 +107,13 @@ match service_type.status {
 pub enum LinkTypes {
     RequestUpdates,               // Original request -> Updated request (tracking chain)
     AllRequests,                  // Legacy (still present for compatibility)
-    ActiveRequests,               // Path("requests.active") -> Active requests only
+    ActiveRequests,               // Path("requests.active.w{n}"), the week of its create -> Active requests only
     ArchivedRequests,             // Path("requests.archived") -> Archived requests only
     UserRequests,                 // User -> Requests created by user (original record)
     OrganizationRequests,         // Organization -> Requests posted for it (original record)
     RequestCreator,               // Request -> UserProfile (creator of request)
     RequestOrganization,          // Request -> Organization (if associated)
+    RequestWeeks,                 // Path("requests.active.weeks") -> each week's bucket, the week in the tag (#626)
 }
 ```
 
@@ -120,7 +121,7 @@ pub enum LinkTypes {
 
 The application uses separate DHT paths for active and archived requests to optimize query performance:
 
-- **ActiveRequests**: `Path("requests.active")` → Request (for visible/active requests); the request's original record, never a revision
+- **ActiveRequests**: `requests.active.w{n}`, the bucket of the week its create was written in → Request (for visible/active requests); the request's original record, never a revision. Each bucket is listed on `requests.active.weeks` by a `RequestWeeks` link (#626)
 - **ArchivedRequests**: `Path("requests.archived")` → Request (for archived requests)
 
 **Benefits**:
@@ -130,8 +131,8 @@ The application uses separate DHT paths for active and archived requests to opti
 - Reduced DHT load for common queries
 
 **Archive Flow**:
-1. New requests are created in `requests.active` path with `ActiveRequests` link type
-2. When archived, the link is deleted from `requests.active` and created in `requests.archived` with `ArchivedRequests` link type
+1. A new request is linked from its week's bucket, `requests.active.w{n}`, with `ActiveRequests`
+2. When archived, its link stays in its week's bucket (readers leave it out by its status, #234), and a link is created in `requests.archived` with `ArchivedRequests` link type
 3. Entry status is also updated to `ListingStatus::Archived` for backward compatibility
 
 ### Usage Examples
@@ -192,12 +193,13 @@ create_link(urgency_path.path_entry_hash()?, request_hash.clone(), LinkTypes::Ur
 pub enum LinkTypes {
     OfferUpdates,                 // Original offer -> Updated offer (tracking chain)
     AllOffers,                    // Legacy (still present for compatibility)
-    ActiveOffers,                 // Path("offers.active") -> Active offers only
+    ActiveOffers,                 // Path("offers.active.w{n}"), the week of its create -> Active offers only
     ArchivedOffers,               // Path("offers.archived") -> Archived offers only
     UserOffers,                   // User -> Offers created by user (original record)
     OrganizationOffers,           // Organization -> Offers posted for it (original record)
     OfferCreator,                 // Offer -> UserProfile (creator of offer)
     OfferOrganization,            // Offer -> Organization (if associated)
+    OfferWeeks,                   // Path("offers.active.weeks") -> each week's bucket, the week in the tag (#626)
 }
 ```
 
@@ -205,7 +207,7 @@ pub enum LinkTypes {
 
 The application uses separate DHT paths for active and archived items to optimize query performance:
 
-- **ActiveOffers**: `Path("offers.active")` → Offer (for visible/active offers); the offer's original record, never a revision
+- **ActiveOffers**: `offers.active.w{n}`, the bucket of the week its create was written in → Offer (for visible/active offers); the offer's original record, never a revision. Each bucket is listed on `offers.active.weeks` by an `OfferWeeks` link (#626)
 - **ArchivedOffers**: `Path("offers.archived")` → Offer (for archived offers)
 
 **Benefits**:
@@ -215,8 +217,8 @@ The application uses separate DHT paths for active and archived items to optimiz
 - Reduced DHT load for common queries
 
 **Archive Flow**:
-1. New offers are created in `offers.active` path with `ActiveOffers` link type
-2. When archived, the link is deleted from `offers.active` and created in `offers.archived` with `ArchivedOffers` link type
+1. A new offer is linked from its week's bucket, `offers.active.w{n}`, with `ActiveOffers`
+2. When archived, its link stays in its week's bucket (readers leave it out by its status, #234), and a link is created in `offers.archived` with `ArchivedOffers` link type
 3. Entry status is also updated to `ListingStatus::Archived` for backward compatibility
 
 ## Users Link Types

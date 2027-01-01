@@ -96,7 +96,7 @@ pub struct CreateRequestInput {
 
 #### `get_active_requests() -> ExternResult<Vec<Record>>`
 
-Retrieves all active requests from the "requests.active" path, the latest revision of each one, fetched in one batched read. An item whose latest revision cannot be resolved is left out and logged; the call fails only if the batched read itself fails.
+Retrieves all active requests from the weekly buckets listed on `requests.active.weeks` (#626), the latest revision of each one, fetched in one batched read. An item whose latest revision cannot be resolved is left out and logged; the call fails only if the batched read itself fails.
 
 #### `get_archived_requests() -> ExternResult<Vec<Record>>`
 
@@ -131,7 +131,7 @@ Creates a new offer.
 
 #### `get_active_offers() -> ExternResult<Vec<Record>>`
 
-Retrieves all active offers from the "offers.active" path, the latest revision of each one, fetched in one batched read. An item whose latest revision cannot be resolved is left out and logged; the call fails only if the batched read itself fails.
+Retrieves all active offers from the weekly buckets listed on `offers.active.weeks` (#626), the latest revision of each one, fetched in one batched read. An item whose latest revision cannot be resolved is left out and logged; the call fails only if the batched read itself fails.
 
 #### `get_archived_offers() -> ExternResult<Vec<Record>>`
 

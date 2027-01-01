@@ -117,7 +117,7 @@ The following link types are used to create relationships between offers and oth
 
 - **OfferUpdates**: Links from the original offer action to update actions (tracking chain).
 - **AllOffers**: Legacy link type (still present for backward compatibility).
-- **ActiveOffers**: Links from "offers.active" path to active offer entries only. The target is the offer's original record, never a revision (validation: "must be an original record, not a revision"), since readers take the latest revision from the original.
+- **ActiveOffers**: Links from the bucket of the week the offer was created in, `offers.active.w{n}` with `n` its create action's timestamp in microseconds divided by 604 800 000 000, to its original record (#626). Validation checks the week from the target's create action ("linked from the bucket of the week it was created in"). The target is The target is the offer's original record, never a revision (validation: "must be an original record, not a revision"), since readers take the latest revision from the original.
 - **ArchivedOffers**: Links from "offers.archived" path to archived offer entries only.
 - **UserOffers**: Links from a user's `User` record to the offers created by that user. The target is the offer's original record, never a revision.
 - **OrganizationOffers**: Links from an organization's original record to offers posted for it. The target is the offer's original record, never a revision.
@@ -132,7 +132,8 @@ The following link types are used to create relationships between offers and oth
 
 The application uses separate DHT paths for active and archived offers to optimize query performance:
 
-- **ActiveOffers**: `Path("offers.active")` → Offer (for visible/active offers)
+- **ActiveOffers**: `offers.active.w{n}` → Offer (for visible/active offers), the bucket of its create's week
+- **OfferWeeks**: `Path("offers.active.weeks")` → each bucket that exists, its week in the tag (eight little-endian bytes). Any member writes one, for the week the link is written in or the one before, with the week's bucket as target; never tombstoned (#626)
 - **ArchivedOffers**: `Path("offers.archived")` → Offer (for archived offers)
 
 **Benefits**:
@@ -142,7 +143,7 @@ The application uses separate DHT paths for active and archived offers to optimi
 - Reduced DHT load for common queries
 
 **Archive Flow**:
-1. New offers are created in `offers.active` path with `ActiveOffers` link type
+1. A new offer is linked from its week's bucket, `offers.active.w{n}`, with `ActiveOffers`, and the bucket is listed on `offers.active.weeks` if the author's node doesn't already see it there
 2. When archived, a link is created in `offers.archived` with the `ArchivedOffers` link type; the `offers.active` link stays, and readers leave the offer out of the active list by its status
 3. Entry status is also updated to `ListingStatus::Archived` for backward compatibility
 
@@ -280,7 +281,7 @@ There is no `delete_offer`.
 pub fn get_active_offers(_: ()) -> ExternResult<Vec<Record>>
 ```
 
-Retrieves all active offers from the "offers.active" path.
+Retrieves all active offers, walking the weekly buckets listed on `offers.active.weeks`, newest week first (#626).
 
 **Parameters:**
 
@@ -291,7 +292,7 @@ Retrieves all active offers from the "offers.active" path.
 - `Vec<Record>`: Array of active offer records only, the latest revision of each one, fetched in one batched read. An item whose latest revision cannot be resolved is left out and logged; the call fails only if the batched read itself fails
 
 **Implementation Details:**
-- Queries `Path("offers.active")` with `LinkTypes::ActiveOffers` filter
+- Reads the index of weeks, skips weeks before the first one (`utils::weeks::FIRST_WEEK`, the week of 1 January 2027) and weeks starting more than an hour ahead of the node's clock, then reads each bucket with `LinkTypes::ActiveOffers`, leaving out links dated more than an hour ahead. Validation has no clock, so only the reader can leave out what a modified client dated ahead. Unpaged: paging is #637
 - Uses `GetStrategy::Network` for DHT-wide queries
 - Fetches only active items, no client-side filtering needed
 
@@ -338,7 +339,7 @@ Archives an offer by moving it from the active path to the archived path.
 1. Gets the latest offer record (follows update chain)
 2. Checks permission (its creator, an administrator, or ManageListings for its organisation)
 3. Updates entry status to `ListingStatus::Archived`
-4. Deletes link from "offers.active" path
+4. Leaves its link in its week's bucket: readers take the latest revision's status (#234)
 5. Creates new link in "offers.archived" path
 6. Creates update tracking link from original to new action
 

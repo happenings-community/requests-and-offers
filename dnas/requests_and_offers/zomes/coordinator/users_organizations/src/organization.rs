@@ -666,13 +666,15 @@ pub fn get_user_organizations_links(
     if ever_had_a_coordinator(&organization)? {
       continue;
     }
-    let Some(record) = get(organization.clone(), GetOptions::default())? else {
+    // Its creator, read from the record's details, which a deleted record still has:
+    // whether it was withdrawn is `is_withdrawn`'s question, above, and no other.
+    let Some(Details::Record(details)) = get_details(organization.clone(), GetOptions::default())? else {
       continue;
     };
     if theirs.is_none() {
       theirs = Some(get_user_agents(user_original_action_hash.clone())?);
     }
-    if theirs.as_ref().is_some_and(|agents| agents.contains(record.action().author())) {
+    if theirs.as_ref().is_some_and(|agents| agents.contains(details.record.action().author())) {
       kept.push(link);
     }
   }

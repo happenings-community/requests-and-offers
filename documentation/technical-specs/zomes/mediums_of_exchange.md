@@ -58,7 +58,7 @@ pub struct MediumOfExchange {
   - **Base**: `ActionHash` of original `MediumOfExchange` entry.
   - **Target**: `ActionHash` of updated `MediumOfExchange` entry.
   - **Purpose**: Links original entries to their updates for version tracking.
-  - **Rule**: a revision of this very medium (`check_update_link`), linked by the revision's author; never tombstoned. Readers take the newest revision whose author counted, on the admin grant it carries, just before writing it (ruling 61, `utils::grants::latest_counted_revision`), else the original; so neither a member's own medium nor a revision by an administrator since removed or suspended is read as the latest.
+  - **Rule**: a revision of this very medium (`check_update_link`), linked by the revision's author; never tombstoned. Readers take the newest revision whose author counted, on the admin grant it carries, just before writing it (ruling 61, `utils::grants::latest_counted_revision`), else the original; so neither a member's own medium nor a revision by an administrator since removed or suspended is read as the latest. Catalogue revisions keep this check, though status revisions are read as written: it is one bounded step a revision (the author's grant, whether it was revoked, and whether its holder was accepted by the newest status revision written before it, read as written, with the consent walk capped at 8), not a reconstruction of status history, and it stops a revision dated ahead by an administrator since removed from standing as the latest.
 
 **The four links between a medium and the listings that name it are never tombstoned** (#234): a listing's entry names its mediums, which never change; a removal leaves the links (ruling 51); and a retired medium stays named by its listings.
 

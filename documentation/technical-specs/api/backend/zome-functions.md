@@ -191,9 +191,9 @@ Retrieves all organizations.
 
 Invites an accepted person to be a member, on the caller's AddMembers grant; they become one when they accept (`administration`'s `accept_invitation`). Nobody is added directly.
 
-#### `remove_organization_member(input: OrganizationUserInput) -> ExternResult<ActionHash>`
+#### `remove_organization_member(input: OrganizationUserInput) -> ExternResult<bool>`
 
-Ends a membership with a `Removal` record carrying the caller's RemoveMembers grant; the member link itself is never tombstoned.
+Ends a membership with a `Removal` record carrying the caller's RemoveMembers grant, and returns `true`; neither the member link nor the member's `UserOrganizations` pointer is tombstoned (#234).
 
 ## Administration Zome
 

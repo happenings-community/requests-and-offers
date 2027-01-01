@@ -415,9 +415,10 @@ async fn a_listing_cannot_name_a_rejected_service_type() {
 /// Editing a listing keeps its one service type (#257). Moving it to another
 /// through the link extern is refused, and nothing changes: the request still
 /// names the first type and only it. The coordinator refuses first, as the old
-/// link would have to be removed and catalogue links never are (#234); past the
-/// coordinator, validation refuses the new link, as the request's own entry
-/// names the first type.
+/// link would have to be removed and catalogue links never are (#234). Past the
+/// coordinator, validation refuses the new link, as the request's own entry names
+/// the first type: `a_listing_is_linked_only_to_its_own_service_type` in `grants.rs` forges that link with a modified client and shows
+/// it refused ("its entry names").
 ///
 /// This replaces `editing_a_listing_replaces_its_service_type` from #256,
 /// which tested the opposite rule.

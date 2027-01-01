@@ -26,6 +26,8 @@ pub enum LinkTypes {
   OrganizationOffers,
   OfferCreator,
   OfferOrganization,
+  // Appended, never inserted: a link type's place is its index (#626).
+  OfferWeeks,
 }
 
 #[hdk_extern]
@@ -217,6 +219,7 @@ pub fn validate(op: Op) -> ExternResult<ValidateCallbackResult> {
         &action.base_address,
         &action.target_address,
         &action.tag,
+        action.timestamp(),
       );
     }
     FlatOp::Link(OpLink::DeleteLink {

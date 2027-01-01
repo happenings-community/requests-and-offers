@@ -184,6 +184,10 @@ pub enum End {
   /// For an index written once at creation: readers take the latest revision from
   /// the root, and from a revision they would find none (stewarding step 3).
   Original(&'static [EntryKind]),
+  /// One of a list's weekly buckets (#626). Which week depends on the other end,
+  /// so the rule checks it after the shape (`weeks::check_in_its_week` for a
+  /// listing, `weeks::check_week_link` for the index).
+  Bucket(&'static str),
 }
 
 /// The index of a named integrity zome in this DNA.
@@ -237,6 +241,10 @@ pub fn check_end(hash: &AnyLinkableHash, end: &End, which: &str) -> ExternResult
       }
       Ok(Err(LinkProblem::NotOneOfPaths { which: which.to_string(), paths: paths.join(", ") }))
     }
+    End::Bucket(list) => match hash.clone().into_entry_hash() {
+      Some(_) => Ok(Ok(Checked::Path(format!("{}.w…", list)))),
+      None => Ok(Err(LinkProblem::NotANamedPath(which.to_string()))),
+    },
     End::Record(kinds) | End::Original(kinds) => {
       let Some(action_hash) = hash.clone().into_action_hash() else {
         return Ok(Err(LinkProblem::NotARecord(which.to_string())));

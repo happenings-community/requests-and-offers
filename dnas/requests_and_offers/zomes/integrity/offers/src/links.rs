@@ -4,13 +4,16 @@
 
 use hdi::prelude::*;
 use utils::links::{
-  check_create, check_delete, unused, End, Spec, Tombstone, Writer, ORGANIZATION, OFFER, USER,
+  check_create, check_delete, unused, verdict, End, Spec, Tombstone, Writer, ORGANIZATION, OFFER, USER,
 };
 
 use crate::LinkTypes;
 use utils::listing_authority::{check_listing_organisation_link, check_update_link};
+use utils::weeks;
 
-const ACTIVE: &[&str] = &["offers.active"];
+/// The active list: its weekly buckets, and the index of weeks (#626).
+const ACTIVE: &str = "offers.active";
+const WEEKS: &[&str] = &["offers.active.weeks"];
 const ARCHIVED: &[&str] = &["offers.archived"];
 
 /// The rule for each link type, or `None` for one nothing writes.
@@ -31,9 +34,11 @@ fn spec(link_type: &LinkTypes) -> Option<Spec> {
     // the original: readers take the latest revision's status from there, and from
     // a revision they would find none. Never tombstoned: a listing is removed,
     // never deleted (stewarding step 3), and archiving moves its status.
+    // From the bucket of the week the listing was created in (#626), checked after
+    // the shape.
     LinkTypes::ActiveOffers => Spec {
       name: "ActiveOffers",
-      base: End::Path(ACTIVE),
+      base: End::Bucket(ACTIVE),
       target: End::Original(&[OFFER]),
       writer: Writer::AuthorOfTarget,
       tombstone: Tombstone::Never,
@@ -77,6 +82,17 @@ fn spec(link_type: &LinkTypes) -> Option<Spec> {
       writer: Writer::AuthorOfBase,
       tombstone: Tombstone::Never,
     },
+    // The index of weeks (#626): a link to each bucket that exists, its week in the
+    // tag, written by whoever posts first that week. Any member may write one, and
+    // its rule (`weeks::check_week_link`) replaces the shape check, since the tag
+    // is not empty. Never tombstoned: a bucket, once it exists, stays.
+    LinkTypes::OfferWeeks => Spec {
+      name: "OfferWeeks",
+      base: End::Path(WEEKS),
+      target: End::Bucket(ACTIVE),
+      writer: Writer::Open,
+      tombstone: Tombstone::Never,
+    },
   })
 }
 
@@ -86,7 +102,11 @@ pub fn validate_create_link(
   base: &AnyLinkableHash,
   target: &AnyLinkableHash,
   tag: &LinkTag,
+  written_at: Timestamp,
 ) -> ExternResult<ValidateCallbackResult> {
+  if let LinkTypes::OfferWeeks = link_type {
+    return Ok(verdict(weeks::check_week_link(ACTIVE, base, target, tag, written_at)?, "OfferWeeks"));
+  }
   match spec(link_type) {
     Some(spec) => {
       let shape = check_create(&spec, author, base, target, tag)?;
@@ -96,6 +116,7 @@ pub fn validate_create_link(
       // The listing names the organisation at the other end (stewarding step 3).
       match link_type {
         LinkTypes::OfferUpdates => check_update_link(base, target, "OfferUpdates", "an offer"),
+        LinkTypes::ActiveOffers => Ok(verdict(weeks::check_in_its_week(ACTIVE, base, target)?, "ActiveOffers")),
         LinkTypes::OrganizationOffers => check_listing_organisation_link(target, base),
         LinkTypes::OfferOrganization => check_listing_organisation_link(base, target),
         _ => Ok(shape),

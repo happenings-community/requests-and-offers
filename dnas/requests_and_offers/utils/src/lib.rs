@@ -7,6 +7,7 @@ pub mod listing_authority;
 pub mod listing_rules;
 pub mod listings;
 pub mod types;
+pub mod weeks;
 /// Host-only helpers for calling an integrity zome's `validate` with one op.
 #[cfg(not(target_arch = "wasm32"))]
 pub mod validation_harness;

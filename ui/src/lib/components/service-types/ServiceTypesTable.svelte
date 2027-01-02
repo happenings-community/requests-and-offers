@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import { formatDateTime } from '$lib/utils/dates';
   import { goto } from '$app/navigation';
   import { encodeHashToBase64, type ActionHash } from '@holochain/client';
@@ -34,7 +35,8 @@
   }: Props = $props();
 
   // Initialize sorting functionality if enabled
-  const sorting = enableSorting ? useServiceTypeSorting('name', 'asc') : undefined;
+  // Whether the table sorts is set by the page that renders it and does not change.
+  const sorting = untrack(() => enableSorting) ? useServiceTypeSorting('name', 'asc') : undefined;
 
   // Sort the filtered service types if sorting is enabled
   const sortedServiceTypes = $derived(

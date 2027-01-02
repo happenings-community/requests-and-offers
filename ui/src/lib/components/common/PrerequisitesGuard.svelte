@@ -1,6 +1,6 @@
 <script lang="ts">
   import { usePrerequisitesGuard } from '$lib/composables/ui/usePrerequisitesGuard.svelte';
-  import type { Snippet } from 'svelte';
+  import { untrack, type Snippet } from 'svelte';
   import { paths } from '$lib/paths';
   import {
     prerequisiteWall,
@@ -29,12 +29,13 @@
     verb = 'create'
   }: Props = $props();
 
-  // Use the composable for all state management
+  // Use the composable for all state management. It is configured once: no caller changes a
+  // redirect path while the guard is up.
   const guard = usePrerequisitesGuard({
     requireServiceTypes: true,
     requireMediumsOfExchange: true,
-    serviceTypesRedirectPath,
-    mediumsOfExchangeRedirectPath,
+    serviceTypesRedirectPath: untrack(() => serviceTypesRedirectPath),
+    mediumsOfExchangeRedirectPath: untrack(() => mediumsOfExchangeRedirectPath),
     autoCheck: true
   });
 

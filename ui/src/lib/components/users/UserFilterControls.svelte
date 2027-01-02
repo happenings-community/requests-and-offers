@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import { useUserSearch, type UserSearchOptions } from '$lib/composables';
   import type { UIUser } from '$lib/types/ui';
 
@@ -16,8 +17,8 @@
     showStatistics = true
   }: Props = $props();
 
-  // Use the search composable
-  const search = useUserSearch(searchOptions);
+  // Use the search composable, which takes its options once, when it is created
+  const search = useUserSearch(untrack(() => searchOptions));
 
   // Filter users whenever search state OR users prop changes
   const filteredUsers = $derived.by(() => {

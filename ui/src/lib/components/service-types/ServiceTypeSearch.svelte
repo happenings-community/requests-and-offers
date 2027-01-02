@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   // TagAutocomplete and TagCloud imports removed as tags functionality has been removed
   import { useServiceTypeSearch, type ServiceTypeSearchOptions } from '$lib/composables';
   import type { UIServiceType } from '$lib/types/ui';
@@ -17,8 +18,8 @@
     showStatistics = true
   }: Props = $props();
 
-  // Use the search composable
-  const search = useServiceTypeSearch(searchOptions);
+  // Use the search composable, which takes its options once, when it is created
+  const search = useServiceTypeSearch(untrack(() => searchOptions));
 
   // Filter service types whenever search state OR serviceTypes prop changes
   const filteredServiceTypes = $derived.by(() => {

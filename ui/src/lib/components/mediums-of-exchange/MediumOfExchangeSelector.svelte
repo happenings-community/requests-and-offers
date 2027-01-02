@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import type { ActionHash } from '@holochain/client';
   import type { UIMediumOfExchange } from '$lib/schemas/mediums-of-exchange.schemas';
   import mediumsOfExchangeStore from '$lib/stores/mediums_of_exchange.store.svelte';
@@ -38,7 +39,8 @@
   let mediums: UIMediumOfExchange[] = $state([]);
   let filteredMediums: UIMediumOfExchange[] = $state([]);
   let search = $state('');
-  let selectedHashes = $state<ActionHash[]>([...selectedMediums]);
+  // Seeded from the prop here; the sync effect below follows later changes.
+  let selectedHashes = $state<ActionHash[]>([...untrack(() => selectedMediums)]);
   let loading = $state(false);
   let error = $state<string | null>(null);
   let initialized = $state(false);

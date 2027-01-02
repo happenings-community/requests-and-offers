@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import type { Effect } from 'effect';
   import { useEffectTask, taskValue } from '$lib/composables/ui/useEffectTask.svelte';
 
@@ -19,8 +20,9 @@
     onEffectRun?: () => void;
   } = $props();
 
+  // The host hands the task out once, at mount.
   const task = useEffectTask<string, string>();
-  onTask(task);
+  untrack(() => onTask)(task);
 
   const value = $derived(taskValue(task));
 

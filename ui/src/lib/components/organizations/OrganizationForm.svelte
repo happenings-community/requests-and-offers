@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import { escapeHtml } from '$lib/utils/safe-html';
   import { goto } from '$app/navigation';
   import { FileDropzone, Avatar, getModalStore } from '@skeletonlabs/skeleton';
@@ -29,6 +30,12 @@
 
   const { mode = 'create', organization, onSubmit, onDelete, onMockCreated }: Props = $props();
 
+  // The fields are a draft the member edits: each is seeded once, from the values at mount.
+  const initialOrganization = untrack(() => organization);
+
+  // The route fixes the mode, so a mounted form never changes it.
+  const initialMode = untrack(() => mode);
+
   // Modal setup
   const alertModalComponent: ModalComponent = { ref: AlertModal };
   const modalStore = getModalStore();
@@ -44,18 +51,18 @@
   let organizationLogo: Blob | null = $state(null);
   let files: FileList | undefined = $state();
   let fileMessage: string = $state('');
-  let isChanged = $state(mode === 'create');
+  let isChanged = $state(initialMode === 'create');
   let isLoading = $state(false);
   let error = $state<string | null>(null);
 
   // Form fields
-  let formName = $state(organization?.name || '');
-  let formDescription = $state(organization?.description || '');
+  let formName = $state(initialOrganization?.name || '');
+  let formDescription = $state(initialOrganization?.description || '');
   let descriptionTextarea: HTMLTextAreaElement | undefined = $state(undefined);
-  let formFullLegalName = $state(organization?.full_legal_name || '');
-  let formEmail = $state(organization?.email || '');
-  let formLocation = $state(organization?.location || '');
-  let formUrls = $state(organization?.urls?.join(', ') || '');
+  let formFullLegalName = $state(initialOrganization?.full_legal_name || '');
+  let formEmail = $state(initialOrganization?.email || '');
+  let formLocation = $state(initialOrganization?.location || '');
+  let formUrls = $state(initialOrganization?.urls?.join(', ') || '');
 
   const welcomeAndNextStepsMessage = (name: string) => `
     <img src="/hAppeningsCIClogo.png" alt="hAppenings Community Logo" class="w-28" />

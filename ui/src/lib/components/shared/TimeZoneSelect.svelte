@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import { DateTime } from 'luxon';
   import { popup, type PopupSettings } from '@skeletonlabs/skeleton';
 
@@ -20,9 +21,12 @@
     onchange
   }: Props = $props();
 
+  // The popup is registered once under these ids, so they are fixed at mount.
+  const initialId = untrack(() => id);
+
   // Stable popup target derived from id (or a fallback). Each instance gets a
   // unique target so multiple TimeZoneSelects on one page don't collide.
-  const popupTarget = `tz-popup-${id ?? Math.random().toString(36).slice(2, 10)}`;
+  const popupTarget = `tz-popup-${initialId ?? Math.random().toString(36).slice(2, 10)}`;
 
   const popupSettings: PopupSettings = {
     event: 'focus-blur',
@@ -167,7 +171,7 @@
   }
 
   // Stable id for the listbox so aria-controls / aria-activedescendant work.
-  const listboxId = `tz-listbox-${id ?? popupTarget}`;
+  const listboxId = `tz-listbox-${initialId ?? popupTarget}`;
   const optionId = (i: number) => `${listboxId}-opt-${i}`;
 </script>
 

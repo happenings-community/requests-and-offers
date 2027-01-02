@@ -346,14 +346,10 @@ export const createUsersStore = (): E.Effect<
         E.sync(() => {
           // Prevent multiple concurrent refresh calls
           if (isRefreshing) {
-            console.log(
-              '🔄 [refreshCurrentUser] Refresh already in progress, returning current user'
-            );
             return 'already_running';
           }
 
           isRefreshing = true;
-          console.log('🔄 [refreshCurrentUser] Starting new refresh');
           return 'start_refresh';
         }),
         E.flatMap((status) => {
@@ -375,35 +371,24 @@ export const createUsersStore = (): E.Effect<
               }),
               E.flatMap((appInfo) => {
                 if (!appInfo?.agent_pub_key) {
-                  console.log('ℹ️ [refreshCurrentUser] No agent pub key found');
                   return E.succeed(null);
                 }
-
-                console.log('🔍 [refreshCurrentUser] Found agent pub key, looking up user links');
 
                 // Get the user profile links for this agent
                 return pipe(
                   usersService.getAgentUser(appInfo.agent_pub_key),
                   E.flatMap((links) => {
                     if (links.length === 0) {
-                      console.log('ℹ️ [refreshCurrentUser] No user links found');
                       return E.succeed(null);
                     }
-
-                    console.log(
-                      '🔍 [refreshCurrentUser] Found user links, fetching latest user record'
-                    );
 
                     // Get the latest user record
                     return pipe(
                       getLatestUser(links[0].target),
                       E.flatMap((user) => {
                         if (!user) {
-                          console.log('ℹ️ [refreshCurrentUser] No user record found');
                           return E.succeed(null);
                         }
-
-                        console.log('🔍 [refreshCurrentUser] Found user record, fetching status');
 
                         return pipe(
                           getLatestStatusForEntity(links[0].target, AdministrationEntity.Users),
@@ -414,10 +399,6 @@ export const createUsersStore = (): E.Effect<
                               ...user,
                               status: status || undefined
                             } as UIUser;
-                            console.log(
-                              '✅ [refreshCurrentUser] Successfully fetched user with status:',
-                              status?.status_type || 'none'
-                            );
                             return userWithStatus;
                           })
                         );
@@ -427,7 +408,6 @@ export const createUsersStore = (): E.Effect<
                         if (user) {
                           currentUser = user;
                           eventEmitters.emitStatusChanged?.(user);
-                          console.log('✅ [refreshCurrentUser] User updated and event emitted');
                         }
                       })
                     );
@@ -445,14 +425,10 @@ export const createUsersStore = (): E.Effect<
             )
           )(setters);
         }),
-        E.tap((user) => {
-          console.log('✅ [refreshCurrentUser] Refresh completed, user:', user?.nickname || 'null');
-        }),
         E.ensuring(
           E.sync(() => {
             // Reset the refresh flag after completion (but not loading state, handled by withLoadingState)
             isRefreshing = false;
-            console.log('🔄 [refreshCurrentUser] Refresh flag reset');
           })
         )
       );
@@ -465,13 +441,6 @@ export const createUsersStore = (): E.Effect<
             if (!existingUser.original_action_hash || !existingUser.previous_action_hash) {
               return E.fail(new Error('Current user missing required hashes'));
             }
-
-            // DEBUG: Log hash values being sent to backend
-            console.log('🔍 [updateCurrentUser] Hash values:', {
-              original_action_hash: existingUser.original_action_hash?.toString(),
-              previous_action_hash: existingUser.previous_action_hash?.toString(),
-              user_data: input
-            });
 
             return pipe(
               usersService.updateUser(
@@ -496,16 +465,6 @@ export const createUsersStore = (): E.Effect<
                   original_action_hash: existingUser.original_action_hash, // ← PRESERVE original creation hash
                   previous_action_hash: record.signed_action.hashed.hash // ← Use new update hash
                 };
-
-                // DEBUG: Log the hash preservation
-                console.log('✅ [updateCurrentUser] Hash preservation:', {
-                  before_original: existingUser.original_action_hash?.toString(),
-                  before_previous: existingUser.previous_action_hash?.toString(),
-                  after_original: updatedUser.original_action_hash?.toString(),
-                  after_previous: updatedUser.previous_action_hash?.toString(),
-                  baseUser_original: baseUser.original_action_hash?.toString(),
-                  record_hash: record.signed_action.hashed.hash.toString()
-                });
 
                 // This ensures subsequent getLatestUser calls fetch fresh data from DHT
                 // instead of returning stale cached data

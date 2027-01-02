@@ -56,12 +56,10 @@
   function setupEventListeners() {
     // Listen for automatic intent creation events
     const unsubscribeRequestCreated = storeEventBus.on('request:created', ({ request }) => {
-      console.log('Request created, auto-creating intents:', request.title);
       syncInfo.lastSyncEvent = `Auto-intents from request: ${request.title}`;
     });
 
     const unsubscribeOfferCreated = storeEventBus.on('offer:created', ({ offer }) => {
-      console.log('Offer created, auto-creating intents:', offer.title);
       syncInfo.lastSyncEvent = `Auto-intents from offer: ${offer.title}`;
     });
 
@@ -171,15 +169,6 @@
 
   onMount(async () => {
     console.log('IntentManager mounted');
-    console.log('hreaStore intent state:', {
-      intents: hreaStore.intents,
-      proposals: hreaStore.proposals,
-      agents: hreaStore.agents,
-      resourceSpecifications: hreaStore.resourceSpecifications,
-      loading: hreaStore.loading,
-      error: hreaStore.error
-    });
-
     // Setup event listeners for automatic syncing
     setupEventListeners();
 

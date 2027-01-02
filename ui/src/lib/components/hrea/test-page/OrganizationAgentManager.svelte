@@ -63,14 +63,6 @@
 
     if (organizationAgentMap.size > 0) {
       console.log(
-        'OrganizationAgentManager: Active mappings found:',
-        Object.fromEntries(organizationAgentMap)
-      );
-      console.log(
-        'OrganizationAgentManager: Reverse map:',
-        Object.fromEntries(agentOrganizationMap)
-      );
-      console.log(
         'OrganizationAgentManager: Available agent IDs:',
         allAgents.map((a) => a.id)
       );

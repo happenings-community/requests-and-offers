@@ -96,8 +96,6 @@
       dashboardState.data.pendingUsers = dashboardState.data.allUsers.filter(
         (user: UIUser) => user.status?.status_type === 'pending'
       );
-
-      console.log('✅ User updated reactively in dashboard:', updatedUser.name);
     }
   }
 
@@ -115,8 +113,6 @@
       dashboardState.data.pendingOrganizations = dashboardState.data.allOrganizations.filter(
         (org: UIOrganization) => org.status?.status_type === 'pending'
       );
-
-      console.log('✅ Organization updated reactively in dashboard:', updatedOrg.name);
     }
   }
 
@@ -131,8 +127,6 @@
       dashboardState.data.pendingUsers = users.filter(
         (user: UIUser) => user.status?.status_type === 'pending'
       );
-
-      console.log('✅ Users data refreshed');
     } catch (e) {
       const error = e as HolochainClientError;
       console.error('Failed to refresh users data:', error);
@@ -157,8 +151,6 @@
       dashboardState.data.pendingOrganizations = orgs.filter(
         (org: UIOrganization) => org.status?.status_type === 'pending'
       );
-
-      console.log('✅ Organizations data refreshed');
     } catch (e) {
       const error = e as HolochainClientError;
       console.error('Failed to refresh organizations data:', error);
@@ -233,14 +225,12 @@
 
     // Set up reactive event listeners for automatic UI updates
     const unsubscribeUserStatus = storeEventBus.on('user:status:updated', (event) => {
-      console.log('📡 Admin dashboard received user status update event:', event);
       updateUserInDashboard(event.user);
     });
 
     const unsubscribeOrganizationStatus = storeEventBus.on(
       'organization:status:updated',
       (event) => {
-        console.log('📡 Admin dashboard received organization status update event:', event);
         updateOrganizationInDashboard(event.organization);
       }
     );

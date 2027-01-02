@@ -13,8 +13,6 @@
 
   const { currentUser, acceptedUsers, loading } = $derived(usersStore);
 
-  $inspect('users:', acceptedUsers);
-
   const conicStops: ConicStop[] = [
     { color: 'transparent', start: 0, end: 0 },
     { color: 'rgb(var(--color-primary-500))', start: 75, end: 50 }

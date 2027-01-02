@@ -58,10 +58,6 @@
       agentUserMap.set(agentId, userHash);
     }
 
-    if (userAgentMap.size > 0) {
-      console.log('PersonAgentManager: Active mappings found:', Object.fromEntries(userAgentMap));
-    }
-
     // Filter agents to only show person agents and enrich with user info
     return allAgents
       .filter((agent: Agent) => agentUserMap.has(agent.id))

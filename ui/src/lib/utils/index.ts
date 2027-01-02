@@ -261,7 +261,6 @@ export function getUserPictureUrl(user: UIUser): string {
  * @return {string} The URL of the logo.
  */
 export function getOrganizationLogoUrl(organization: UIOrganization): string {
-  console.log('organization logo:', organization.location);
   return organization?.logo
     ? URL.createObjectURL(new Blob([new Uint8Array(organization.logo)]))
     : '/default_avatar.webp';

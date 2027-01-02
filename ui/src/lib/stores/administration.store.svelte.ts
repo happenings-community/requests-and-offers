@@ -33,7 +33,6 @@ import usersStore from '$lib/stores/users.store.svelte';
 import organizationsStore from '$lib/stores/organizations.store.svelte';
 import { createWriteGuard } from '$lib/utils/store-helpers/write-guard';
 import { decodedSuspensionEnd, remainingMs } from '$lib/utils/suspension';
-import { formatDateTime } from '$lib/utils/dates';
 import { readLatestStatusForEntity } from '$lib/utils/latest-status';
 
 // ============================================================================
@@ -228,11 +227,8 @@ const getEntityType = (entity: UIUser | UIOrganization): AdministrationEntity =>
  */
 const createUIStatusFromRecord = (record: HolochainRecord): UIStatus | null => {
   try {
-    console.log('🔍 createUIStatusFromRecord - raw record:', record);
-    console.log('🔍 createUIStatusFromRecord - record.entry:', record.entry);
-
     if (!record.entry || typeof record.entry !== 'object') {
-      console.error('❌ Invalid record entry:', record.entry);
+      console.error('A status record has no entry');
       return null;
     }
 
@@ -242,24 +238,15 @@ const createUIStatusFromRecord = (record: HolochainRecord): UIStatus | null => {
 
     if (recordEntry.Present && recordEntry.Present.entry) {
       entryData = recordEntry.Present.entry;
-      console.log('📦 Found Present.entry - entryData:', entryData);
     } else {
-      console.error('❌ No valid entry found in record. Structure:', recordEntry);
+      console.error('A status record has no present entry');
       return null;
     }
-
-    console.log('🔍 entryData before decode (type:', typeof entryData, '):', entryData);
 
     // Decode MessagePack data
     let decodedData: unknown;
     try {
       decodedData = decode(entryData);
-      console.log('✅ MessagePack decode successful. Type:', typeof decodedData);
-      console.log('🔍 Decoded data structure:', decodedData);
-      console.log(
-        '🔍 Decoded data keys:',
-        decodedData && typeof decodedData === 'object' ? Object.keys(decodedData) : 'Not an object'
-      );
     } catch (decodeError) {
       console.error('❌ MessagePack decode failed:', decodeError);
       return null;
@@ -277,22 +264,12 @@ const createUIStatusFromRecord = (record: HolochainRecord): UIStatus | null => {
         status_type = String(decodedObj.status_type);
         reason = decodedObj.reason ? String(decodedObj.reason) : undefined;
         suspended_until = decodedSuspensionEnd(decodedObj.suspended_until);
-        console.log('✅ Strategy 1 (direct access) succeeded:', {
-          status_type,
-          reason,
-          suspended_until
-        });
       }
       // Strategy 2: Array structure (sometimes MessagePack returns arrays for structs)
       else if (Array.isArray(decodedData) && decodedData.length >= 1) {
         status_type = decodedData[0] ? String(decodedData[0]) : 'unknown';
         reason = decodedData[1] ? String(decodedData[1]) : undefined;
         suspended_until = decodedSuspensionEnd(decodedData[2]);
-        console.log('✅ Strategy 2 (array access) succeeded:', {
-          status_type,
-          reason,
-          suspended_until
-        });
       }
       // Strategy 3: Nested object structure
       else if ((decodedData as any).status && typeof (decodedData as any).status === 'object') {
@@ -300,18 +277,12 @@ const createUIStatusFromRecord = (record: HolochainRecord): UIStatus | null => {
         status_type = statusObj.status_type ? String(statusObj.status_type) : 'unknown';
         reason = statusObj.reason ? String(statusObj.reason) : undefined;
         suspended_until = decodedSuspensionEnd(statusObj.suspended_until);
-        console.log('✅ Strategy 3 (nested object) succeeded:', {
-          status_type,
-          reason,
-          suspended_until
-        });
       } else {
-        console.warn('⚠️ No strategy succeeded. DecodedData structure:', decodedData);
-        console.warn('⚠️ Available properties:', Object.keys(decodedData));
+        console.warn('A decoded status has no known shape; its fields:', Object.keys(decodedData));
         return null;
       }
     } else {
-      console.error('❌ Decoded data is not an object:', typeof decodedData, decodedData);
+      console.error('A decoded status is not an object but a', typeof decodedData);
       return null;
     }
 
@@ -323,13 +294,6 @@ const createUIStatusFromRecord = (record: HolochainRecord): UIStatus | null => {
       console.warn(`⚠️ Cannot normalize status type "${status_type}" to a valid StatusType`);
       return null;
     }
-
-    console.log('🎯 Final extracted values:', {
-      original_status_type: status_type,
-      normalized_status_type: normalizedStatusType,
-      reason,
-      suspended_until
-    });
 
     const result: UIStatus = {
       status_type: normalizedStatusType,
@@ -349,7 +313,6 @@ const createUIStatusFromRecord = (record: HolochainRecord): UIStatus | null => {
       updated_at: Math.floor(record.signed_action.hashed.content.header.timestamp / 1000)
     };
 
-    console.log('🎉 createUIStatusFromRecord - final result:', result);
     return result;
   } catch (error) {
     console.error('💥 Unexpected error in createUIStatusFromRecord:', error);
@@ -400,7 +363,6 @@ const validateAndNormalizeStatusType = (statusType: string): StatusType | null =
   };
 
   if (fuzzyMatches[normalized]) {
-    console.log(`🔄 Fuzzy matched "${statusType}" to "${fuzzyMatches[normalized]}"`);
     return fuzzyMatches[normalized];
   }
 
@@ -1035,14 +997,6 @@ export const createAdministrationStore = (): E.Effect<
                 const newAllUsers = [...allUsers];
                 newAllUsers[userIndex] = updatedUser;
 
-                console.log('🔄 AdministrationStore - Updating allUsers array:', {
-                  userIndex,
-                  userName: updatedUser.name,
-                  oldStatus: allUsers[userIndex].status?.status_type,
-                  newStatus: updatedStatus.status_type,
-                  totalUsers: newAllUsers.length
-                });
-
                 listsGuard.wrote();
                 allUsers.splice(0, allUsers.length, ...newAllUsers);
                 emitUserStatusUpdated(updatedUser, 'updateUserStatus');
@@ -1233,69 +1187,23 @@ export const createAdministrationStore = (): E.Effect<
           // Fetch users rather than trusting in-memory state — on direct
           // navigation to the status-history page, allUsers is still empty.
           fetchAllUsers(),
-          E.tap((users) =>
-            E.sync(() =>
-              console.log(
-                `📋 TDD: Starting to fetch status history for ${users.length} users:`,
-                users.map((u) => ({
-                  name: u.name,
-                  hash: u.original_action_hash?.toString().slice(0, 8)
-                }))
-              )
-            )
-          ),
           E.flatMap((users) => {
             const usersWithHashes = users.filter((user) => user.original_action_hash);
-            console.log(`📋 TDD: Users with action hashes: ${usersWithHashes.length}`);
-
             return E.all(
-              usersWithHashes.map((user, index) =>
+              usersWithHashes.map((user) =>
                 pipe(
                   getEntityStatusHistory(user),
-                  E.tap((revisions) => {
-                    console.log(
-                      `📋 TDD: User ${index + 1}/${usersWithHashes.length} - ${user.name}: Got ${revisions.length} revisions`
-                    );
-                    revisions.forEach((rev, revIndex) => {
-                      console.log(
-                        `  📝 Revision ${revIndex + 1}: ${rev.status?.status_type} at ${new Date(rev.timestamp || 0).toISOString()}`
-                      );
-                    });
-                  }),
                   E.catchAll((error) => {
-                    console.error(
-                      `❌ TDD: Failed to get status history for user ${user.name}:`,
-                      error
-                    );
+                    console.error('Failed to get the status history of a member:', error);
                     return E.succeed([] as Revision[]);
                   })
                 )
               )
             );
           }),
-          E.map((allRevisions) => {
-            const flatRevisions = allRevisions.flat();
-            console.log(
-              `📋 TDD: Total revisions collected across all users: ${flatRevisions.length}`
-            );
-            console.log(
-              `📋 TDD: Revisions breakdown:`,
-              flatRevisions.map((rev) => ({
-                user: rev.entity?.name,
-                status: rev.status?.status_type,
-                timestamp: new Date(rev.timestamp || 0).toISOString()
-              }))
-            );
-            return flatRevisions;
-          }),
+          E.map((allRevisions) => allRevisions.flat()),
           E.tap((revisions) => {
-            console.log(
-              `📋 TDD: Setting allUsersStatusesHistory with ${revisions.length} revisions`
-            );
             allUsersStatusesHistory.splice(0, allUsersStatusesHistory.length, ...revisions);
-            console.log(
-              `📋 TDD: allUsersStatusesHistory now contains ${allUsersStatusesHistory.length} items`
-            );
           }),
           E.asVoid,
           E.catchAll((error) =>
@@ -1536,11 +1444,6 @@ export const createAdministrationStore = (): E.Effect<
         E.gen(function* () {
           return yield* pipe(
             E.succeed(entity),
-            E.tap((entity) => {
-              console.log(
-                `🔍 Getting status history for entity: ${entity.name} (${entity.original_action_hash?.toString().slice(0, 8)})`
-              );
-            }),
             E.filterOrFail(
               (entity): entity is typeof entity & { original_action_hash: ActionHash } =>
                 !!entity.original_action_hash,
@@ -1559,12 +1462,6 @@ export const createAdministrationStore = (): E.Effect<
                   entity: entityType,
                   entity_original_action_hash: entity.original_action_hash
                 }),
-                E.tap((latestStatusRecord) => {
-                  console.log(
-                    `🔍 Latest status record for ${entity.name}:`,
-                    latestStatusRecord ? 'Found' : 'Not found'
-                  );
-                }),
                 E.filterOrFail(
                   (record): record is HolochainRecord => !!record,
                   () =>
@@ -1577,27 +1474,14 @@ export const createAdministrationStore = (): E.Effect<
                   // The backend resolves any hash in the update chain back to the
                   // original Create, so the latest record's own hash is enough.
                   const originalStatusHash = latestStatusRecord.signed_action.hashed.hash;
-                  console.log(
-                    `🔍 Original status hash for ${entity.name}: ${originalStatusHash.toString().slice(0, 8)}`
-                  );
-
                   return pipe(
                     administrationService.getAllRevisionsForStatus(originalStatusHash),
-                    E.tap((backendRecords) => {
-                      console.log(
-                        `🔍 Backend returned ${backendRecords.length} revision records for ${entity.name}`
-                      );
-                    }),
                     E.map((allRecords) => {
                       // Sort records chronologically
                       const sortedRecords = (allRecords as HolochainRecord[]).sort(
                         (a: HolochainRecord, b: HolochainRecord) =>
                           a.signed_action.hashed.content.header.timestamp -
                           b.signed_action.hashed.content.header.timestamp
-                      );
-
-                      console.log(
-                        `🔍 Processing ${sortedRecords.length} total records for ${entity.name}`
                       );
 
                       // Convert records to revisions
@@ -1607,15 +1491,9 @@ export const createAdministrationStore = (): E.Effect<
                           const timestamp = record.signed_action.hashed.content.header.timestamp;
 
                           if (!uiStatus) {
-                            console.warn(
-                              `⚠️ Failed to parse status for ${entity.name}, record ${index + 1}`
-                            );
+                            console.warn(`Failed to parse a status, record ${index + 1}`);
                             return null;
                           }
-
-                          console.log(
-                            `✅ Parsed revision ${index + 1} for ${entity.name}: ${uiStatus.status_type} at ${new Date(timestamp).toISOString()}`
-                          );
 
                           return {
                             status: uiStatus,
@@ -1624,15 +1502,6 @@ export const createAdministrationStore = (): E.Effect<
                           } as Revision;
                         })
                         .filter((revision): revision is Revision => revision !== null);
-
-                      console.log(
-                        `🎯 Final result for ${entity.name}: ${revisions.length} revisions`
-                      );
-                      revisions.forEach((rev, index) => {
-                        console.log(
-                          `   ${index + 1}. ${rev.status?.status_type} - ${rev.status?.reason || 'No reason'} (${formatDateTime(rev.timestamp || 0)})`
-                        );
-                      });
 
                       return revisions;
                     })

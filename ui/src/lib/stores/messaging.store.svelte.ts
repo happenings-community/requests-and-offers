@@ -840,7 +840,10 @@ export function createMessagingStore(): MessagingStore {
       // `readUpTo`.
       const decoded = Schema.decodeUnknownEither(MessagingSignalSchema)(payload);
       if (decoded._tag === 'Left') {
-        console.warn('messaging: a signal arrived in a shape this build does not read', payload);
+        console.warn(
+          'messaging: a signal arrived in a shape this build does not read; its fields:',
+          Object.keys(Object(payload))
+        );
         return;
       }
       const signal = decoded.right;

@@ -18,8 +18,6 @@
     component: addAdministratorModalComponent
   };
 
-  $inspect('administrators:', administrators);
-
   $effect(() => {
     runEffect(administrationStore.getAllNetworkAdministrators()).catch((error) => {
       console.error('Failed to load administrators:', error);

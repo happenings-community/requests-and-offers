@@ -39,8 +39,6 @@ export function useAdminStatusGuard() {
 
       // Use the store's checkIfAgentIsAdministrator method
       await runEffect(administrationStore.checkIfAgentIsAdministrator());
-
-      console.log('✅ Admin status refreshed:', agentIsAdministrator);
     } catch (err) {
       console.error('❌ Failed to refresh admin status:', err);
       error = 'Failed to refresh administrator status';
@@ -68,11 +66,6 @@ export function useAdminStatusGuard() {
           never
         >
       );
-
-      console.log('✅ Administration data force refreshed:', {
-        agentIsAdmin: agentIsAdministrator,
-        adminCount: administrationStore.administrators.length
-      });
     } catch (err) {
       console.error('❌ Failed to force refresh admin data:', err);
       error = 'Failed to refresh administration data';
@@ -98,7 +91,6 @@ export function useAdminStatusGuard() {
 
     // If status still seems stale, refresh it
     if (isStatusLikelyStale()) {
-      console.log('🔄 Admin status seems stale, refreshing...');
       await refreshAdminStatus();
     }
   });

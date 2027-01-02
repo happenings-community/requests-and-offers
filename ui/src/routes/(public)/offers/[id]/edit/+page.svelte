@@ -34,18 +34,9 @@
       return false;
     }
 
-    console.log('Permission check:', {
-      offerCreator: offer.creator?.toString(),
-      currentUserHash: currentUser.original_action_hash?.toString(),
-      offerAuthorPubKey: (offer as any).authorPubKey?.toString(),
-      hasCreator: !!offer.creator,
-      hasCurrentUserHash: !!currentUser.original_action_hash
-    });
-
     // User can edit if they created the offer (ActionHash comparison)
     if (offer.creator && currentUser.original_action_hash) {
       const result = offer.creator.toString() === currentUser.original_action_hash.toString();
-      console.log('ActionHash comparison result:', result);
       return result;
     }
 
@@ -58,7 +49,6 @@
         const result = currentUser.agents.some(
           (agentKey) => encodeHashToBase64(agentKey) === authorPubKeyBase64
         );
-        console.log('AgentPubKey comparison result:', result);
         return result;
       }
 
@@ -68,14 +58,12 @@
         const authorPubKeyBase64 = encodeHashToBase64((offer as any).authorPubKey);
         const myPubKeyBase64 = encodeHashToBase64(myPubKey);
         const result = authorPubKeyBase64 === myPubKeyBase64;
-        console.log('myPubKey comparison result:', result);
         return result;
       }
     }
 
     // If no creator and no authorPubKey, deny access
     if (!offer.creator) {
-      console.log('No creator or authorPubKey found - denying access');
       return false;
     }
 

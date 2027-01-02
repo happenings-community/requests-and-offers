@@ -77,7 +77,9 @@ export function useOrganizationSearch(
 
   return {
     searchState: state,
-    hasActiveFilters,
+    get hasActiveFilters() {
+      return hasActiveFilters;
+    },
     filterOrganizations,
     clearAllFilters,
     updateSearchTerm

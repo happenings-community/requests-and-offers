@@ -183,3 +183,49 @@ pub struct MediumOfExchange {
     pub resource_spec_hrea_id: Option<String>,
 }
 holochain_serialized_bytes::holochain_serial!(MediumOfExchange);
+
+// ── Paging mirrors ───────────────────────────────────────────
+
+/// Mirror of `paging::PageInput`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct PageInput {
+    pub limit: Option<u16>,
+    pub before: Option<PageKey>,
+    pub since: Option<Timestamp>,
+}
+
+/// Mirror of `paging::PageKey`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct PageKey {
+    pub week: u32,
+    pub timestamp: Timestamp,
+    pub create_link_hash: ActionHash,
+}
+
+/// Mirror of `paging::PageItem<Record>`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ListedRecord {
+    pub key: PageKey,
+    pub original_action_hash: ActionHash,
+    pub item: Record,
+}
+
+/// Mirror of `paging::Page<Record>`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ListedPage {
+    pub items: Vec<ListedRecord>,
+    pub next: Option<PageKey>,
+}
+
+/// The input of `get_requests_for_service_type` and `get_offers_for_service_type`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ServiceTypePageInput {
+    pub service_type_hash: ActionHash,
+    pub page: PageInput,
+}
+
+impl ListedPage {
+    pub fn records(self) -> Vec<Record> {
+        self.items.into_iter().map(|listed| listed.item).collect()
+    }
+}

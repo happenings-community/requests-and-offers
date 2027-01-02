@@ -362,16 +362,16 @@ describe('ServiceTypesService', () => {
   // ==========================================================================
 
   describe('getRequestsForServiceType', () => {
-    it('should get requests for service type successfully', async () => {
+    it('should ask for a page of requests and return it', async () => {
       // Arrange
-      const mockRecords = [mockRecord];
-      mockHolochainClient.callZome.mockResolvedValue(mockRecords);
+      const page = { items: [], next: null };
+      mockHolochainClient.callZome.mockResolvedValue(page);
 
       // Act
       const result = await runServiceEffect(
         E.gen(function* () {
           const service = yield* ServiceTypesServiceTag;
-          return yield* service.getRequestsForServiceType(mockActionHash);
+          return yield* service.getRequestsForServiceType(mockActionHash, { limit: 2 });
         })
       );
 
@@ -379,23 +379,23 @@ describe('ServiceTypesService', () => {
       expect(mockHolochainClient.callZome).toHaveBeenCalledWith(
         'service_types',
         'get_requests_for_service_type',
-        mockActionHash
+        { service_type_hash: mockActionHash, page: { limit: 2 } }
       );
-      expect(result).toEqual(mockRecords);
+      expect(result).toEqual(page);
     });
   });
 
   describe('getOffersForServiceType', () => {
-    it('should get offers for service type successfully', async () => {
+    it('should ask for a page of offers and return it', async () => {
       // Arrange
-      const mockRecords = [mockRecord];
-      mockHolochainClient.callZome.mockResolvedValue(mockRecords);
+      const page = { items: [], next: null };
+      mockHolochainClient.callZome.mockResolvedValue(page);
 
       // Act
       const result = await runServiceEffect(
         E.gen(function* () {
           const service = yield* ServiceTypesServiceTag;
-          return yield* service.getOffersForServiceType(mockActionHash);
+          return yield* service.getOffersForServiceType(mockActionHash, { limit: 2 });
         })
       );
 
@@ -403,9 +403,9 @@ describe('ServiceTypesService', () => {
       expect(mockHolochainClient.callZome).toHaveBeenCalledWith(
         'service_types',
         'get_offers_for_service_type',
-        mockActionHash
+        { service_type_hash: mockActionHash, page: { limit: 2 } }
       );
-      expect(result).toEqual(mockRecords);
+      expect(result).toEqual(page);
     });
   });
 

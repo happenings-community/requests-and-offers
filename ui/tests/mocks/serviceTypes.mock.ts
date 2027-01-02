@@ -10,10 +10,7 @@ import {
   type GetServiceTypeForEntityInput
 } from '$lib/schemas/service-types.schemas';
 import { ActionHashSchema } from '$lib/schemas/holochain.schemas';
-import {
-  createActionHash,
-  createMockServiceTypeRecord
-} from '../unit/test-helpers';
+import { createActionHash, createMockServiceTypeRecord } from '../unit/test-helpers';
 
 /**
  * Helper to convert ActionHash (Uint8Array) to string for key storage
@@ -102,7 +99,7 @@ export const createMockServiceTypesServiceLayer = (): Layer.Layer<ServiceTypesSe
       _serviceTypeHash: ActionHash
     ) => {
       // In a real implementation, this would return requests linked to this service type
-      return E.succeed([]);
+      return E.succeed({ items: [], next: null });
     },
 
     getOffersForServiceType: (
@@ -110,7 +107,7 @@ export const createMockServiceTypesServiceLayer = (): Layer.Layer<ServiceTypesSe
       _serviceTypeHash: ActionHash
     ) => {
       // In a real implementation, this would return offers linked to this service type
-      return E.succeed([]);
+      return E.succeed({ items: [], next: null });
     },
 
     getUsersForServiceType: () => E.succeed([]),

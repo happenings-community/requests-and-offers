@@ -365,3 +365,21 @@ pub fn fresh_send_id() -> String {
     static NEXT: AtomicU64 = AtomicU64::new(1);
     format!("test-send-{}", NEXT.fetch_add(1, Ordering::Relaxed))
 }
+
+/// The records on the first page of a service type's listings; `read` is
+/// `get_requests_for_service_type` or `get_offers_for_service_type`.
+pub async fn listed_under(
+    conductor: &holochain::sweettest::SweetConductor,
+    cell: &holochain::sweettest::SweetCell,
+    read: &str,
+    service_type_hash: ActionHash,
+) -> Vec<Record> {
+    let page: crate::common::ListedPage = conductor
+        .call(
+            &cell.zome("service_types"),
+            read,
+            crate::common::ServiceTypePageInput { service_type_hash, page: Default::default() },
+        )
+        .await;
+    page.records()
+}

@@ -343,18 +343,19 @@ Retrieves all requests created by a specific user.
 ### Get Listed Requests
 
 ```rust
-pub fn get_listed_requests(targets: Vec<ActionHash>) -> ExternResult<Vec<Record>>
+pub fn get_listed_requests(input: ListedInput) -> ExternResult<Page<Record>>
 ```
 
-Turns the link targets of a service type into the requests it lists. `get_requests_for_service_type` in the service types zome calls it with the targets of the type's links.
+One page of the requests a service type lists. `get_requests_for_service_type` in the service types zome calls it with what the type's links name.
 
 **Parameters:**
 
-- `targets`: The action hashes the service type's links point at. Every create and every edit links the type to the action it just wrote, so one request can be reached through several targets, and through a type an edit replaced
+- `input.entries`: One entry per request, newest first: the key of the oldest link naming it, its original action hash, and every revision the links point at
+- `input.page`: `limit`, `before` and `since`
 
 **Returns:**
 
-- `Vec<Record>`: One record per request, its latest revision, and only while its status is active. A target counts only when it is its request's latest revision; archived requests have no current target and are left out. The update links are read once per request; the walk back to the chain root is repeated for each linked revision. A request whose update links cannot be read is skipped and logged. A target whose root is not reachable yet counts as its own root, so a stale active revision can show until gossip brings the root
+- `Page<Record>`: Each request's latest revision, only when one of the links points at that revision and its status is active. Archived requests are left out. A read examines at most 100 entries, and `next` is the last one examined. A request whose update links cannot be read is skipped and logged. A target whose root is not reachable yet counts as its own root, so a stale active revision can show until gossip brings the root
 
 ### Get Organization Requests
 

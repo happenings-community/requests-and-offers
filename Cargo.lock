@@ -5373,6 +5373,7 @@ version = "0.1.0"
 dependencies = [
  "hdk",
  "offers_integrity",
+ "paging",
  "serde",
  "utils",
 ]
@@ -5564,6 +5565,14 @@ name = "option-ext"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "04744f49eae99ab78e0d5c0b603ab218f515ea8cfe5a456d7629ad883a3b6e7d"
+
+[[package]]
+name = "paging"
+version = "0.0.1"
+dependencies = [
+ "hdk",
+ "serde",
+]
 
 [[package]]
 name = "papaya"
@@ -6484,6 +6493,7 @@ name = "requests"
 version = "0.1.0"
 dependencies = [
  "hdk",
+ "paging",
  "requests_integrity",
  "serde",
  "utils",
@@ -7215,6 +7225,7 @@ name = "service_types"
 version = "0.1.0"
 dependencies = [
  "hdk",
+ "paging",
  "serde",
  "service_types_integrity",
  "utils",

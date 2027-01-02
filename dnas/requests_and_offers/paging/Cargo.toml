@@ -1,0 +1,10 @@
+# Paged reads, for coordinator zomes only. Kept out of `utils`, which the integrity
+# zomes compile against: a change there changes their wasm, and so the DNA hash.
+[package]
+name = "paging"
+version = "0.0.1"
+edition = "2021"
+
+[dependencies]
+hdk = { workspace = true }
+serde = { workspace = true }

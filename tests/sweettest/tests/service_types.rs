@@ -336,8 +336,7 @@ async fn a_listing_names_an_approved_service_type() {
 
     await_consistency_s(15, [&alice, &bob]).await.unwrap();
 
-    let requests: Vec<Record> = conductors[0]
-        .call(&alice.zome("service_types"), "get_requests_for_service_type", st_hash.clone())
+    let requests: Vec<Record> = listed_under(&conductors[0], &alice, "get_requests_for_service_type", st_hash.clone())
         .await;
     assert_eq!(requests.len(), 1, "the service type has the request linked");
     assert_eq!(requests[0].signed_action.hashed.hash, req_hash, "and it is that request");
@@ -450,13 +449,11 @@ async fn editing_a_listing_replaces_its_service_type() {
         .await;
     assert_eq!(types, vec![second_hash.clone()], "the request now names the second type, and only it");
 
-    let for_first: Vec<Record> = conductors[0]
-        .call(&alice.zome("service_types"), "get_requests_for_service_type", first_hash)
+    let for_first: Vec<Record> = listed_under(&conductors[0], &alice, "get_requests_for_service_type", first_hash)
         .await;
     assert_eq!(for_first.len(), 0, "the first type no longer has the request");
 
-    let for_second: Vec<Record> = conductors[0]
-        .call(&alice.zome("service_types"), "get_requests_for_service_type", second_hash)
+    let for_second: Vec<Record> = listed_under(&conductors[0], &alice, "get_requests_for_service_type", second_hash)
         .await;
     assert_eq!(for_second.len(), 1, "the second type has it");
     assert_eq!(for_second[0].signed_action.hashed.hash, req_hash);
@@ -488,11 +485,9 @@ async fn tombstoning_one_listings_links_leaves_others_live() {
 
     await_consistency_s(15, [&alice, &bob]).await.unwrap();
 
-    let requests_before: Vec<Record> = conductors[0]
-        .call(&alice.zome("service_types"), "get_requests_for_service_type", st_hash.clone())
+    let requests_before: Vec<Record> = listed_under(&conductors[0], &alice, "get_requests_for_service_type", st_hash.clone())
         .await;
-    let offers_before: Vec<Record> = conductors[0]
-        .call(&alice.zome("service_types"), "get_offers_for_service_type", st_hash.clone())
+    let offers_before: Vec<Record> = listed_under(&conductors[0], &alice, "get_offers_for_service_type", st_hash.clone())
         .await;
     assert_eq!(requests_before.len(), 1);
     assert_eq!(offers_before.len(), 1);
@@ -507,13 +502,11 @@ async fn tombstoning_one_listings_links_leaves_others_live() {
 
     await_consistency_s(15, [&alice, &bob]).await.unwrap();
 
-    let requests_after: Vec<Record> = conductors[0]
-        .call(&alice.zome("service_types"), "get_requests_for_service_type", st_hash.clone())
+    let requests_after: Vec<Record> = listed_under(&conductors[0], &alice, "get_requests_for_service_type", st_hash.clone())
         .await;
     assert_eq!(requests_after.len(), 0, "the request's link is gone");
 
-    let offers_after: Vec<Record> = conductors[0]
-        .call(&alice.zome("service_types"), "get_offers_for_service_type", st_hash)
+    let offers_after: Vec<Record> = listed_under(&conductors[0], &alice, "get_offers_for_service_type", st_hash)
         .await;
     assert_eq!(offers_after.len(), 1, "the offer's link is untouched");
     assert_eq!(offers_after[0].signed_action.hashed.hash, offer.signed_action.hashed.hash);

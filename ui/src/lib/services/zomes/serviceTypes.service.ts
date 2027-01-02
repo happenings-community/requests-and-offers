@@ -1,4 +1,5 @@
 import type { ActionHash, Record } from '@holochain/client';
+import type { Page, PageInput } from '$lib/types/holochain';
 import { HolochainClientServiceTag } from '$lib/services/HolochainClientService.svelte';
 import { Effect as E, Layer, Context, pipe } from 'effect';
 import { ServiceTypeError } from '$lib/errors/service-types.errors';
@@ -70,12 +71,14 @@ export interface ServiceTypesService {
   >;
 
   readonly getRequestsForServiceType: (
-    serviceTypeHash: ActionHash
-  ) => E.Effect<Record[], ServiceTypeError>;
+    serviceTypeHash: ActionHash,
+    page?: PageInput
+  ) => E.Effect<Page<Record>, ServiceTypeError>;
 
   readonly getOffersForServiceType: (
-    serviceTypeHash: ActionHash
-  ) => E.Effect<Record[], ServiceTypeError>;
+    serviceTypeHash: ActionHash,
+    page?: PageInput
+  ) => E.Effect<Page<Record>, ServiceTypeError>;
 
   readonly getUsersForServiceType: (
     serviceTypeHash: ActionHash
@@ -206,14 +209,22 @@ export const ServiceTypesServiceLive: Layer.Layer<
       );
 
     const getRequestsForServiceType = (
-      serviceTypeHash: ActionHash
-    ): E.Effect<Record[], ServiceTypeError> =>
-      wrapZomeCall('service_types', 'get_requests_for_service_type', serviceTypeHash);
+      serviceTypeHash: ActionHash,
+      page: PageInput = {}
+    ): E.Effect<Page<Record>, ServiceTypeError> =>
+      wrapZomeCall('service_types', 'get_requests_for_service_type', {
+        service_type_hash: serviceTypeHash,
+        page
+      });
 
     const getOffersForServiceType = (
-      serviceTypeHash: ActionHash
-    ): E.Effect<Record[], ServiceTypeError> =>
-      wrapZomeCall('service_types', 'get_offers_for_service_type', serviceTypeHash);
+      serviceTypeHash: ActionHash,
+      page: PageInput = {}
+    ): E.Effect<Page<Record>, ServiceTypeError> =>
+      wrapZomeCall('service_types', 'get_offers_for_service_type', {
+        service_type_hash: serviceTypeHash,
+        page
+      });
 
     const getUsersForServiceType = (
       serviceTypeHash: ActionHash

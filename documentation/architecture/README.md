@@ -9,6 +9,7 @@ requests-and-offers/
 ├── dnas/requests_and_offers/     # Holochain DNA (Rust)
 │   ├── zomes/coordinator/        # Business logic (extern functions)
 │   ├── zomes/integrity/          # Entry & link types, validation rules
+│   ├── paging/                   # Paged reads, for coordinator zomes only
 │   └── utils/                    # Shared utilities (progenitor check, DNA props)
 ├── ui/                           # SvelteKit 5 frontend
 │   └── src/lib/

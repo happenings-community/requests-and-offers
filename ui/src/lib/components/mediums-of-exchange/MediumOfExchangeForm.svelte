@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import type {
     UIMediumOfExchange,
     MediumOfExchangeInDHT
@@ -22,10 +23,13 @@
     onCancel = () => {}
   }: Props = $props();
 
+  // The fields are a draft the member edits: each is seeded once, from the values at mount.
+  const initialMedium = untrack(() => mediumOfExchange);
+
   // Simple form state management (bypassing composable for now)
-  let code = $state(mediumOfExchange?.code ?? '');
-  let name = $state(mediumOfExchange?.name ?? '');
-  let exchangeType = $state<'base' | 'currency'>(mediumOfExchange?.exchange_type ?? 'currency');
+  let code = $state(initialMedium?.code ?? '');
+  let name = $state(initialMedium?.name ?? '');
+  let exchangeType = $state<'base' | 'currency'>(initialMedium?.exchange_type ?? 'currency');
   let isSubmitting = $state(false);
   let errors = $state({} as Record<string, string>);
 

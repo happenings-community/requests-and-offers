@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import { useRequestSearch, type RequestSearchOptions } from '$lib/composables';
   import type { UIRequest } from '$lib/types/ui';
 
@@ -16,8 +17,8 @@
     showStatistics = true
   }: Props = $props();
 
-  // Use the search composable
-  const search = useRequestSearch(searchOptions);
+  // Use the search composable, which takes its options once, when it is created
+  const search = useRequestSearch(untrack(() => searchOptions));
 
   // Filter requests whenever search state OR requests prop changes
   const filteredRequests = $derived.by(() => {

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import type { UIOrganization } from '$lib/types/ui';
   import { useCoordinatorNames } from '$lib/composables/domain/organizations/useCoordinatorNames.svelte';
 
@@ -12,7 +13,8 @@
   } = $props();
 
   const names = useCoordinatorNames(() => organizations);
-  onNames(names);
+  // The host hands the composable out once, at mount.
+  untrack(() => onNames)(names);
 </script>
 
 {#each organizations as organization (organization.name)}

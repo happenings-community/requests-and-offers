@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import { getToastStore, getModalStore, type ModalComponent } from '@skeletonlabs/skeleton';
   import { InputChip } from '@skeletonlabs/skeleton';
   import type { ActionHash } from '@holochain/client';
@@ -33,36 +34,49 @@
 
   const { offer, mode = 'create', onSubmit, preselectedOrganization }: Props = $props();
 
+  // The fields are a draft the member edits: each is seeded once, from the values at mount.
+  const initialOffer = untrack(() => offer);
+  const initialPreselected = untrack(() => preselectedOrganization);
+
+  // The route fixes the mode, so a mounted form never changes it.
+  const initialMode = untrack(() => mode);
+
   // Toast store for notifications
   const toastStore = getToastStore();
   const modalStore = getModalStore();
 
   // Form state
-  let title = $state(offer?.title ?? '');
-  let description = $state(offer?.description ?? '');
+  let title = $state(initialOffer?.title ?? '');
+  let description = $state(initialOffer?.description ?? '');
   let descriptionTextarea: HTMLTextAreaElement | undefined = $state(undefined);
-  let serviceTypeHashes = $state<ActionHash[]>(offer?.service_type_hash ? [offer.service_type_hash] : []);
+  let serviceTypeHashes = $state<ActionHash[]>(
+    initialOffer?.service_type_hash ? [initialOffer.service_type_hash] : []
+  );
 
   // Time preference handling
   let timePreferenceType = $state<'Morning' | 'Afternoon' | 'Evening' | 'NoPreference' | 'Other'>(
-    offer?.time_preference
-      ? TimePreferenceHelpers.isOther(offer.time_preference)
+    initialOffer?.time_preference
+      ? TimePreferenceHelpers.isOther(initialOffer.time_preference)
         ? 'Other'
-        : (offer.time_preference as 'Morning' | 'Afternoon' | 'Evening' | 'NoPreference')
+        : (initialOffer.time_preference as 'Morning' | 'Afternoon' | 'Evening' | 'NoPreference')
       : 'NoPreference'
   );
   let timePreferenceOther = $state<string>(
-    offer?.time_preference && TimePreferenceHelpers.isOther(offer.time_preference)
-      ? TimePreferenceHelpers.getValue(offer.time_preference)
+    initialOffer?.time_preference && TimePreferenceHelpers.isOther(initialOffer.time_preference)
+      ? TimePreferenceHelpers.getValue(initialOffer.time_preference)
       : ''
   );
 
-  let timeZone = $state<string | undefined>(offer?.time_zone ?? undefined);
-  let selectedMediumOfExchange = $state<ActionHash[]>(offer?.medium_of_exchange_hashes ?? []);
-  let interactionType = $state<InteractionType>(offer?.interaction_type ?? InteractionType.Virtual);
-  let links = $state<string[]>(offer?.links ?? []);
+  let timeZone = $state<string | undefined>(initialOffer?.time_zone ?? undefined);
+  let selectedMediumOfExchange = $state<ActionHash[]>(
+    initialOffer?.medium_of_exchange_hashes ?? []
+  );
+  let interactionType = $state<InteractionType>(
+    initialOffer?.interaction_type ?? InteractionType.Virtual
+  );
+  let links = $state<string[]>(initialOffer?.links ?? []);
   let selectedOrganizationHash = $state<ActionHash | undefined>(
-    preselectedOrganization || offer?.organization
+    initialPreselected || initialOffer?.organization
   );
   let submitting = $state(false);
   let serviceTypesError = $state('');
@@ -72,7 +86,7 @@
   let linksField: HTMLLabelElement | undefined = $state();
   let userCoordinatedOrganizations = $state<UIOrganization[]>([]);
   let publishedOrganization = $state<UIOrganization | null>(null);
-  let isLoadingPublishedOrganization = $state(mode === 'edit');
+  let isLoadingPublishedOrganization = $state(initialMode === 'edit');
   let isLoadingOrganizations = $state(true);
   let moesInitialized = $state(false);
 

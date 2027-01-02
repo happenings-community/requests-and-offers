@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import { escapeHtml } from '$lib/utils/safe-html';
   import { browser } from '$app/environment';
   import { encodeHashToBase64 } from '@holochain/client';
@@ -36,22 +37,33 @@
 
   const { mode = 'create', user, onSubmit }: Props = $props();
 
+  // The fields are a draft the member edits: each is seeded once, from the values at mount.
+  const initialUser = untrack(() => user);
+
+  // The route fixes the mode, so a mounted form never changes it.
+  const initialMode = untrack(() => mode);
+
   // Issue #139: split given/family name handling
-  const initialFormInput = user ? dhtToFormInput(user) : { given_name: '', family_name: '' };
+  const initialFormInput = initialUser
+    ? dhtToFormInput(initialUser)
+    : { given_name: '', family_name: '' };
   const initialGiven = initialFormInput.given_name;
   const initialFamily = initialFormInput.family_name;
   // Migration banner for users created before #139 (name field split into given/family).
   // TODO: Remove this banner and its localStorage flag once all alpha testers have
   // confirmed their split (estimated next release after #151 lands).
   const migrationAckKey =
-    user?.original_action_hash && browser
-      ? `name-split-acknowledged-${encodeHashToBase64(user.original_action_hash)}`
+    initialUser?.original_action_hash && browser
+      ? `name-split-acknowledged-${encodeHashToBase64(initialUser.original_action_hash)}`
       : null;
   const wasAcknowledged = migrationAckKey
     ? localStorage.getItem(migrationAckKey) === 'true'
     : false;
   const showMigrationBanner =
-    mode === 'edit' && !!user?.name && user.name.trim().length > 0 && !wasAcknowledged;
+    initialMode === 'edit' &&
+    !!initialUser?.name &&
+    initialUser.name.trim().length > 0 &&
+    !wasAcknowledged;
   let migrationConfirmed = $state(false);
 
   // Modal setup
@@ -95,10 +107,10 @@
   let userPicture: Blob | null = $state(null);
   let files: FileList | undefined = $state();
   let fileMessage: string = $state('');
-  let isChanged = $state(mode === 'create');
+  let isChanged = $state(initialMode === 'create');
   let isLoading = $state(false);
   let error = $state<string | null>(null);
-  let bio = $state(user?.bio || '');
+  let bio = $state(initialUser?.bio || '');
 
   const welcomeAndNextStepsMessage = (name: string) => `
   <img src="/hAppeningsCIClogo.png" alt="hAppenings Community Logo" class="w-28" />

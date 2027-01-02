@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import { hasEstimate, readEstimate } from '$lib/utils/estimate';
   import { getToastStore, getModalStore, type ModalComponent } from '@skeletonlabs/skeleton';
   import { InputChip } from '@skeletonlabs/skeleton';
@@ -37,59 +38,69 @@
 
   const { request, mode = 'create', onSubmit, preselectedOrganization }: Props = $props();
 
+  // The fields are a draft the member edits: each is seeded once, from the values at mount.
+  const initialRequest = untrack(() => request);
+  const initialPreselected = untrack(() => preselectedOrganization);
+
+  // The route fixes the mode, so a mounted form never changes it.
+  const initialMode = untrack(() => mode);
+
   // Toast store for notifications
   const toastStore = getToastStore();
   const modalStore = getModalStore();
 
   // Form state
-  let title = $state(request?.title ?? '');
-  let description = $state(request?.description ?? '');
+  let title = $state(initialRequest?.title ?? '');
+  let description = $state(initialRequest?.description ?? '');
   let descriptionTextarea: HTMLTextAreaElement | undefined = $state(undefined);
   let serviceTypeHashes = $state<ActionHash[]>(
-    request?.service_type_hash ? [request.service_type_hash] : []
+    initialRequest?.service_type_hash ? [initialRequest.service_type_hash] : []
   );
 
   // Time preference handling
   let timePreferenceType = $state<'Morning' | 'Afternoon' | 'Evening' | 'NoPreference' | 'Other'>(
-    request?.time_preference
-      ? TimePreferenceHelpers.isOther(request.time_preference)
+    initialRequest?.time_preference
+      ? TimePreferenceHelpers.isOther(initialRequest.time_preference)
         ? 'Other'
-        : (request.time_preference as 'Morning' | 'Afternoon' | 'Evening' | 'NoPreference')
+        : (initialRequest.time_preference as 'Morning' | 'Afternoon' | 'Evening' | 'NoPreference')
       : 'NoPreference'
   );
   let timePreferenceOther = $state<string>(
-    request?.time_preference && TimePreferenceHelpers.isOther(request.time_preference)
-      ? TimePreferenceHelpers.getValue(request.time_preference)
+    initialRequest?.time_preference && TimePreferenceHelpers.isOther(initialRequest.time_preference)
+      ? TimePreferenceHelpers.getValue(initialRequest.time_preference)
       : ''
   );
 
   // Contact preference handling
   let contactPreferenceType = $state<'Email' | 'Phone' | 'Other'>(
-    request?.contact_preference
-      ? ContactPreferenceHelpers.isOther(request.contact_preference)
+    initialRequest?.contact_preference
+      ? ContactPreferenceHelpers.isOther(initialRequest.contact_preference)
         ? 'Other'
-        : (request.contact_preference as 'Email' | 'Phone')
+        : (initialRequest.contact_preference as 'Email' | 'Phone')
       : 'Email'
   );
   let contactPreferenceOther = $state<string>(
-    request?.contact_preference && ContactPreferenceHelpers.isOther(request.contact_preference)
-      ? ContactPreferenceHelpers.getValue(request.contact_preference)
+    initialRequest?.contact_preference &&
+      ContactPreferenceHelpers.isOther(initialRequest.contact_preference)
+      ? ContactPreferenceHelpers.getValue(initialRequest.contact_preference)
       : ''
   );
 
-  let timeZone = $state<string | undefined>(request?.time_zone ?? undefined);
-  let selectedMediumOfExchange = $state<ActionHash[]>(request?.medium_of_exchange_hashes ?? []);
-  let interactionType = $state<InteractionType>(
-    request?.interaction_type ?? InteractionType.Virtual
+  let timeZone = $state<string | undefined>(initialRequest?.time_zone ?? undefined);
+  let selectedMediumOfExchange = $state<ActionHash[]>(
+    initialRequest?.medium_of_exchange_hashes ?? []
   );
-  let links = $state<string[]>(request?.links ?? []);
+  let interactionType = $state<InteractionType>(
+    initialRequest?.interaction_type ?? InteractionType.Virtual
+  );
+  let links = $state<string[]>(initialRequest?.links ?? []);
   let selectedOrganizationHash = $state<ActionHash | undefined>(
-    preselectedOrganization || request?.organization
+    initialPreselected || initialRequest?.organization
   );
   // The estimate is an exact decimal, so it stays text from the input to the zome (#380, #525).
   // A zero published before the form refused it is no estimate, so it opens blank (F19).
   let timeEstimateHours = $state<string>(
-    hasEstimate(request?.time_estimate_hours) ? request.time_estimate_hours : ''
+    hasEstimate(initialRequest?.time_estimate_hours) ? initialRequest.time_estimate_hours : ''
   );
   let timeEstimateError = $state('');
   let submitting = $state(false);
@@ -100,7 +111,7 @@
   let linksField: HTMLLabelElement | undefined = $state();
   let userCoordinatedOrganizations = $state<UIOrganization[]>([]);
   let publishedOrganization = $state<UIOrganization | null>(null);
-  let isLoadingPublishedOrganization = $state(mode === 'edit');
+  let isLoadingPublishedOrganization = $state(initialMode === 'edit');
   let isLoadingOrganizations = $state(true);
   let moesInitialized = $state(false);
 

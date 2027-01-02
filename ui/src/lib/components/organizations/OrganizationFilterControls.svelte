@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import { useOrganizationSearch, type OrganizationSearchOptions } from '$lib/composables';
   import type { UIOrganization } from '$lib/types/ui';
 
@@ -16,8 +17,8 @@
     showStatistics = true
   }: Props = $props();
 
-  // Use the search composable
-  const search = useOrganizationSearch(searchOptions);
+  // Use the search composable, which takes its options once, when it is created
+  const search = useOrganizationSearch(untrack(() => searchOptions));
 
   // Filter organizations whenever search state OR organizations prop changes
   const filteredOrganizations = $derived.by(() => {

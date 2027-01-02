@@ -18,7 +18,7 @@
   import ConfirmModal from '$lib/components/shared/dialogs/ConfirmModal.svelte';
   import StatusHistoryModal from '$lib/components/shared/status/StatusHistoryModal.svelte';
   import { storeEventBus } from '$lib/stores/storeEvents';
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import { useErrorBoundary } from '$lib/composables/ui/useErrorBoundary.svelte';
   import { ADMINISTRATION_CONTEXTS } from '$lib/errors/error-contexts';
   import ErrorDisplay from '$lib/components/shared/ErrorDisplay.svelte';
@@ -35,8 +35,11 @@
   const toastStore = getToastStore();
   const { administrators } = $derived(administrationStore);
   let isTheOnlyAdmin = $derived(administrators.length === 1);
+  // Each caller passes one kind of entity (a user or an organization), so the kind is fixed.
   const entityType =
-    'user_type' in entity ? AdministrationEntity.Users : AdministrationEntity.Organizations;
+    'user_type' in untrack(() => entity)
+      ? AdministrationEntity.Users
+      : AdministrationEntity.Organizations;
 
   let userStatus: UIStatus | null = $state(null);
 

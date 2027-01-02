@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import { useOfferSearch, type OfferSearchOptions } from '$lib/composables';
   import type { UIOffer } from '$lib/types/ui';
 
@@ -16,8 +17,8 @@
     showStatistics = true
   }: Props = $props();
 
-  // Use the search composable
-  const search = useOfferSearch(searchOptions);
+  // Use the search composable, which takes its options once, when it is created
+  const search = useOfferSearch(untrack(() => searchOptions));
 
   // Filter offers whenever search state OR offers prop changes
   const filteredOffers = $derived.by(() => {

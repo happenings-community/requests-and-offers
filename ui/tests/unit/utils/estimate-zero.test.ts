@@ -67,6 +67,6 @@ describe('the surfaces use them', () => {
 
   it('the request form opens a zero already published as a blank field', () => {
     const source = readFileSync('src/lib/components/requests/RequestForm.svelte', 'utf8');
-    expect(source).toMatch(/hasEstimate\(request\?\.time_estimate_hours\)\s*\?/);
+    expect(source).toMatch(/hasEstimate\(initialRequest\?\.time_estimate_hours\)\s*\?/);
   });
 });

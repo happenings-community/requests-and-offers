@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   // InputChip import removed as tags functionality has been removed
   import { useServiceTypeFormManagement } from '$lib/composables';
   import { shouldShowMockButtons } from '$lib/services/devFeatures.service';
@@ -19,13 +20,14 @@
     onCancel = () => {}
   }: Props = $props();
 
+  // The form state is a draft seeded once; the edit page remounts the form to load another type.
   const {
     state: formState,
     isValid,
     createServiceType,
     suggestServiceType,
     updateServiceType
-  } = useServiceTypeFormManagement(serviceType || undefined, (result) => {
+  } = useServiceTypeFormManagement(untrack(() => serviceType) || undefined, (result) => {
     onSubmitSuccess(result);
   });
 

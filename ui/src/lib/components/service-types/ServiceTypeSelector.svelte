@@ -40,7 +40,8 @@
   let serviceTypes: UIServiceType[] = $state([]);
   let filteredServiceTypes: UIServiceType[] = $state([]);
   let search = $state('');
-  let selectedHashes = $state<ActionHash[]>([...selectedServiceTypes]);
+  // Seeded from the prop here; the sync effect below follows later changes.
+  let selectedHashes = $state<ActionHash[]>([...untrack(() => selectedServiceTypes)]);
   let loading = $state(false);
   let error = $state<string | null>(null);
   let initialized = $state(false);

@@ -75,7 +75,7 @@ stateDiagram-v2
 
 ```ts
 export interface ServiceTypesStore {
-  readonly state: EntityState<UIServiceType, ServiceTypeError>;
+  readonly state: EntityState<readonly UIServiceType[], ServiceTypeError>;
   // derived conveniences, so components rarely match by hand
   readonly data: readonly UIServiceType[];   // [] unless the state carries data
   readonly isBusy: boolean;                  // Loading or Refreshing
@@ -98,8 +98,8 @@ Keeping `data` and `isBusy` as derived getters is what makes this migratable one
 
 ## Paged collections
 
-[Pagination](../pagination.md) (#626) settles how collection reads page.
-This section says how a store holds the result; it adds no rule to the read.
+[Pagination](../pagination.md) (#626, proposed for beta 1) describes how collection reads page.
+This section says how a store holds the result; it adds no rule to the read, and follows that note if it changes.
 
 A read takes `{ limit, before, since }` and returns `{ items, next }`.
 Each item carries its key and its original action hash.
@@ -129,7 +129,7 @@ export const Collection = <A, I>(item: S.Schema<A, I>) =>
   });
 ```
 
-`ActionHashSchema`, `PageKey` and `PageError` stand for schemas that are not written yet.
+`ActionHashSchema` is in `ui/src/lib/schemas/holochain.schemas.ts`; `PageKey` and `PageError` stand for schemas that are not written yet.
 
 | What the list must say | Where it is |
 |---|---|
@@ -151,7 +151,7 @@ It asks with `limit: 100` and `since`, and merges by original hash, the newer ke
 It is complete when `next` is `null` or is at or below the list's own `next`; rows below that point are ignored, since scrolling brings them.
 A row already held is replaced, and moves if its key is newer; a new one goes to `arrived`.
 `syncedAt` moves only when the refresh is complete, and a failed or partial one leaves it where it was.
-After five pages, the store drops the list and loads the first page again.
+If it is still not complete after five pages, the store drops the list and loads the first page again.
 
 **Edits and removals** give no new index link, so the refresh cannot see them.
 `get_changed_*` takes the original hash and revision of the rows on screen, and the rows it names change or leave in place.
@@ -173,7 +173,7 @@ A store holds one `EntityState` of a `Collection` per collection and filter, and
 
 ## What the cache keeps
 
-**Rule: a record is cached under its own action hash and never expires. Only pointers and link lists age.**
+**Proposed rule: a record is cached under its own action hash and never expires. Only pointers and link lists age.**
 
 An action hash names one immutable record, so a record already read is never wrong.
 What changes is which record is current, and which records a list holds.
@@ -199,8 +199,7 @@ Whether a page should return hashes alone for those is not in #626.
 **The test that will hold it:** `ui/tests/unit/utils/record-cache.test.ts`, case `a revision already held is not read again`. It does not exist yet.
 It reads a record, moves the clock past every expiry, answers the pointer with the same revision hash, and asserts the service was asked for the record once; with a new revision hash, twice.
 
-This rule is requirement R5 of #650.
-Where the cache lives after the Effect 4 upgrade, and how much of that lands with it, are open and not settled here.
+This rule is requirement R5 of #650, which feeds three open questions and settles none of them: whether records and pointers are cached apart (`cache-keys`), where the cache lives (`cache-home`), and how much of it lands with the Effect 4 upgrade (`cache-alpha3`).
 
 ## Consequences
 

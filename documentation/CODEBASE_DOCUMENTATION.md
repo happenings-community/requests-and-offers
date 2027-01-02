@@ -570,6 +570,14 @@ The installers are not code signed (`macOSCodeSigning` and `windowsEVCodeSigning
 
 ### **Development Workflow**
 
+To run your own build of the hApp, in a clone of the wrapper's `release` branch:
+
+1. In this repository, `nix develop --command bun run package` writes `workdir/requests_and_offers.webhapp`.
+2. In the wrapper, remove the `webhapp` field from `kangaroo.config.ts`: `yarn setup` refuses a `.webhapp` in `pouch/` while that field names a URL.
+3. Put your `.webhapp` in `pouch/`, as the only one there, then run `yarn setup` and `yarn dev`.
+
+Otherwise, with the published hApp:
+
 ```bash
 git clone --branch release https://github.com/happenings-community/requests-and-offers-kangaroo-electron.git
 cd requests-and-offers-kangaroo-electron
@@ -579,12 +587,6 @@ yarn dev
 # Build for production, one script per platform
 yarn build:linux   # or build:win, build:mac-arm64, build:mac-x64
 ```
-
-To run your own build of the hApp instead of the published one:
-
-1. In this repository, `nix develop --command bun run package` writes `workdir/requests_and_offers.webhapp`.
-2. In the wrapper, remove the `webhapp` field from `kangaroo.config.ts`: `yarn setup` refuses a `.webhapp` in `pouch/` while that field names a URL.
-3. Put your `.webhapp` in `pouch/`, as the only one there, then run `yarn setup` and `yarn dev`.
 
 ### **Release**
 

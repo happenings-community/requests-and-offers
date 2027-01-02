@@ -1,359 +1,128 @@
 # Services Layer Documentation
 
-> **Out of date:** The store-construction example names types that no longer exist. Tracked in [#479](https://github.com/happenings-community/requests-and-offers/issues/479).
+The services layer handles communication with the Holochain conductor.
+It is the first layer of the [7-layer pattern](../guides/domain-implementation.md): Effect-TS services with `Context.Tag` dependency injection.
 
-This document provides a comprehensive overview of the services layer in the Requests and Offers application, which
-handles all communication with the Holochain backend.
-
-## Services Architecture
-
-The services layer is built on Effect TS for robust error handling, dependency injection, and asynchronous operations.
-It follows a standardized 7-layer pattern that ensures consistency across all domain services.
-
-### Service Organization
+## Service Organization
 
 ```
-/services/
-├── holochainClient.service.ts           # Base Holochain client service
-├── HolochainClientService.svelte.ts     # Svelte integration for Holochain client
-├── hrea.service.ts                      # hREA integration service
-└── zomes/                               # Domain-specific zome services
-    ├── serviceTypes.service.ts          # Service types functionality
-    ├── requests.service.ts              # Requests functionality
-    ├── offers.service.ts                # Offers functionality
-    ├── users.service.ts                 # Users functionality
-    ├── organizations.service.ts         # Organizations functionality
-    ├── administration.service.ts        # Admin functionality
-    ├── mediums-of-exchange.service.ts   # Medium of exchange functionality
-    └── projects.service.ts              # Projects functionality
+ui/src/lib/services/
+├── HolochainClientService.svelte.ts     # Connection and zome calls
+├── hrea.service.ts                      # hREA
+└── zomes/                               # One service per domain
+    ├── administration.service.ts
+    ├── exchanges.service.ts
+    ├── mediums-of-exchange.service.ts
+    ├── messaging.service.ts
+    ├── offers.service.ts
+    ├── organizations.service.ts
+    ├── requests.service.ts
+    ├── serviceTypes.service.ts
+    └── users.service.ts
 ```
 
-## The 7-Layer Effect Service Pattern
+The members of each service are listed in the [Frontend Services API](api/frontend/services.md).
 
-All services follow a standardized 7-layer pattern for consistency and maintainability:
+## Anatomy of a Service
 
-### 1. Service Interface Definition
+Taken from `serviceTypes.service.ts`, the reference domain.
 
-Clearly defines the contract for each service:
+### 1. Interface and tag
 
 ```typescript
 export interface ServiceTypesService {
-  readonly createServiceType: (
-    input: ServiceTypeInput,
+  readonly suggestServiceType: (
+    serviceType: ServiceTypeInDHT
   ) => E.Effect<Record, ServiceTypeError>;
-  readonly getServiceType: (
-    hash: ActionHash,
-  ) => E.Effect<Record | null, ServiceTypeError>;
-  readonly getAllServiceTypes: () => E.Effect<Record[], ServiceTypeError>;
-  readonly searchServiceTypes: (
-    query: string,
-  ) => E.Effect<Record[], ServiceTypeError>;
-  readonly approveServiceType: (
-    hash: ActionHash,
-  ) => E.Effect<Record, ServiceTypeError>;
-  readonly rejectServiceType: (
-    hash: ActionHash,
-  ) => E.Effect<Record, ServiceTypeError>;
-  // Other service-specific methods
+  // ...
 }
+
+export class ServiceTypesServiceTag extends Context.Tag('ServiceTypesService')<
+  ServiceTypesServiceTag,
+  ServiceTypesService
+>() {}
 ```
 
-### 2. Context Tag for Dependency Injection
+### 2. Errors
 
-Enables clean dependency injection using Effect-TS Context.GenericTag:
+Each domain has a `Data.TaggedError` with a `fromError` factory: see [errors](api/frontend/errors.md).
 
-```typescript
-export const ServiceTypesService =
-  Context.GenericTag<ServiceTypesService>("ServiceTypesService");
-```
+### 3. Schemas
 
-### 3. Error Type Definition
+Each domain's schemas are `Schema.Class` or `Schema.Struct` definitions: see [schemas](api/frontend/schemas.md).
 
-Domain-specific tagged errors using Effect-TS Data.TaggedError:
+### 4. Live layer
 
-```typescript
-import { Data } from "effect";
-
-export class ServiceTypeError extends Data.TaggedError("ServiceTypeError")<{
-  readonly message: string;
-  readonly cause?: unknown;
-  readonly context?: string;
-  readonly entityId?: string;
-  readonly operation?: string;
-}> {
-  static fromError(
-    error: unknown,
-    context: string,
-    entityId?: string,
-    operation?: string,
-  ): ServiceTypeError {
-    const message = error instanceof Error ? error.message : String(error);
-    return new ServiceTypeError({
-      message,
-      cause: error,
-      context,
-      entityId,
-      operation,
-    });
-  }
-
-  static create(
-    message: string,
-    context?: string,
-    entityId?: string,
-    operation?: string,
-  ): ServiceTypeError {
-    return new ServiceTypeError({
-      message,
-      context,
-      entityId,
-      operation,
-    });
-  }
-}
-```
-
-### 4. Schema Validation
-
-Rigorous input/output validation:
+The live layer takes the client service from the context and wraps each zome call with `wrapZomeCallWithErrorFactory`.
 
 ```typescript
-export const ServiceTypeSchema = S.struct({
-  name: S.string,
-  description: S.string,
-  tags: S.array(S.string),
-  status: S.enums(["pending", "approved", "rejected"]),
-  createdAt: S.number,
-});
+export const ServiceTypesServiceLive: Layer.Layer<
+  ServiceTypesServiceTag,
+  never,
+  HolochainClientServiceTag
+> = Layer.effect(
+  ServiceTypesServiceTag,
+  E.gen(function* () {
+    const holochainClient = yield* HolochainClientServiceTag;
 
-export type ServiceType = S.Schema.To<typeof ServiceTypeSchema>;
-```
+    const wrapZomeCall = <T>(
+      zomeName: string,
+      fnName: string,
+      payload: unknown,
+      context: string = SERVICE_TYPE_CONTEXTS.GET_SERVICE_TYPE
+    ): E.Effect<T, ServiceTypeError> =>
+      wrapZomeCallWithErrorFactory(
+        holochainClient,
+        zomeName,
+        fnName,
+        payload,
+        context,
+        ServiceTypeError.fromError
+      );
 
-### 5. Service Implementation
-
-Concrete implementation using Effect TS with dependency injection:
-
-```typescript
-export const makeServiceTypeService = Effect.gen(function* () {
-  const client = yield* HolochainClientService;
-
-  const createServiceType = (input: CreateServiceTypeInput) =>
-    Effect.gen(function* () {
-      const record = yield* client.callZome({
-        zome_name: "service_types",
-        fn_name: "create_service_type",
-        payload: input,
-      });
-
-      const entity = createUIServiceType(record);
-      if (!entity) {
-        yield* Effect.fail(
-          ServiceTypeError.create("Failed to create UI entity from record"),
-        );
-      }
-
-      return entity;
-    }).pipe(
-      Effect.mapError((error) =>
-        ServiceTypeError.fromError(
-          error,
-          SERVICE_TYPE_CONTEXTS.CREATE_SERVICE_TYPE,
-        ),
-      ),
-      Effect.withSpan("ServiceTypesService.createServiceType"),
-    );
-
-  const getAllServiceTypes = () =>
-    Effect.gen(function* () {
-      const records = yield* client.callZome({
-        zome_name: "service_types",
-        fn_name: "get_all_service_types",
-        payload: null,
-      });
-
-      return mapRecordsToUIServiceTypes(records);
-    }).pipe(
-      Effect.mapError((error) =>
-        ServiceTypeError.fromError(
-          error,
-          SERVICE_TYPE_CONTEXTS.GET_ALL_SERVICE_TYPES,
-        ),
-      ),
-      Effect.withSpan("ServiceTypesService.getAllServiceTypes"),
-    );
-
-  return {
-    createServiceType,
-    getAllServiceTypes,
-    // Other methods...
-  };
-});
-```
-
-### 6. Effect Layer Definition
-
-Layer for dependency injection:
-
-```typescript
-export const ServiceTypesServiceLive = Layer.effect(
-  ServiceTypesService,
-  makeServiceTypeService,
-).pipe(Layer.provide(HolochainClientServiceLive));
-```
-
-### 7. Unit Tests
-
-Comprehensive testing with mock implementations:
-
-```typescript
-describe("ServiceTypesService", () => {
-  const mockClient = {
-    callZomeEffect: vi.fn(),
-  } as unknown as HolochainClientService;
-
-  const service = makeServiceTypeService(mockClient);
-
-  beforeEach(() => {
-    vi.resetAllMocks();
-  });
-
-  test("createServiceType should call the correct zome function", async () => {
-    // Test implementation
-  });
-
-  // Other tests...
-});
+    // one method per zome function, then:
+    return ServiceTypesServiceTag.of({ /* the methods */ });
+  })
+);
 ```
 
 ## Holochain Client Service
 
-The foundation for all zome services is the `HolochainClientService`, which provides standardized methods for
-interacting with the Holochain conductor:
+`HolochainClientService` owns the connection.
+Its `callZome(zomeName, fnName, payload, capSecret?, roleName?)` returns a promise; `wrapZomeCallWithErrorFactory` turns it into an Effect, after `waitForConnection()`.
 
-```typescript
-export interface HolochainClientService {
-  readonly callZomeRawEffect: <I, O>(
-    dnaName: string,
-    zomeName: string,
-    fnName: string,
-    payload: I,
-  ) => E.Effect<O, HolochainError>;
+## hREA
 
-  readonly callZomeEffect: <I, O>(
-    dnaName: string,
-    zomeName: string,
-    fnName: string,
-    payload: I,
-  ) => E.Effect<O, HolochainError>;
-
-  // Other utility methods
-}
-```
-
-Key differences between call methods:
-
-- `callZomeRawEffect`: Direct pass-through to Holochain without schema validation
-- `callZomeEffect`: Includes schema validation, error handling, and logging
-
-## Integration with hREA
-
-The application integrates with hREA (Holochain Resource Event Agent) through the `hrea.service.ts` service:
-
-```typescript
-export interface HreaService {
-  readonly getResourceSpecifications: () => E.Effect<Record[], HreaError>;
-  readonly createResourceSpecification: (
-    input: any,
-  ) => E.Effect<Record, HreaError>;
-  // Other hREA-specific methods
-}
-```
-
-This service provides a standardized interface for working with economic resources, events, and agents in the Holochain
-ecosystem.
-
-## Implementation Status
-
-| Service                | Implementation Status | Notes                                         |
-| ---------------------- | --------------------- | --------------------------------------------- |
-| HolochainClientService | ✅ Complete           | Foundation service with schema validation     |
-| serviceTypes.service   | ✅ Complete           | Fully standardized - Reference implementation |
-| requests.service       | ✅ Complete           | Fully standardized with 7-layer pattern       |
-| offers.service         | ✅ Complete           | Fully standardized with 7-layer pattern       |
-| users.service          | ✅ Complete           | Converted to Effect architecture              |
-| organizations.service  | ✅ Complete           | Converted to Effect architecture              |
-| administration.service | ✅ Complete           | Converted to Effect architecture              |
-
-## Best Practices
-
-1. **Effect TS for all async operations**: Avoid mixing Promises and Effects
-2. **Tagged errors with context**: Provide meaningful error messages and context
-3. **Schema validation**: Validate all inputs and outputs
-4. **Clean dependency injection**: Use Context.Tag and Layer pattern
-5. **Comprehensive testing**: Test all service methods
-6. **Documentation**: Document all service interfaces
-7. **Error handling**: Properly map and transform errors
+`hrea.service.ts` talks to the hREA DNA through the `@valueflows/vf-graphql-holochain` schema and an Apollo client.
 
 ## Working with Services
 
-### Service Usage in Stores
+### In stores
 
-Services are consumed by stores using the Effect TS dependency injection system:
+A store factory is an Effect that takes its services from the context:
 
 ```typescript
-export const createServiceTypeStore = (): E.Effect<
-  ServiceTypeStore,
+export const createServiceTypesStore = (): E.Effect<
+  ServiceTypesStore,
   never,
-  ServiceTypesServiceTag
+  HolochainClientServiceTag | ServiceTypesServiceTag | CacheServiceTag
 > =>
   E.gen(function* () {
-    const service = yield* Context.get(ServiceTypesServiceTag);
-
-    // Use service methods to implement store functionality
+    const serviceTypesService = yield* ServiceTypesServiceTag;
+    const cacheService = yield* CacheServiceTag;
+    // state and operations
   });
 ```
 
-### Service Usage in Components
+### In components
 
-Components should never directly use services. Instead, they should use stores which internally use services:
+Components use stores and composables, not services.
 
-```typescript
-// In a Svelte component
-import { serviceTypeStore } from "$lib/stores/serviceTypes.store.svelte";
+### Adding a method
 
-function handleCreateServiceType(input) {
-  serviceTypeStore.createServiceType(input);
-}
-```
-
-### Adding a New Service Method
-
-To add a new method to a service:
-
-1. Add the method signature to the service interface
-2. Implement the method in the service implementation
-3. Add appropriate error types
-4. Add schema validation if needed
-5. Write tests for the new method
-6. Update the store to use the new method
-
-### Service Error Handling
-
-All service errors should be properly typed and mapped:
-
-```typescript
-export const getAllServiceTypes = (): E.Effect<Record[], ServiceTypeError> =>
-  pipe(
-    client.callZomeEffect(
-      "requests_and_offers",
-      "service_types",
-      "get_all_service_types",
-      null,
-    ),
-    E.mapError((err) =>
-      err instanceof HolochainError
-        ? err
-        : new ServiceTypeGetAllError({ cause: err }),
-    ),
-  );
-```
+1. Add the signature to the service interface.
+2. Implement it in the live layer.
+3. Add the error context in `error-contexts.ts`.
+4. Add a schema if the payload needs one.
+5. Write its test under `ui/tests/unit/services/`.
+6. Expose it through the store.

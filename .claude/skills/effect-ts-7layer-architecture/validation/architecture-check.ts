@@ -19,6 +19,7 @@ interface ValidationResult {
 class ArchitectureValidator {
   private domainName: string;
   private domainCamel: string;
+  private domainKebab: string;
   private basePath: string;
   private result: ValidationResult;
 
@@ -26,6 +27,8 @@ class ArchitectureValidator {
     this.domainName = domainName;
     // Convert PascalCase to camelCase for file lookups (e.g. ServiceType → serviceType)
     this.domainCamel = domainName.charAt(0).toLowerCase() + domainName.slice(1);
+    // Schema, error and composable folder names are kebab-case (ServiceType → service-type)
+    this.domainKebab = this.domainCamel.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`);
     this.basePath = basePath;
     this.result = { valid: true, errors: [], warnings: [] };
   }
@@ -114,8 +117,8 @@ class ArchitectureValidator {
   }
 
   private checkSchemaLayer(): void {
-    const schemaPath = join(this.basePath, 'schemas', `${this.domainCamel}s.schemas.ts`);
-    const schemaPathAlt = join(this.basePath, 'schemas', `${this.domainCamel}.schemas.ts`);
+    const schemaPath = join(this.basePath, 'schemas', `${this.domainKebab}s.schemas.ts`);
+    const schemaPathAlt = join(this.basePath, 'schemas', `${this.domainKebab}.schemas.ts`);
 
     if (!existsSync(schemaPath) && !existsSync(schemaPathAlt)) {
       this.result.warnings.push(`Schema file not found: ${schemaPath}`);
@@ -125,8 +128,8 @@ class ArchitectureValidator {
   }
 
   private checkErrorLayer(): void {
-    const errorPath = join(this.basePath, 'errors', `${this.domainCamel}s.errors.ts`);
-    const errorPathAlt = join(this.basePath, 'errors', `${this.domainCamel}.errors.ts`);
+    const errorPath = join(this.basePath, 'errors', `${this.domainKebab}s.errors.ts`);
+    const errorPathAlt = join(this.basePath, 'errors', `${this.domainKebab}.errors.ts`);
 
     if (!existsSync(errorPath) && !existsSync(errorPathAlt)) {
       this.result.warnings.push(`Error file not found: ${errorPath}`);
@@ -138,16 +141,16 @@ class ArchitectureValidator {
   private async checkComposablesLayer(): Promise<void> {
     const patterns = [
       join(this.basePath, 'composables', `**/*${this.domainCamel}*.ts`),
-      join(this.basePath, 'composables', 'domain', `**/*${this.domainCamel}*.ts`)
+      join(this.basePath, 'composables', 'domain', `${this.domainKebab}*`, '*.ts')
     ];
-    let found = 0;
+    const found = new Set<string>();
     for (const p of patterns) {
-      found += (await glob(p)).length;
+      for (const file of await glob(p)) found.add(file);
     }
-    if (found === 0) {
+    if (found.size === 0) {
       this.result.warnings.push('No composables found for domain');
     } else {
-      console.log(`  Composables layer checked (${found} files)`);
+      console.log(`  Composables layer checked (${found.size} files)`);
     }
   }
 

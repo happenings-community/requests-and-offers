@@ -40,7 +40,7 @@ pub fn delete_all_medium_of_exchange_links_for_entity(input: GetMediumOfExchange
 pub fn is_medium_of_exchange_approved(medium_of_exchange_hash: ActionHash) -> ExternResult<bool>
 ```
 
-Callbacks the conductor runs, and the remote-signal entry point:
+Callbacks the conductor runs:
 
 ```rust
 pub fn init(_: ()) -> ExternResult<InitCallbackResult>

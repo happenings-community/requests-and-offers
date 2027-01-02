@@ -41,7 +41,7 @@ pub fn get_service_types_for_entity(input: GetServiceTypeForEntityInput) -> Exte
 pub fn delete_all_service_type_links_for_entity(input: GetServiceTypeForEntityInput) -> ExternResult<()>
 ```
 
-Callbacks the conductor runs, and the remote-signal entry point:
+Callbacks the conductor runs:
 
 ```rust
 pub fn init(_: ()) -> ExternResult<InitCallbackResult>
@@ -164,13 +164,14 @@ There is no extern that lists every status at once, or that filters by `technica
 | `update_service_type_links` | adds and removes links so the entity names exactly the hashes given |
 | `delete_all_service_type_links_for_entity` | unlinks the entity from every service type it names |
 | `get_service_types_for_entity` | every service type hash the entity names |
-| `get_service_type_for_entity` | the first of them, or `None` |
+| `get_service_type_for_entity` | `None` for a request, offer or user hash: it follows the `ServiceTypeTo*` links, whose base is a service type, and nothing in the app calls it; use `get_service_types_for_entity` |
 | `get_users_for_service_type` | the user records linked to a service type |
 | `get_requests_for_service_type`, `get_offers_for_service_type` | the active listings that name the type, each once, as its latest revision |
 
 The two listing reads hand the link targets to `get_listed_requests` or `get_listed_offers`, which keep a target only when it is its listing's latest revision and that revision is active.
 An edit links its new revision and leaves the older links in place, so this keeps one entry per listing and drops a type an edit replaced.
 Archived listings are left out.
+These two reads and `get_users_for_service_type` expect the original hash of the service type: unlike the link writes, they do not resolve a revision's hash to the chain root.
 Neither read is paged yet; the page input waits on the pagination note (#626) and the search model (#632).
 
 ## 4. Tests

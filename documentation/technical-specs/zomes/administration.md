@@ -73,7 +73,7 @@ pub fn get_agent_grants(agent: AgentPubKey) -> ExternResult<Vec<Record>>
 pub fn get_all_grants_for_role(role: Role) -> ExternResult<Vec<Record>>
 ```
 
-Callbacks the conductor runs, and the remote-signal entry point:
+Callbacks the conductor runs:
 
 ```rust
 pub fn init(_: ()) -> ExternResult<InitCallbackResult>

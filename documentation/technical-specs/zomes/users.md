@@ -24,7 +24,7 @@ pub fn get_all_users(_: ()) -> ExternResult<Vec<Link>>
 pub fn get_user_status_link(user_original_action_hash: ActionHash) -> ExternResult<Option<Link>>
 ```
 
-Callbacks the conductor runs, and the remote-signal entry point:
+Callbacks the conductor runs:
 
 ```rust
 pub fn init(_: ()) -> ExternResult<InitCallbackResult>

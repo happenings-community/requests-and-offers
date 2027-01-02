@@ -45,13 +45,15 @@ The sources are the `enum LinkTypes` of each crate under `dnas/requests_and_offe
 | `ServiceTypeToOffer` / `OfferToServiceType` | service type <-> offer |
 | `ServiceTypeToUser` / `UserToServiceType` | service type <-> user |
 
+The request or offer end of these links is the revision that was written: each create and each edit links its own action, and an edit leaves the links of earlier revisions in place.
+
 ## `requests_integrity` and `offers_integrity`
 
 The offers zome has the same types with `Offer` in place of `Request`.
 
 | Link type | Base -> target |
 |---|---|
-| `ActiveRequests` | `requests.active` path -> request |
+| `ActiveRequests` | `requests.active` path -> the latest revision of an active request (an edit moves the link) |
 | `ArchivedRequests` | `requests.archived` path -> request revision |
 | `AllRequests` | declared; no coordinator creates one |
 | `UserRequests` | user -> request |
@@ -68,6 +70,8 @@ The offers zome has the same types with `Offer` in place of `Request`.
 | `MediumOfExchangeUpdates` | original medium -> a revision of it |
 | `MediumOfExchangeToRequest` / `RequestToMediumOfExchange` | medium <-> request |
 | `MediumOfExchangeToOffer` / `OfferToMediumOfExchange` | medium <-> offer |
+
+As for service types, the request or offer end is the revision that was written.
 
 ## `exchanges_integrity`
 

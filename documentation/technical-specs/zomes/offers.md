@@ -28,7 +28,7 @@ pub fn get_my_listings(user_hash: ActionHash) -> ExternResult<Vec<Record>>
 pub fn get_listed_offers(targets: Vec<ActionHash>) -> ExternResult<Vec<Record>>
 ```
 
-Callbacks the conductor runs, and the remote-signal entry point:
+Callbacks the conductor runs:
 
 ```rust
 pub fn init(_: ()) -> ExternResult<InitCallbackResult>

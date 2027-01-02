@@ -93,6 +93,7 @@ jobs:
         # there means adding it here, or it silently never runs in CI.
         target:
           - misc
+          - hrea_consent
           - link_canonicalisation
           - chain_root_reads
           - users

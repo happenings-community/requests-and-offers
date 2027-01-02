@@ -33,6 +33,10 @@ name = "misc"
 path = "tests/misc.rs"
 
 [[test]]
+name = "hrea_consent"
+path = "tests/hrea_consent.rs"
+
+[[test]]
 name = "users"
 path = "tests/users.rs"
 

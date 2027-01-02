@@ -21,7 +21,7 @@ Fixes are likely to be merged once they have been reviewed and approved. New fea
 ### 1. Branches
 
 - `dev`: the default branch and the integration target. Every pull request goes here.
-- `main`: release promotions only. `dev` is merged into `main` when a version ships, and the tag is cut there. See the [Release Checklist](../RELEASE_CHECKLIST.md).
+- `main`: release promotions only. `dev` is merged into `main` when a version ships, and the tag is cut there. See the [release steps](../RELEASE.md).
 - Working branches take the commit type as their prefix: `feat/`, `fix/`, `docs/`, `test/`, `chore/`, `refactor/`, `ci/`, followed by a short slug.
 
 There is no `develop` branch. This guide named one until September 2026 and no such branch is in the repository.

@@ -22,7 +22,7 @@
 - **CI/CD Integration**: Partial - GitHub Actions work but require manual trigger
 
 ### 🎯 **Recommendation**
-Use the **Manual 7-Step Process** documented in [Release Checklist](../RELEASE_CHECKLIST.md) until automated deployment system is completely reworked. This process is proven, reliable, and successfully delivered v0.1.9.
+Release with [Releasing Requests and Offers](../RELEASE.md), which replaces the manual process described below.
 
 ---
 
@@ -43,7 +43,7 @@ requests-and-offers/                          # Main Repository
 │   │   └── dist/                        # Build artifacts
 │   └── homebrew/                       # Submodule: macOS Formula
 └── documentation/
-    └── RELEASE_CHECKLIST.md              # Working manual process
+    └── RELEASE.md                        # Release steps
 ```
 
 ### Working Deployment Flow (v0.1.9 Proven)

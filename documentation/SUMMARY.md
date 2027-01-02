@@ -149,7 +149,9 @@
 
 # Operations
 
-- [Release Checklist](RELEASE_CHECKLIST.md)
+- [Releasing](RELEASE.md)
+- [The Automated Release Path](guides/release-automation.md)
+- [Archived Manual Release Procedures](archive/release-manual.md)
 - [Troubleshooting](TROUBLESHOOTING.md)
 - [Release Notes Template](templates/release-notes-template.md)
 - [Alpha 2 Network Reset Notice](releases/v0.6.0-alpha.2-network-reset.md)

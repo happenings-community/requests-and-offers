@@ -30,7 +30,7 @@ sha256sum workdir/requests_and_offers.webhapp
 `CARGO_TARGET_DIR` must be unset: the Sweettest target dir (`target/native-tests`) makes `hc` pack the previous wasm, silently.
 `bun run package` runs `build:happ`, the UI package with mock buttons off, and `hc web-app pack`.
 This packs a keyless build, where the first profile takes the administrator seat.
-A release is keyed: to dogfood the keyed path, write a progenitor key into `workdir/happ.yaml` before packing and put the file back after, with the commands in `documentation/RELEASE_CHECKLIST.md` (*Manual Release Process*); which key, and who holds it, is in `documentation/progenitor.md`.
+A release is keyed: to dogfood the keyed path, write a progenitor key into `workdir/happ.yaml` before packing and put the file back after, with the commands in `documentation/guides/release-automation.md` (*Packing a keyed build by hand*); which key, and who holds it, is in `documentation/progenitor.md`.
 
 **The throwaway network.** A branch of the wrapper repository, `dogfood/<slug>-<YYYY-MM-DD>`, cut from the wrapper's `main`, with two changes in `kangaroo.config.ts`:
 
@@ -65,7 +65,7 @@ Once it is published: check the five installers (two .dmg, the setup .exe, the .
 - **Before anyone joins, check that the build is apart**: on a machine where the release has run, open the dogfood build and see that it asks for a new profile, and that its data sits in a folder named after the dogfood version (**Help**, **Open Logs** opens its `logs` folder).
 - One person takes the administrator seat first.
   On a keyless build that is the first profile with "I am creating this network" ticked; on a keyed build it is the steward (`documentation/progenitor.md`).
-- **The joiner check, every release** (`documentation/RELEASE_CHECKLIST.md`): a second person installs on a fresh device, creates a profile without ticking anything, and must be a pending member, never an administrator, even with a poor connection.
+- **The joiner check, every release** (`documentation/RELEASE.md`, step 4b): a second person installs on a fresh device, creates a profile without ticking anything, and must be a pending member, never an administrator, even with a poor connection.
   The 22 November rehearsal failed this check (#600, fixed since).
 - Findings go to Field Notes or issues, each with a test once fixed.
 

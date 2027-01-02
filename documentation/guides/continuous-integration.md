@@ -64,7 +64,7 @@ A `workflow_dispatch` workflow only appears in the Actions tab once its file is 
 
 ### On a release tag
 
-`release.yml` calls **Heavy tests (manual)** through `workflow_call` with `suite: both` before it builds anything, so pushing a `v*` tag runs both suites and a red one stops the release. Dispatching **Release** by hand does the same unless `skip_tests` is ticked. See the [release checklist](../RELEASE_CHECKLIST.md).
+`release.yml` calls **Heavy tests (manual)** through `workflow_call` with `suite: both` before it builds anything, so pushing a `v*` tag runs both suites and a red one stops the release. Dispatching **Release** by hand does the same unless `skip_tests` is ticked. See the [release steps](../RELEASE.md).
 
 Before the suites, a job of a few seconds reads the README's `<!-- release-ready: X.Y.Z -->` marker with `scripts/release-readme.ts` and refuses a tag it does not name, `skip_tests` or not. The marker is raised by hand, by whoever re-read the README for that version; on every pull request, `bun test scripts/tests` also fails while the marker and the `package.json` version disagree, so the version bump pull request is where it moves.
 

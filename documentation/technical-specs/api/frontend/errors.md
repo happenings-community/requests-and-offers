@@ -1,116 +1,112 @@
 # Frontend Error Handling API
 
-Comprehensive error handling system using Effect-TS tagged errors with domain-specific contexts.
+Errors are Effect tagged errors, one file per domain in `ui/src/lib/errors/`, with shared message contexts in `error-contexts.ts`.
 
-## Error Architecture
+## Domain Errors
 
-The application uses a standardized tagged error system with domain-specific error types and centralized error contexts.
+| File | Classes |
+|---|---|
+| `administration.errors.ts` | `AdministrationError`, `AdministrationStoreError`, `AdministrationsManagementError` |
+| `cache.errors.ts` | `CacheNotFoundError`, `CacheValidationError` |
+| `exchanges.errors.ts` | `ExchangeError` |
+| `holochain-client.errors.ts` | `HolochainClientError`, `ConnectionError`, `ZomeCallError`, `SchemaDecodeError` |
+| `hrea.errors.ts` | `HreaError` |
+| `mediums-of-exchange.errors.ts` | `MediumOfExchangeError`, `MediumOfExchangeStoreError`, `MediumsOfExchangeManagementError` |
+| `messaging.errors.ts` | `MessagingError` |
+| `offers.errors.ts` | `OfferError`, `OfferStoreError`, `OffersManagementError` |
+| `organizations.errors.ts` | `OrganizationError`, `OrganizationStoreError`, `OrganizationsManagementError` |
+| `requests.errors.ts` | `RequestError`, `RequestStoreError`, `RequestsManagementError` |
+| `runtime.errors.ts` | `AppRuntimeError` |
+| `service-types.errors.ts` | `ServiceTypeError`, `ServiceTypeStoreError`, `ServiceTypesManagementError` |
+| `users.errors.ts` | `UserError`, `UserStoreError`, `UsersManagementError` |
+| `weave.errors.ts` | `WeaveError` |
 
-### Base Error Pattern
+The `*StoreError` and `*ManagementError` subclasses, where present, are kept for backward compatibility.
+
+## Error Pattern
+
+From `service-types.errors.ts`:
 
 ```typescript
-import { Data } from "effect";
-
-export class DomainError extends Data.TaggedError("DomainError")<{
+export class ServiceTypeError extends Data.TaggedError('ServiceTypeError')<{
   readonly message: string;
   readonly cause?: unknown;
   readonly context?: string;
-  readonly entityId?: string;
+  readonly serviceTypeId?: string;
   readonly operation?: string;
 }> {
   static fromError(
     error: unknown,
     context: string,
-    entityId?: string,
-    operation?: string,
-  ): DomainError {
+    serviceTypeId?: string,
+    operation?: string
+  ): ServiceTypeError {
+    if (error instanceof ServiceTypeError) {
+      return error;
+    }
+
     const message = error instanceof Error ? error.message : String(error);
-    return new DomainError({
-      message,
+
+    return new ServiceTypeError({
+      message: `${context}: ${message}`,
       cause: error,
       context,
-      entityId,
-      operation,
+      serviceTypeId,
+      operation
     });
   }
 
   static create(
     message: string,
     context?: string,
-    entityId?: string,
-    operation?: string,
-  ): DomainError {
-    return new DomainError({
+    serviceTypeId?: string,
+    operation?: string
+  ): ServiceTypeError {
+    return new ServiceTypeError({
       message,
       context,
-      entityId,
-      operation,
+      serviceTypeId,
+      operation
     });
   }
 }
 ```
 
-## Domain-Specific Errors
+Services pass `fromError` to `wrapZomeCallWithErrorFactory`, and stores pass it to `createErrorHandler`.
 
-### Service Type Errors
+## Error Contexts
 
-**File**: `ui/src/lib/errors/service-type.errors.ts`
+Each domain has a contexts object in `error-contexts.ts`, for instance:
 
 ```typescript
-export class ServiceTypeError extends Data.TaggedError("ServiceTypeError")<{
-  readonly message: string;
-  readonly cause?: unknown;
-  readonly context?: string;
-  readonly entityId?: string;
-  readonly operation?: string;
-}> {
-  /* Implementation */
-}
-
 export const SERVICE_TYPE_CONTEXTS = {
-  CREATE_SERVICE_TYPE: "Failed to create service type",
-  GET_SERVICE_TYPE: "Failed to get service type",
-  UPDATE_SERVICE_TYPE: "Failed to update service type",
-  DELETE_SERVICE_TYPE: "Failed to delete service type",
-  GET_ALL_SERVICE_TYPES: "Failed to fetch service types",
-  APPROVE_SERVICE_TYPE: "Failed to approve service type",
-  REJECT_SERVICE_TYPE: "Failed to reject service type",
-  SEARCH_SERVICE_TYPES: "Failed to search service types",
+  CREATE_SERVICE_TYPE: `Failed to ${BASE_CONTEXTS.CREATE} service type`,
+  GET_SERVICE_TYPE: `Failed to ${BASE_CONTEXTS.READ} service type`,
+  GET_ALL_SERVICE_TYPES: `Failed to ${BASE_CONTEXTS.LIST} service types`,
+  UPDATE_SERVICE_TYPE: `Failed to ${BASE_CONTEXTS.UPDATE} service type`,
+  DELETE_SERVICE_TYPE: `Failed to ${BASE_CONTEXTS.DELETE} service type`,
+  // ...
 } as const;
 ```
 
-### Request Errors
+## Error Handling Utilities
 
-Similar pattern for request-specific error handling with appropriate contexts.
+`error-handling.ts` exports `ErrorHandling`, `ErrorRecovery`, `HolochainErrorHandling`, `UIErrorHandling` and `ErrorContext`.
 
-### Error Context Management
+## Error Boundary
 
-**File**: `ui/src/lib/errors/error-contexts.ts`
-
-Centralized error contexts for consistent error messaging across the application.
-
-## Error Boundary System
-
-### Composable Error Boundaries
+`useErrorBoundary(options)`, in `ui/src/lib/composables/ui/useErrorBoundary.svelte.ts`, runs an Effect for a component and keeps its error.
 
 ```typescript
-export function useErrorBoundary(config: ErrorBoundaryConfig) {
-  let state = $state({
-    error: null as DomainError | null,
-    isRetrying: false,
-    retryCount: 0,
-  });
-
-  const execute = async <T>(operation: Effect.Effect<T, DomainError>) => {
-    // Error handling implementation with retry logic
-  };
-
-  return { state, execute, clearError, retry };
+export interface ErrorBoundaryOptions {
+  context: string;
+  maxRetries?: number;
+  enableLogging?: boolean;
+  enableToast?: boolean;
+  enableFallback?: boolean;
+  retryDelay?: number;
+  timeoutMs?: number;
 }
 ```
 
-### Component Error Display
-
-Error boundaries integrate with UI components for consistent error display and user feedback.
-
-This error handling system ensures robust error management across all layers of the application.
+It returns `state` (`isLoading`, `error`, `retryCount`, `lastRetryAt`), `execute`, `executeWithRetry`, `executeWithTimeout`, `retry` and `clearError`.

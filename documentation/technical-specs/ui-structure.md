@@ -233,6 +233,7 @@ Located in `/src/lib/stores`, implementing **factory function pattern** with **E
 #### Store Factory Pattern:
 
 ```typescript
+// Illustration: `createDomainStore` and the `Domain*` names stand for a domain's own.
 export const createDomainStore = (): E.Effect<
   DomainStore,
   never,
@@ -267,6 +268,9 @@ Located in `/src/lib/composables`, providing **Effect-integrated component logic
 ### Standardized Composable Architecture:
 
 #### File Organization:
+
+An illustration of the layout; the files marked PLANNED do not exist.
+The composables that do are listed in [Frontend Composables API](api/frontend/composables.md).
 
 ```
 /composables/

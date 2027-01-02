@@ -14,15 +14,12 @@ The application uses a layered type architecture that maps between different rep
 ### Type Organization
 
 ```
-/lib/types/
-├── holochain.ts       # Holochain-specific type definitions
-├── ui.ts              # UI-specific type definitions
-├── common.ts          # Shared type definitions
-└── domain/            # Domain-specific types
-    ├── serviceTypes.ts # Service types domain types
-    ├── requests.ts     # Requests domain types
-    ├── offers.ts       # Offers domain types
-    └── ...             # Other domain types
+ui/src/lib/types/
+├── holochain.ts       # DHT types (`*InDHT`)
+├── ui.ts              # UI types (`UI*`)
+├── hrea.ts            # hREA types
+├── component.ts       # Component prop types
+└── store-helpers.ts   # Types of the store helpers
 ```
 
 ## Schema Validation
@@ -30,11 +27,11 @@ The application uses a layered type architecture that maps between different rep
 The application uses Effect Schema for robust validation at key boundaries:
 
 ```
-/lib/schemas/
-├── serviceTypes.schemas.ts   # Service types validation schemas
-├── requests.schemas.ts        # Requests validation schemas
-├── offers.schemas.ts          # Offers validation schemas
-└── ...                        # Other domain schemas
+ui/src/lib/schemas/
+├── service-types.schemas.ts   # Service types
+├── requests.schemas.ts        # Requests
+├── offers.schemas.ts          # Offers
+└── ...                        # One file per domain, plus common and holochain
 ```
 
 ### Schema Strategy
@@ -52,19 +49,17 @@ Validation is applied at three key boundaries:
 All entities follow a consistent pattern with DHT and UI variants:
 
 ```typescript
-// DHT Types (stored in Holochain)
+// DHT type, ui/src/lib/types/holochain.ts
 export type ServiceTypeInDHT = {
   name: string;
   description: string;
-  tags: string[];
-  status: "pending" | "approved" | "rejected";
-  createdAt: number;
+  technical: boolean;
 };
 
-// UI Types (used in frontend)
+// UI type, ui/src/lib/types/ui.ts
 export type UIServiceType = ServiceTypeInDHT & {
-  original_action_hash: ActionHash; // Immutable entity identity
-  previous_action_hash: ActionHash; // Update chain head
+  original_action_hash: ActionHash;
+  previous_action_hash: ActionHash;
   creator?: ActionHash;
   created_at?: number;
   updated_at?: number;
@@ -74,74 +69,42 @@ export type UIServiceType = ServiceTypeInDHT & {
 
 ### Form Input Types
 
-Specialized types for form handling:
-
-```typescript
-export type ServiceTypeFormInput = {
-  name: string;
-  description: string;
-  tags: string[];
-};
-```
+A form type differs from the DHT type only where the form collects something else.
+`UserFormInput` (`users.schemas.ts`) splits the `name` field in two: see [schemas](api/frontend/schemas.md#user-schemas).
 
 ### Tagged Error Types
 
-Domain-specific error hierarchies:
-
-```typescript
-export class ServiceTypeNotFoundError extends TaggedError<{
-  readonly _tag: "ServiceTypeNotFoundError";
-  readonly hash: string;
-}>() {
-  get message() {
-    return `Service type with hash ${this.hash} not found`;
-  }
-}
-```
+Each domain has a tagged error, `ServiceTypeError` for service types: see [errors](api/frontend/errors.md).
 
 ## Schema Examples
 
-### Input Validation Schema
+From `ui/src/lib/schemas/service-types.schemas.ts` (annotations left out):
 
 ```typescript
-export const ServiceTypeInputSchema = S.struct({
-  name: pipe(S.string, S.minLength(3), S.maxLength(100)),
-  description: pipe(S.string, S.minLength(10), S.maxLength(1000)),
-  tags: pipe(S.array(S.string), S.maxLength(10)),
-});
-```
-
-### Response Validation Schema
-
-```typescript
-export const ServiceTypeResponseSchema = S.struct({
-  name: S.string,
-  description: S.string,
-  tags: S.array(S.string),
-  status: S.enums(["pending", "approved", "rejected"]),
-  createdAt: S.number,
-});
+export class ServiceTypeInDHT extends Schema.Class<ServiceTypeInDHT>('ServiceTypeInDHT')({
+  name: Schema.String.pipe(Schema.minLength(2), Schema.maxLength(100)),
+  description: Schema.String.pipe(Schema.minLength(10), Schema.maxLength(500)),
+  technical: Schema.Boolean
+}) {}
 ```
 
 ## Type Transformations
 
-The application includes utility functions for transforming between type representations:
+Stores turn a record into a UI entity with `createUIEntityFromRecord`.
+From `serviceTypes.store.svelte.ts`:
 
 ```typescript
-// Convert Holochain record to UI entity
-const createUIServiceType = (record: HolochainRecord): UIServiceType => {
-  const entry = decode((record.entry as any).Present.entry) as ServiceTypeInDHT;
-  const actionHash = record.signed_action.hashed.hash;
-  const timestamp = record.signed_action.hashed.content.header.timestamp;
-
-  return {
+const createUIServiceType = createUIEntityFromRecord<ServiceTypeInDHT, UIServiceType>(
+  (entry, actionHash, timestamp, additionalData) => ({
     ...entry,
-    id: encodeHashToBase64(actionHash),
-    actionHash,
     original_action_hash: actionHash,
-    createdAt: new Date(timestamp / 1000), // Convert microseconds to milliseconds
-  };
-};
+    previous_action_hash: actionHash,
+    creator: additionalData?.authorPubKey as ActionHash | undefined,
+    created_at: Math.floor(timestamp / 1000),
+    updated_at: Math.floor(timestamp / 1000),
+    status: (additionalData?.status as 'pending' | 'approved' | 'rejected') || 'approved'
+  })
+);
 ```
 
 ## Branded Hash Types
@@ -173,7 +136,6 @@ See [Action Hash Type Safety](action-hash-type-safety.md) for the full technical
 
 2. **Explicit Transformations**: Always use explicit transformation functions
    - `createUI*` for DHT → UI conversions
-   - `create*Input` for UI → form conversions
 
 3. **Schema Validation**: Apply schemas at all key boundaries
    - User input validation

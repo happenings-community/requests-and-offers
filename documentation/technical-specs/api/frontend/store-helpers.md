@@ -53,37 +53,23 @@ The store-helpers provide a collection of reusable utilities organized into 5 mo
 
 ## API Reference
 
+In the examples, a name that the helpers do not export (`serviceOperation`, `domainService`, `newEntity`, the arrays) is an illustration.
+
 ### Core Utilities
 
-#### `withLoadingState<T, E>(operation: () => Effect<T, E>): (setters: LoadingStateSetter) => Effect<T, E>`
+#### `withLoadingState(operation)(setters)`
 
-Higher-order function that wraps operations with loading state management.
+Wraps an operation with loading state management.
 
-**Parameters:**
+- `operation`: a function returning an Effect.
+- `setters`: a `LoadingStateSetter`, `{ setLoading, setError }`.
 
-- `operation`: Function returning an Effect to be wrapped
-- `setters`: Object with `setLoading` and `setError` functions
-
-**Returns:** Wrapped operation that manages loading/error state
-
-**Example:**
+It returns the operation's Effect, which sets `loading` for its duration and records the error message on failure.
 
 ```typescript
-const fetchData = withLoadingState(() =>
-  pipe(
-    service.getData(),
-    E.map((data) => {
-      entities.splice(0, entities.length, ...data);
-      return data;
-    }),
-  ),
-);
+const load = withLoadingState(() => pipe(serviceOperation(), E.map(process)));
 
-// Usage with state setters
-fetchData({
-  setLoading: (loading) => (isLoading = loading),
-  setError: (error) => (errorMessage = error),
-});
+yield* load(setters);
 ```
 
 #### `createErrorHandler<TError>(errorFactory, context): (error: unknown) => Effect<never, TError>`
@@ -100,28 +86,28 @@ Creates standardized error handlers with contextual information.
 **Example:**
 
 ```typescript
-const handleServiceError = createErrorHandler(
-  ServiceError.fromError,
-  "Failed to fetch service types",
+const handleError = createErrorHandler(
+  ServiceTypeError.fromError,
+  SERVICE_TYPE_CONTEXTS.GET_ALL_SERVICE_TYPES,
 );
 
-pipe(serviceOperation(), E.catchAll(handleServiceError));
+pipe(serviceOperation(), E.catchAll(handleError));
 ```
 
 #### `createLoadingStateSetter(loadingState, errorState): LoadingStateSetter`
 
-Creates standardized state setters for reactive loading and error state.
+Creates a `LoadingStateSetter` from the loading and error state.
 
 **Parameters:**
 
-- `loadingState`: Reactive loading state variable
-- `errorState`: Reactive error state variable
+- `loadingState`: `{ value: boolean }` or a getter
+- `errorState`: `{ value: string | null }` or a getter
 
 **Returns:** Object with `setLoading` and `setError` methods
 
 ### Cache Utilities
 
-#### `createGenericCacheSyncHelper<T>(arrays: CacheArrays<T>): { syncCacheToState: Function }`
+#### `createGenericCacheSyncHelper<TEntity>(entityArrays): CacheSyncHelper<TEntity>`
 
 Synchronizes cache with reactive state arrays for CRUD operations.
 
@@ -141,6 +127,7 @@ const { syncCacheToState } = createGenericCacheSyncHelper({
   rejected: rejectedEntities,
 });
 
+// `newEntity` and the arrays are illustrations
 // Add entity to appropriate arrays based on status
 syncCacheToState(newEntity, "add");
 
@@ -165,6 +152,7 @@ Manages status changes with atomic updates between status arrays.
 **Example:**
 
 ```typescript
+// `cache` and the arrays are the store's own
 const { transitionEntityStatus } = createStatusTransitionHelper(
   {
     pending: pendingEntities,
@@ -192,6 +180,7 @@ Processes complex API responses with multiple record collections.
 **Example:**
 
 ```typescript
+// Illustration: the converter, cache and arrays are the store's own
 const entities = processMultipleRecordCollections(
   {
     converter: createUIEntity,
@@ -209,80 +198,41 @@ const entities = processMultipleRecordCollections(
 
 ### Event Utilities
 
-#### `createStandardEventEmitters<T>(domain: string): StandardEventEmitters<T>`
+#### `createStandardEventEmitters<TEntity>(entityName)`
 
-Creates standard CRUD event emitters for basic entities.
-
-**Parameters:**
-
-- `domain`: Domain name for event namespacing
-
-**Returns:** Object with event emission methods
-
-**Methods:**
-
-- `emitCreated(entity: T)`: Emit entity creation event
-- `emitUpdated(entity: T)`: Emit entity update event
-- `emitDeleted(hash: ActionHash)`: Emit entity deletion event
-- `emitLoaded(entities: T[])`: Emit entities loaded event
-
-**Example:**
+Returns an `EventEmitter` with `emitCreated(entity)`, `emitUpdated(entity)` and `emitDeleted(hash)`.
 
 ```typescript
 const eventEmitters = createStandardEventEmitters<UIRequest>("request");
 
-// Emit events during CRUD operations
 eventEmitters.emitCreated(newRequest);
 eventEmitters.emitUpdated(updatedRequest);
 eventEmitters.emitDeleted(requestHash);
-eventEmitters.emitLoaded(allRequests);
 ```
 
-#### `createStatusAwareEventEmitters<T>(domain: string): StatusAwareEventEmitters<T>`
+#### `createStatusAwareEventEmitters<TEntity>(entityName)`
 
-Creates enhanced event emitters with status change support for approval workflows.
-
-**Parameters:**
-
-- `domain`: Domain name for event namespacing
-
-**Returns:** Object with standard and status-aware event methods
-
-**Additional Methods:**
-
-- `emitStatusChanged(entity: T)`: Emit status change event
-- `emitApproved(entity: T)`: Emit entity approval event
-- `emitRejected(entity: T)`: Emit entity rejection event
-- `emitBatchStatusChanged(entities: T[])`: Emit batch status change event
-
-**Example:**
+Adds `emitStatusChanged(entity)`, which emits `{entityName}:status:changed` and, when the entity has a `status`, `{entityName}:{status}`.
 
 ```typescript
 const eventEmitters =
   createStatusAwareEventEmitters<UIServiceType>("serviceType");
 
-// Standard events
 eventEmitters.emitCreated(serviceType);
-
-// Status-specific events
-eventEmitters.emitStatusChanged(serviceType);
-eventEmitters.emitApproved(serviceType);
-eventEmitters.emitRejected(serviceType);
+eventEmitters.emitStatusChanged?.(serviceType);
 ```
+
+See [events](./events.md) for the event names.
 
 ### Record Utilities
 
-#### `createUIEntityFromRecord<TRecord, TEntity>(converter): (record: Record, additionalData?) => TEntity | null`
+#### `createUIEntityFromRecord<TEntry, TEntity>(entityMapper)`
 
-Higher-order function to create UI entities from Holochain records with error recovery.
+Builds a converter from a Holochain record to a UI entity.
 
-**Parameters:**
+- `entityMapper`: `(entry, actionHash, timestamp, additionalData?) => TEntity`
 
-- `converter`: Function that converts record data to UI entity
-
-**Returns:** Function that safely converts records to entities
-
-**Example:**
+It returns `(record, additionalData?) => TEntity | null`.
 
 ```typescript
 const createUIServiceType = createUIEntityFromRecord<
@@ -291,11 +241,11 @@ const createUIServiceType = createUIEntityFromRecord<
 >((entry, actionHash, timestamp, additionalData) => ({
   ...entry,
   original_action_hash: actionHash,
+  previous_action_hash: actionHash,
   created_at: timestamp,
-  status: additionalData?.status || "pending",
+  status: (additionalData?.status as UIServiceType["status"]) || "pending",
 }));
 
-// Usage
 const entity = createUIServiceType(record, { status: "approved" });
 ```
 
@@ -314,65 +264,39 @@ Maps arrays of Records to UI entities with null safety and error handling.
 
 ```typescript
 const entities = mapRecordsToUIEntities(records, createUIServiceType);
-// Automatically handles errors and filters null values
+// Filters out records that do not convert
 ```
 
 ### Fetching Utilities
 
-#### `createEntityFetcher<T, E>(errorHandler): EntityFetcher<T, E>`
+#### `createEntityFetcher<TEntity, TError>(errorHandler)`
 
-Creates standardized entity fetcher with error handling integration.
-
-**Parameters:**
-
-- `errorHandler`: Error handling function for failed operations
-
-**Returns:** Function that creates fetching operations with state management
-
-**Example:**
+Returns an `EntityFetcher`: `(serviceMethod, config) => Effect<TEntity[], TError>`, where `config` is `{ targetArray, errorContext, setters }`.
+It runs `serviceMethod`, fills `targetArray` and keeps the loading state.
 
 ```typescript
-const entityFetcher = createEntityFetcher<UIServiceType, ServiceTypeError>(
-  handleServiceTypeError,
-);
+// `serviceOperation`, `entities`, `setters` and `handleError` are illustrations
+const fetcher = createEntityFetcher<UIServiceType, ServiceTypeError>(handleError);
 
-const fetchOperation = entityFetcher(
-  serviceOperation,
-  processingFunction,
-  loadingStateSetter,
-);
+const load = fetcher(serviceOperation, {
+  targetArray: entities,
+  errorContext: SERVICE_TYPE_CONTEXTS.GET_ALL_SERVICE_TYPES,
+  setters,
+});
 ```
 
-#### `createCacheIntegratedFetcher<T>(cache, serviceOperation, converter): (key: string) => Effect<T | null, E>`
+#### `createCacheIntegratedFetcher(serviceMethod, cacheGetter, cacheSetter, errorHandler, cacheExpiryMs?)`
 
-Creates advanced fetcher with cache-first strategy and service fallback.
-
-**Parameters:**
-
-- `cache`: Cache instance for data storage
-- `serviceOperation`: Service function for data fetching
-- `converter`: Function to convert service response to UI entity
-
-**Returns:** Function that fetches with cache integration
-
-**Example:**
-
-```typescript
-const cacheFetcher = createCacheIntegratedFetcher(
-  cache,
-  (hash) => service.getEntity(hash),
-  createUIEntity,
-);
-
-// Automatically checks cache first, falls back to service
-const entity = await Effect.runPromise(cacheFetcher(entityHash));
-```
+A fetcher that reads the cache first and falls back to the service.
+`cacheExpiryMs` defaults to five minutes.
 
 ## Usage Patterns
 
 ### Basic Store Implementation
 
 ```typescript
+// Illustration: `createDomainStore`, `domainService`, `converter` and the
+// `Domain*`, `Record*` and `UI*` names stand for a domain's own.
 export const createDomainStore = () => {
   // 1. State initialization with Svelte 5 Runes
   let entities = $state<UIDomainEntity[]>([]);
@@ -384,17 +308,18 @@ export const createDomainStore = () => {
     converter,
   );
   const eventEmitters = createStandardEventEmitters<UIType>("domain");
-  const { syncCacheToState } = createGenericCacheSyncHelper({ all: entities });
-  const setters = createLoadingStateSetter(loading, error);
+  const setters = createLoadingStateSetter(
+    () => loading,
+    () => error,
+  );
 
   // 3. Operations with helpers
-  const fetchEntities = withLoadingState(() =>
+  const fetchAll = withLoadingState(() =>
     pipe(
-      domainService.getAllEntities(),
+      domainService.fetchRecords(),
       E.map((records) => {
         const processed = mapRecordsToUIEntities(records, createUIEntity);
         entities.splice(0, entities.length, ...processed);
-        eventEmitters.emitLoaded(processed);
         return processed;
       }),
     ),
@@ -405,90 +330,15 @@ export const createDomainStore = () => {
     entities: () => entities,
     loading: () => loading,
     error: () => error,
-    fetchEntities: () => fetchEntities(setters),
+    fetchAll: () => fetchAll(setters),
   };
 };
 ```
 
-### Advanced Store with Status Management
+### Store with Status Lists
 
-```typescript
-export const createAdvancedStore = () => {
-  // State with status arrays
-  let allEntities = $state<UIEntity[]>([]);
-  let pendingEntities = $state<UIEntity[]>([]);
-  let approvedEntities = $state<UIEntity[]>([]);
-  let rejectedEntities = $state<UIEntity[]>([]);
-
-  // Advanced helpers
-  const createUIEntity = createUIEntityFromRecord<RecordType, UIType>(
-    converter,
-  );
-  const eventEmitters = createStatusAwareEventEmitters<UIType>("domain");
-  const { syncCacheToState } = createGenericCacheSyncHelper({
-    all: allEntities,
-    pending: pendingEntities,
-    approved: approvedEntities,
-    rejected: rejectedEntities,
-  });
-  const { transitionEntityStatus } = createStatusTransitionHelper(
-    {
-      pending: pendingEntities,
-      approved: approvedEntities,
-      rejected: rejectedEntities,
-    },
-    cache,
-  );
-
-  // Complex operations
-  const getAllEntities = withLoadingState(() =>
-    pipe(
-      domainService.getAllEntities(),
-      E.map((response) =>
-        processMultipleRecordCollections(
-          {
-            converter: createUIEntity,
-            cache,
-            targetArrays: {
-              all: allEntities,
-              pending: pendingEntities,
-              approved: approvedEntities,
-              rejected: rejectedEntities,
-            },
-          },
-          response,
-        ),
-      ),
-    ),
-  );
-
-  const approveEntity = (hash: ActionHash) =>
-    withLoadingState(() =>
-      pipe(
-        domainService.approveEntity(hash),
-        E.tap(() =>
-          E.sync(() => {
-            transitionEntityStatus(hash, "approved");
-            const entity = approvedEntities.find((e) => e.hash === hash);
-            if (entity) eventEmitters.emitApproved(entity);
-          }),
-        ),
-      ),
-    );
-
-  return {
-    // State accessors
-    allEntities: () => allEntities,
-    pendingEntities: () => pendingEntities,
-    approvedEntities: () => approvedEntities,
-    rejectedEntities: () => rejectedEntities,
-
-    // Operations
-    getAllEntities: () => getAllEntities(setters),
-    approveEntity: (hash: ActionHash) => approveEntity(hash)(setters),
-  };
-};
-```
+A domain with moderation keeps one array per status, synchronised with `createGenericCacheSyncHelper`, filled with `processMultipleRecordCollections` and moved between with `createStatusTransitionHelper`.
+`ui/src/lib/stores/serviceTypes.store.svelte.ts` is the working example.
 
 ## Best Practices
 

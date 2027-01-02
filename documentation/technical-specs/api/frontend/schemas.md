@@ -6,52 +6,24 @@ Effect Schema validation system for type-safe data validation across all layers.
 
 Strategic validation boundaries using Effect Schema for input validation, data transformation, and type safety.
 
-### Base Schema Patterns
+### Where they live
 
-```typescript
-import { Schema } from "@effect/schema";
-
-// Entity schemas
-export const EntityStatusSchema = Schema.Union(
-  Schema.Literal("pending"),
-  Schema.Literal("approved"),
-  Schema.Literal("rejected"),
-);
-
-export const BaseEntitySchema = Schema.Struct({
-  name: Schema.String,
-  description: Schema.String,
-  status: EntityStatusSchema,
-});
-
-// Input schemas with validation
-export const CreateEntityInputSchema = Schema.Struct({
-  name: Schema.String.pipe(Schema.minLength(1)),
-  description: Schema.String.pipe(Schema.minLength(1)),
-});
-
-// UI entity schemas (includes UI-specific fields)
-export const UIEntitySchema = BaseEntitySchema.extend(
-  Schema.Struct({
-    hash: Schema.String, // ActionHash
-    createdAt: Schema.Date,
-  }),
-);
-```
+One file per domain in `ui/src/lib/schemas/`, plus `common.schemas.ts` for what domains share and `holochain.schemas.ts` for Holochain types.
+Schemas are imported from the `effect` package (`import { Schema } from 'effect'`).
 
 ## Domain Schemas
 
 ### Service Type Schemas
 
-**File**: `ui/src/lib/schemas/service-type.schemas.ts`
+**File**: `ui/src/lib/schemas/service-types.schemas.ts`
 
-Complete schema definitions for service type validation and transformation.
+`ServiceTypeInDHT`, `UpdateServiceTypeInput`, `UIServiceType`, `ServiceTypeLinkInput`, `UpdateServiceTypeLinksInput`, `GetServiceTypeForEntityInput`, `ServiceTypesCollection`, `ServiceTypeRecordSchema`, `ServiceTypeRecordOrNullSchema`, `ServiceTypeRecordsArraySchema`, `ActionHashArraySchema`, `StringArraySchema`, `VoidResponseSchema`, `UpdateServiceTypeInputSchema`.
 
 ### Request Schemas
 
-**File**: `ui/src/lib/schemas/request.schemas.ts`
+**File**: `ui/src/lib/schemas/requests.schemas.ts`
 
-Request-specific schemas with proper validation boundaries.
+`RequestInDHT`, `RequestInput`, `UIRequest`, `GetRequestsByUserInput`, `GetRequestsByOrganizationInput`, `UpdateRequestInput`, `RequestRecordSchema`, `RequestRecordOrNullSchema`, `RequestRecordsArraySchema`, `BooleanResponseSchema`.
 
 ### User Schemas
 
@@ -88,20 +60,7 @@ The trailing dot in a stored mononym (`"Sting ."`) is a vetting marker only; `fo
 
 **File**: `ui/src/lib/schemas/common.schemas.ts`
 
-```typescript
-// Shared schemas used across domains
-export const TimePreferenceSchema = Schema.Union(
-  Schema.Literal("asap"),
-  Schema.Literal("flexible"),
-  Schema.Literal("specific"),
-);
-
-export const InteractionTypeSchema = Schema.Union(
-  Schema.Literal("in-person"),
-  Schema.Literal("remote"),
-  Schema.Literal("hybrid"),
-);
-```
+`TimePreferenceSchema`, `InteractionTypeSchema`, `ContactPreferenceSchema`, `TimeframePresetSchema`, `TimeframeSchema`, `TimeEstimateSchema`, `ListingAmountSchema`, `ListingFiguresFields`.
 
 ## Branded Hash Types
 

@@ -1,105 +1,47 @@
 # Frontend Event System API
 
-Cross-domain event bus for coordinated state management and domain communication.
+Stores talk to each other through `storeEventBus`, a typed in-memory bus in `ui/src/lib/stores/storeEvents.ts`.
 
-## Event Architecture
+## Events
 
-Standardized event system enabling loose coupling between domains while maintaining data consistency.
+The `StoreEvents` type maps each event name to its payload.
 
-### Event Type Definitions
+| Domain | Events |
+|---|---|
+| `user` | `user:created`, `user:updated`, `user:loaded`, `user:synced`, `user:deleted`, `user:status:updated`, `user:accepted` |
+| `organization` | `organization:created`, `organization:updated`, `organization:deleted`, `organization:status:updated`, `organization:accepted` |
+| `administrator` | `administrator:added`, `administrator:removed` |
+| `request` | `request:created`, `request:updated`, `request:deleted` |
+| `offer` | `offer:created`, `offer:updated`, `offer:deleted` |
+| `exchange` | `exchange:accepted`, `exchange:completed`, `exchange:cancelled` |
+| `exchanges` | `exchanges:loaded` |
+| `serviceType` | `serviceType:created`, `serviceType:updated`, `serviceType:deleted`, `serviceType:suggested`, `serviceType:approved`, `serviceType:rejected` |
+| `mediumOfExchange` | `mediumOfExchange:suggested`, `mediumOfExchange:approved`, `mediumOfExchange:rejected`, `mediumOfExchange:updated`, `mediumOfExchange:deleted` |
 
-```typescript
-// Domain event types
-type ServiceTypeEvents = {
-  "service-types:entity:created": UIServiceType;
-  "service-types:entity:updated": UIServiceType;
-  "service-types:entity:deleted": ActionHash;
-  "service-types:entities:loaded": UIServiceType[];
-  "service-types:status:changed": {
-    hash: ActionHash;
-    status: ServiceTypeStatus;
-  };
-};
-
-type RequestEvents = {
-  "requests:entity:created": UIRequest;
-  "requests:entity:updated": UIRequest;
-  "requests:entity:deleted": ActionHash;
-  "requests:entities:loaded": UIRequest[];
-  "requests:status:changed": { hash: ActionHash; status: RequestStatus };
-};
-```
-
-### Event Emission
+## API
 
 ```typescript
-// Store event emission
-const eventEmitters = createEventEmitters<UIServiceType>("serviceTypes");
+import { storeEventBus } from '$lib/stores/storeEvents';
 
-// Usage in store operations
-const createEntity = (input: CreateServiceTypeInput) =>
-  withLoadingState(
-    Effect.gen(function* () {
-      const service = yield* ServiceTypesService;
-      const newEntity = yield* service.createServiceType(input);
-      handleNewRecord(newEntity);
-      eventEmitters.entityCreated(newEntity); // Event emission
-      return newEntity;
-    }),
-  );
-```
-
-### Event Listening
-
-```typescript
-// Cross-domain event listening
-$effect(() => {
-  const unsubscribe = eventBus.on(
-    "service-types:entity:updated",
-    (serviceType) => {
-      // Update requests that reference this service type
-      updateServiceTypeReferences(serviceType);
-    },
-  );
-
-  return unsubscribe;
+const unsubscribe = storeEventBus.on('serviceType:updated', ({ serviceType }) => {
+  // react to the new revision
 });
+
+storeEventBus.emit('serviceType:updated', { serviceType });
+unsubscribe();
 ```
 
-## Event Bus Implementation
+The bus also has `off(event, handler)`, `clear(event)`, `clearAll()` and `getDebugInfo()`.
+A handler that throws is logged and does not stop the others.
 
-**File**: `ui/src/lib/utils/eventBus.effect.ts`
+## Emitters
+
+Stores emit through the helpers of `ui/src/lib/utils/store-helpers/event-helpers.ts`.
+`createStandardEventEmitters(entityName)` gives `emitCreated`, `emitUpdated` and `emitDeleted`.
+`createStatusAwareEventEmitters(entityName)` adds `emitStatusChanged`, which emits `{entityName}:status:changed` and, when the entity has a `status`, `{entityName}:{status}`.
+The helpers build event names from `entityName`, so not every name they can emit is listed in `StoreEvents`.
 
 ```typescript
-export const createEventEmitters = <T>(domain: string) => {
-  const entityCreated = (entity: T) => {
-    eventBus.emit(`${domain}:entity:created`, entity);
-  };
-
-  const entityUpdated = (entity: T) => {
-    eventBus.emit(`${domain}:entity:updated`, entity);
-  };
-
-  const entityDeleted = (hash: ActionHash) => {
-    eventBus.emit(`${domain}:entity:deleted`, hash);
-  };
-
-  const entitiesLoaded = (entities: T[]) => {
-    eventBus.emit(`${domain}:entities:loaded`, entities);
-  };
-
-  return { entityCreated, entityUpdated, entityDeleted, entitiesLoaded };
-};
+const eventEmitters = createStatusAwareEventEmitters<UIServiceType>('serviceType');
+eventEmitters.emitCreated(serviceType);
 ```
-
-## Cross-Domain Communication Patterns
-
-### Service Type → Request Synchronization
-
-When service types are updated, requests that reference them are automatically synchronized.
-
-### Request → Offer Coordination
-
-Request and offer lifecycle events coordinate to maintain system consistency.
-
-This event system enables reactive, loosely-coupled domain interactions while maintaining data integrity.

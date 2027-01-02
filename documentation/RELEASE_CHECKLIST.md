@@ -554,7 +554,7 @@ cat squashfs-root/resources/app.asar.unpacked/resources/conductor-config.yaml
 
 The config check above proves the conductor's settings. It does not prove which conductor binary reads them. v0.6.0-alpha.1 shipped a go-pion build against an iroh relay, and every config check passed.
 
-In each extracted bundle, hash the conductor and lair binaries. The bundled names are `holochain-v<VERSION>-<first 10 characters of the appId, space replaced by a hyphen>` and `lair-keystore-<same suffix>`, which is `holochain-v0.6.1-requests-a` for this app, with `.exe` on Windows. Locate them with `find` rather than trusting a path.
+In each extracted bundle, hash the conductor and lair binaries. The bundled names are `holochain-v<VERSION>-<first 10 characters of the appId, space replaced by a hyphen>` and `lair-keystore-<same suffix>`, which for this app is `holochain-v<bins.holochainVersion>-requests-a` (`holochain-v0.7.0-requests-a` for v0.6.0-alpha.2), with `.exe` on Windows. Locate them with `find` rather than trusting a path.
 
 ```bash
 find OUT_DIR -type f \( -name 'holochain-v*' -o -name 'lair-keystore-*' \) -exec shasum -a 256 {} +
@@ -582,7 +582,7 @@ lipo -archs PATH_TO_BINARY   # macOS Mach-O only
 
 A launch that reaches `Happ installed` proves one machine. "Online, no peers" with a single working install is not a network check, so this is a gate and not a post-release sweep.
 
-- [ ] **Two machines on two different networks**, running the same build with the same network seed, see each other within two minutes. Holochain 0.6.x retries a wrong peer choice at about 118 seconds, so wait the full two minutes before calling it a failure. The seed is the desktop one: `desktop.networkSeed` in `release-manifest.json`, which is the wrapper's `networkSeed`, not the hApp's.
+- [ ] **Two machines on two different networks**, running the same build with the same network seed, see each other within two minutes. Wait the full two minutes before calling it a failure: Holochain 0.6.x was seen to retry a wrong peer choice at about 118 seconds, and that delay has not been measured on 0.7. The seed is the desktop one: `desktop.networkSeed` in `release-manifest.json`, which is the wrapper's `networkSeed`, not the hApp's.
 - [ ] **Their DNA hashes match each other.** The cell folder names under the conductor's `databases` directory carry the DNA hash. Two installs that differ here are on two different networks however alike they look.
 - [ ] **Those hashes match `desktop.installedDnaHashes`** in `release-manifest.json`. A mismatch on one role means the prediction's assumption failed for that role (see the manifest script's header), and the question to settle is which side is right before anything is announced.
 

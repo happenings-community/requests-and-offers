@@ -596,28 +596,10 @@ yarn dev
 yarn build:linux   # or build:win, build:mac-arm64, build:mac-x64
 ```
 
-### **Deployment Automation**
+### **Release**
 
-The project includes comprehensive deployment automation:
-
-```bash
-# Full deployment (webapp + desktop + homebrew)
-./deployment/scripts/deploy.sh deploy 0.1.X
-
-# Desktop-specific deployment
-./deployment/scripts/lib/kangaroo-deployer.sh deploy 0.1.X
-
-# Homebrew formula updates
-./deployment/scripts/lib/homebrew-updater.sh update 0.1.X
-```
-
-**Automated Features**:
-- ✅ **Environment Validation**: Checks submodules, tools, and permissions
-- ✅ **WebApp Building**: Automated hApp compilation and packaging
-- ✅ **Desktop Builds**: Parallel builds across all platforms
-- ✅ **Asset Validation**: Comprehensive asset verification
-- ✅ **Homebrew Updates**: Automatic formula updates with checksums
-- ✅ **Rollback Capabilities**: One-command rollback if issues occur
+A `v*` tag drives the release: `.github/workflows/release.yml` publishes the main release and hands the webhapp to the desktop wrapper.
+See the [Deployment Guide](guides/deployment.md) and the [Release Checklist](RELEASE_CHECKLIST.md).
 
 ---
 

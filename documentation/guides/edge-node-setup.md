@@ -1,17 +1,19 @@
 # Running an Always-On Edge Node for Requests & Offers
 
-> **Out of date:** The bootstrap URLs and DNA hash below belong to the 0.5.x network. Tracked in [#481](https://github.com/happenings-community/requests-and-offers/issues/481).
+An Edge Node is a dedicated, always-on peer that holds a copy of the DHT data, so other peers can sync when nobody else is online.
+This guide sets one up with the [Holo Edge Node](https://github.com/holo-host/edgenode) Docker container.
 
-An Edge Node is a dedicated, always-on peer that holds a copy of the DHT data and ensures other peers can sync even when no one else is online. This guide walks you through setting one up using the [Holo Edge Node](https://github.com/holo-host/edgenode) Docker container.
+An edge node serves the desktop network: the same network seed, bootstrap and relay as the desktop app of the same release.
+Each release from `v0.6.0-alpha.2` attaches an `edge-node-config.json` that carries those values, so there is nothing to type by hand.
 
 ## Prerequisites
 
-- A machine running Linux (dedicated or shared — a spare PC, NUC, server, or even a HomeStation)
+- A machine running Linux (a spare PC, NUC, server or HomeStation)
 - Docker installed and running
-- Internet connection (the node needs to reach the bootstrap server)
-- GitHub CLI (`gh`) installed, or `wget` for manual downloads
+- An internet connection that reaches the bootstrap and relay server named in the release's config
+- [GitHub CLI](https://cli.github.com/) (`gh`) and `jq`
 
-## Step 1 — Pull and start the Edge Node container
+## Step 1: Start the Edge Node container
 
 ```bash
 docker pull ghcr.io/holo-host/edgenode
@@ -21,118 +23,75 @@ docker run --name requests-and-offers-edgenode -dit \
   ghcr.io/holo-host/edgenode
 ```
 
-## Step 2 — Download the hApp
+The image must run the same Holochain line as the release (`holochainVersion` in its `release-manifest.json`).
 
-Download the latest `.happ` release asset directly — no Holochain CLI required:
+## Step 2: Download the release files
+
+From the latest release:
 
 ```bash
 gh release download \
   --repo happenings-community/requests-and-offers \
-  --pattern "requests_and_offers.happ" \
-  --dir .
+  --pattern requests_and_offers.happ \
+  --pattern edge-node-config.json \
+  --pattern release-manifest.json
 ```
 
-Or with `wget` (replace the version with the [latest release](https://github.com/happenings-community/requests-and-offers/releases/latest)):
+Point the config at the hApp file you downloaded, which is also where `health-check.sh` looks for it, then copy both into the container:
 
 ```bash
-wget https://github.com/happenings-community/requests-and-offers/releases/latest/download/requests_and_offers.happ
+jq '.app.happUrl = "file:///home/nonroot/requests_and_offers.happ"' edge-node-config.json > ro_config.json
+
+docker cp requests_and_offers.happ requests-and-offers-edgenode:/home/nonroot/requests_and_offers.happ
+docker cp ro_config.json requests-and-offers-edgenode:/home/nonroot/ro_config.json
 ```
 
-Copy it into the container:
+To build the config by hand instead, start from [`edge-node/happ-config.json`](../../edge-node/happ-config.json).
 
-```bash
-docker cp requests_and_offers.happ \
-  requests-and-offers-edgenode:/home/nonroot/requests_and_offers.happ
-```
-
-## Step 3 — Create the hApp config
-
-Enter the container:
+## Step 3: Install and verify
 
 ```bash
 docker exec -it requests-and-offers-edgenode su - nonroot
-```
-
-Create the config file:
-
-```bash
-cat > /home/nonroot/ro_config.json << 'EOF'
-{
-  "app": {
-    "name": "requests-and-offers",
-    "version": "<version>",
-    "happUrl": "file:///home/nonroot/requests_and_offers.happ",
-    "modifiers": {
-      "networkSeed": "<network-seed>",
-      "properties": ""
-    }
-  },
-  "env": {
-    "holochain": {
-      "version": "",
-      "flags": [],
-      "bootstrapUrl": "https://dev-test-bootstrap2.holochain.org/",
-      "signalServerUrl": "wss://dev-test-bootstrap2.holochain.org/",
-      "stunServerUrls": []
-    }
-  }
-}
-EOF
-```
-
-> **Network note:** The bootstrap/signal URLs above are for the **0.5.x dev-test network**. For the production network, replace both URLs with `https://holostrap.elohim.host/` and `wss://holostrap.elohim.host/`.
-
-A pre-built version of this config is available at [`edge-node/happ-config.json`](../../edge-node/happ-config.json). Both files use placeholders for `app.version` and `app.modifiers.networkSeed` — find the current values for the latest release in the [release notes](https://github.com/happenings-community/requests-and-offers/releases/latest).
-
-## Step 4 — Install and verify
-
-```bash
 install_happ /home/nonroot/ro_config.json
-```
-
-You should see output confirming the app was installed and enabled. For v0.5.1, the DNA hash for the `requests_and_offers` cell is `uhC0kiKzmAsFVJ_WyGlesnQX_UhuZdd02XOTHsqHpSAAj9HZFcUnN` — this changes with each release, so cross-check against the release notes if you're on a different version.
-
-Verify it's running:
-
-```bash
 list_happs
 ```
 
-## Step 5 — Check network connectivity
+`list_happs` shows the app as enabled, with the DNA hash of each cell.
+Compare them with `desktop.installedDnaHashes` in `release-manifest.json`: a different hash means the node is on another network than the desktop app.
+
+## Step 4: Check network connectivity
 
 Exit the container and run from the host:
 
 ```bash
 docker exec requests-and-offers-edgenode \
-  hc sandbox call -r 4444 dump-network-stats
+  hc client call -p 4444 dump-network-stats
 ```
 
-You should see active connections with `send_message_count` and `recv_message_count` incrementing. This confirms your edge node is gossiping with peers on the network.
+With another peer online, you should see connections whose `send_message_count` and `recv_message_count` increase.
 
-A convenience script is available at [`edge-node/health-check.sh`](../../edge-node/health-check.sh).
+[`edge-node/health-check.sh`](../../edge-node/health-check.sh) runs the same checks, and with `--manifest release-manifest.json` also checks the hApp file and the network seed against the release.
 
 ## Upgrading
 
-When a new version is released:
+A release whose title ends in `(new network)` does not join the previous network, so its nodes must be reinstalled.
 
-1. Enter the container and uninstall the old version:
+1. Uninstall the old app:
    ```bash
    docker exec -it requests-and-offers-edgenode su - nonroot
    list_happs  # copy the installed_app_id
    uninstall_happ "<installed_app_id>"
    ```
-
-2. Download the new `.happ` and copy it into the container (repeat Steps 2–4 with the updated version number and network seed from the release notes).
+2. Repeat Steps 2 and 3 with the new release.
 
 ## Troubleshooting
 
 **No peers in `dump-network-stats`:**
-- Check the container can reach the internet: `docker exec requests-and-offers-edgenode ping -c 1 dev-test-bootstrap2.holochain.org`
-- Check the DNA hash matches what Moss reports (Settings → Group Tools → R&O → Show Advanced Settings)
-- If the network seed has changed between versions, you'll need the new seed from the release notes
+
+- Check that the machine reaches the bootstrap server named in `ro_config.json`.
+- Compare the DNA hashes from `list_happs` with `release-manifest.json`.
+- Check that the network seed in `ro_config.json` is the release's `desktop.networkSeed`.
 
 **Container keeps restarting:**
-- Check logs: `docker logs requests-and-offers-edgenode --tail 50`
 
-**"Unsolicited Accept" errors in logs:**
-- These are normal kitsune2 gossip behaviour during peer sync — not a problem.
+- Check the logs: `docker logs requests-and-offers-edgenode --tail 50`

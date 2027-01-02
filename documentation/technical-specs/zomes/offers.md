@@ -331,18 +331,19 @@ Retrieves all offers created by a specific user.
 ### Get Listed Offers
 
 ```rust
-pub fn get_listed_offers(targets: Vec<ActionHash>) -> ExternResult<Vec<Record>>
+pub fn get_listed_offers(input: ListedInput) -> ExternResult<Page<Record>>
 ```
 
-Turns the link targets of a service type into the offers it lists. `get_offers_for_service_type` in the service types zome calls it with the targets of the type's links.
+One page of the offers a service type lists. `get_offers_for_service_type` in the service types zome calls it with what the type's links name.
 
 **Parameters:**
 
-- `targets`: The action hashes the service type's links point at. Every create and every edit links the type to the action it just wrote, so one offer can be reached through several targets, and through a type an edit replaced
+- `input.entries`: One entry per offer, newest first: the key of the oldest link naming it, its original action hash, and every revision the links point at
+- `input.page`: `limit`, `before` and `since`
 
 **Returns:**
 
-- `Vec<Record>`: One record per offer, its latest revision, and only while its status is active. A target counts only when it is its offer's latest revision; archived offers have no current target and are left out. The update links are read once per offer; the walk back to the chain root is repeated for each linked revision. An offer whose update links cannot be read is skipped and logged. A target whose root is not reachable yet counts as its own root, so a stale active revision can show until gossip brings the root
+- `Page<Record>`: Each offer's latest revision, only when one of the links points at that revision and its status is active. Archived offers are left out. A read examines at most 100 entries, and `next` is the last one examined. A offer whose update links cannot be read is skipped and logged. A target whose root is not reachable yet counts as its own root, so a stale active revision can show until gossip brings the root
 
 ### Get Organization Offers
 

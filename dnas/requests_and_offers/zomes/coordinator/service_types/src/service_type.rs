@@ -1,4 +1,5 @@
 use hdk::prelude::*;
+use paging::{index_entries, IndexEntry, ListedInput, Page, PageInput};
 use service_types_integrity::{EntryTypes, LinkTypes, ServiceType};
 use utils::{
   errors::{AdministrationError, CommonError, ServiceTypeError},
@@ -654,46 +655,54 @@ fn get_records_for_service_type(links: Vec<Link>) -> ExternResult<Vec<Record>> {
   Ok(records)
 }
 
-/// The action hashes a service type's links point at.
-fn link_targets(links: Vec<Link>) -> Vec<ActionHash> {
-  links
-    .into_iter()
-    .filter_map(|link| link.target.into_action_hash())
-    .collect()
+#[derive(Serialize, Deserialize, Debug)]
+pub struct ServiceTypePageInput {
+  pub service_type_hash: ActionHash,
+  #[serde(default)]
+  pub page: PageInput,
 }
 
-/// The active requests that name a service type, each as its latest revision (#633).
-///
-/// The requests zome owns the revision chain and the status, so it decides which link targets
-/// are listed (`get_listed_requests`); this read only gathers them.
-#[hdk_extern]
-pub fn get_requests_for_service_type(service_type_hash: ActionHash) -> ExternResult<Vec<Record>> {
-  let link_type_filter = LinkTypes::ServiceTypeToRequest
+/// What a service type's links name, one entry per listing, newest first.
+fn listing_entries(
+  service_type_hash: ActionHash,
+  link_type: LinkTypes,
+) -> ExternResult<Vec<IndexEntry>> {
+  let link_type_filter = link_type
     .try_into_filter()
     .map_err(|e| CommonError::LinkError(e.to_string()))?;
   let links = get_links(
     LinkQuery::new(service_type_hash, link_type_filter),
     GetStrategy::Network,
   )?;
-
-  get_listed_requests(link_targets(links))
+  let dated_targets = links.into_iter().filter_map(|link| {
+    let target = link.target.into_action_hash()?;
+    Some((link.timestamp, link.create_link_hash, target))
+  });
+  Ok(index_entries(dated_targets, resolve_chain_root))
 }
 
-/// The active offers that name a service type, each as its latest revision (#633).
+/// A page of the active requests that name a service type, each as its latest revision (#633).
 ///
-/// The offers zome owns the revision chain and the status, so it decides which link targets
-/// are listed (`get_listed_offers`); this read only gathers them.
+/// The requests zome owns the revision chain and the status, so it decides which of the
+/// linked listings are shown (`get_listed_requests`); this read only gathers them.
 #[hdk_extern]
-pub fn get_offers_for_service_type(service_type_hash: ActionHash) -> ExternResult<Vec<Record>> {
-  let link_type_filter = LinkTypes::ServiceTypeToOffer
-    .try_into_filter()
-    .map_err(|e| CommonError::LinkError(e.to_string()))?;
-  let links = get_links(
-    LinkQuery::new(service_type_hash, link_type_filter),
-    GetStrategy::Network,
-  )?;
+pub fn get_requests_for_service_type(input: ServiceTypePageInput) -> ExternResult<Page<Record>> {
+  get_listed_requests(ListedInput {
+    entries: listing_entries(input.service_type_hash, LinkTypes::ServiceTypeToRequest)?,
+    page: input.page,
+  })
+}
 
-  get_listed_offers(link_targets(links))
+/// A page of the active offers that name a service type, each as its latest revision (#633).
+///
+/// The offers zome owns the revision chain and the status, so it decides which of the
+/// linked listings are shown (`get_listed_offers`); this read only gathers them.
+#[hdk_extern]
+pub fn get_offers_for_service_type(input: ServiceTypePageInput) -> ExternResult<Page<Record>> {
+  get_listed_offers(ListedInput {
+    entries: listing_entries(input.service_type_hash, LinkTypes::ServiceTypeToOffer)?,
+    page: input.page,
+  })
 }
 
 /// Get users linked to a service type

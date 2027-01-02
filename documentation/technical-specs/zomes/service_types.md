@@ -242,13 +242,15 @@ Input/Output structs (e.g., `SuggestServiceTypeInput`) are defined in Rust for c
   - **Access Control**: Public.
   - **Returns**: A vector of Offer `Record`s.
 
-- **`get_requests_for_service_type(service_type_hash: ActionHash) -> ExternResult<Vec<Record>>`**
-- **`get_offers_for_service_type(service_type_hash: ActionHash) -> ExternResult<Vec<Record>>`**
+- **`get_requests_for_service_type(input: ServiceTypePageInput) -> ExternResult<Page<Record>>`**
+- **`get_offers_for_service_type(input: ServiceTypePageInput) -> ExternResult<Page<Record>>`**
   - **Description**: The active listings that name a service type, each once, as its latest revision.
-  - **Implementation**: Reads the service type's `ServiceTypeToRequest` or `ServiceTypeToOffer` links and hands their targets to `get_listed_requests` or `get_listed_offers`, which keep a target only when it is its listing's latest revision and that revision is active. An edit links its new revision and leaves the older links in place, so this is what keeps one entry per listing and drops a type an edit replaced. Archived listings are left out.
-  - **Paging**: Not paged yet; the page input waits on the pagination note (#626) and the search model (#632).
+  - **Implementation**: Reads the service type's `ServiceTypeToRequest` or `ServiceTypeToOffer` links groups their targets by listing and hands them to `get_listed_requests` or `get_listed_offers`, which show a listing only when one of those targets is its latest revision and that revision is active. An edit links its new revision and leaves the older links in place, so this is what keeps one entry per listing and drops a type an edit replaced. Archived listings are left out.
+  - **Input**: `{ service_type_hash, page: { limit, before, since } }`. `limit` is clamped to 1..=100 and defaults to 20; `before` is the `next` of the previous page; `since` keeps listings first linked at or after that time.
+  - **Paging**: Newest first, by the oldest link that names each listing under this type, so an edit does not move it. One read examines at most 100 listings, so a page can be short or empty and still have a `next`; only `next: null` is the end. There is no offset and no total.
+  - **Cost**: Each page reads every link of the type and walks each linked revision back to its original record.
   - **Access Control**: Public.
-  - **Returns**: A vector of Request or Offer `Record`s.
+  - **Returns**: `{ items: [{ key, original_action_hash, item }], next }`.
 
 **REMOVED FUNCTIONS :**
 

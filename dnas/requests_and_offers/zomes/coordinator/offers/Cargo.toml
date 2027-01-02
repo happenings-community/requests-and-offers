@@ -8,6 +8,7 @@ crate-type = ["cdylib", "rlib"]
 name = "offers"
 
 [dependencies]
+paging = { path = "../../../paging" }
 utils = { workspace = true }
 hdk = { workspace = true }
 serde = { workspace = true }

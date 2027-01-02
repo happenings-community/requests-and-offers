@@ -1,4 +1,5 @@
 use hdk::prelude::*;
+use paging::{read_page, IndexEntry, ListedInput, Page};
 use requests_integrity::*;
 use utils::{
   chain_hashes, delete_chain,
@@ -723,50 +724,52 @@ pub fn get_my_listings(user_hash: ActionHash) -> ExternResult<Vec<Record>> {
   get_user_requests(user_hash)
 }
 
-/// The requests a service type lists, given the targets of its links: each listing once, as
-/// its latest revision, and only while it is active (#633).
+/// One page of the requests a service type lists, given what its links name: each listing
+/// once, as its latest revision, and only while it is active (#633).
 ///
 /// Every create and every edit links the service type to the action it just wrote, and an
 /// edit leaves the links of the revisions before it in place, so one listing is reached
 /// through several targets, and through a type it no longer names if an edit changed it.
-/// A target counts only when it is its listing's latest revision: that keeps one entry per
-/// listing and drops the stale type. An archive writes a revision with no service type link,
-/// so an archived listing has no current target; the status check says so explicitly.
+/// A listing is listed only when one of those targets is its latest revision, which drops the
+/// stale type. An archive writes a revision with no service type link, so an archived listing
+/// has no current target; the status check says so explicitly.
 /// A listing whose update links cannot be read is skipped and logged. A target whose root is
 /// not reachable yet counts as its own root, so a stale active revision can show until gossip
 /// brings the root.
 #[hdk_extern]
-pub fn get_listed_requests(targets: Vec<ActionHash>) -> ExternResult<Vec<Record>> {
-  let mut seen = std::collections::HashSet::new();
-  let mut latest_by_root: std::collections::HashMap<ActionHash, Option<ActionHash>> =
-    std::collections::HashMap::new();
-  let get_input: Vec<GetInput> = targets
-    .into_iter()
-    .filter(|target| seen.insert(target.clone()))
-    .filter(|target| {
-      // The update links are read once per listing; the walk back to the root is repeated for
-      // each linked revision. `None` records update links that could not be read.
-      let root = resolve_chain_root(target.clone());
-      latest_by_root
-        .entry(root.clone())
-        .or_insert_with(|| {
-          latest_request_action_hash(root)
-            .inspect_err(|err| warn!("Skipping request {target} under a service type: {err:?}"))
-            .ok()
-        })
-        .as_ref()
-        .is_some_and(|latest| latest == target)
+pub fn get_listed_requests(input: ListedInput) -> ExternResult<Page<Record>> {
+  read_page(input.entries, &input.page, current_active_requests)
+}
+
+/// The record to list for each entry, in order, or `None`; one batched `get` for them all.
+fn current_active_requests(entries: &[IndexEntry]) -> ExternResult<Vec<Option<Record>>> {
+  let latest: Vec<Option<ActionHash>> = entries
+    .iter()
+    .map(|entry| {
+      let original = entry.original_action_hash.clone();
+      latest_request_action_hash(original.clone())
+        .inspect_err(|err| warn!("Skipping request {original} under a service type: {err:?}"))
+        .ok()
+        .filter(|latest| entry.linked.contains(latest))
     })
-    .map(|target| GetInput::new(target.into(), GetOptions::default()))
     .collect();
-  let records = HDK
-    .with(|hdk| hdk.borrow().get(get_input))?
-    .into_iter()
+  let get_input = latest
+    .iter()
     .flatten()
-    .filter(|record| {
-      let request: Result<Request, _> = record.clone().try_into();
-      matches!(request, Ok(request) if request.status == ListingStatus::Active)
-    })
+    .map(|hash| GetInput::new(hash.clone().into(), GetOptions::default()))
     .collect();
-  Ok(records)
+  let mut records = HDK.with(|hdk| hdk.borrow().get(get_input))?.into_iter();
+  Ok(
+    latest
+      .into_iter()
+      .map(|hash| {
+        hash
+          .and_then(|_| records.next().flatten())
+          .filter(|record| {
+            let request: Result<Request, _> = record.clone().try_into();
+            matches!(request, Ok(request) if request.status == ListingStatus::Active)
+          })
+      })
+      .collect(),
+  )
 }

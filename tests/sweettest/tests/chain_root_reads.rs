@@ -111,8 +111,7 @@ async fn assert_offer_gone(
         .call(&bob.zome("offers"), "get_active_offers", ())
         .await;
     assert!(active.is_empty(), "not in the active list");
-    let for_type: Vec<Record> = conductors[1]
-        .call(&bob.zome("service_types"), "get_offers_for_service_type", st_hash.clone())
+    let for_type: Vec<Record> = listed_under(&conductors[1], &bob, "get_offers_for_service_type", st_hash.clone())
         .await;
     assert!(for_type.is_empty(), "not under its service type");
     // Both read the author's own links, so they are asked as the author.
@@ -233,8 +232,7 @@ async fn assert_request_gone(
         .call(&bob.zome("requests"), "get_active_requests", ())
         .await;
     assert!(active.is_empty(), "not in the active list");
-    let for_type: Vec<Record> = conductors[1]
-        .call(&bob.zome("service_types"), "get_requests_for_service_type", st_hash.clone())
+    let for_type: Vec<Record> = listed_under(&conductors[1], &bob, "get_requests_for_service_type", st_hash.clone())
         .await;
     assert!(for_type.is_empty(), "not under its service type");
     // Both read the author's own links, so they are asked as the author.
@@ -651,8 +649,7 @@ async fn a_service_type_list_skips_a_link_whose_listing_reads_nothing() {
         .await;
     await_consistency_s(15, [&alice, &bob]).await.unwrap();
 
-    let for_type: Vec<Record> = conductors[1]
-        .call(&bob.zome("service_types"), "get_offers_for_service_type", st_hash)
+    let for_type: Vec<Record> = listed_under(&conductors[1], &bob, "get_offers_for_service_type", st_hash)
         .await;
     assert_eq!(
         for_type.iter().map(hash_of).collect::<Vec<_>>(),
@@ -703,14 +700,12 @@ async fn a_listing_edited_after_linking_is_listed_once_as_its_latest_revision() 
         edit_offer(&conductors[0], &alice, &first_offer, &first_offer, "Second edit", &st_hash).await;
     await_consistency_s(15, [&alice, &bob]).await.unwrap();
 
-    let requests: Vec<Record> = conductors[1]
-        .call(&bob.zome("service_types"), "get_requests_for_service_type", st_hash.clone())
+    let requests: Vec<Record> = listed_under(&conductors[1], &bob, "get_requests_for_service_type", st_hash.clone())
         .await;
     assert_eq!(requests.iter().map(hash_of).collect::<Vec<_>>(), vec![hash_of(&second_request)]);
     assert_eq!(titles_of_requests(&requests), vec!["Second edit"], "the request, once, as its latest revision");
 
-    let offers: Vec<Record> = conductors[1]
-        .call(&bob.zome("service_types"), "get_offers_for_service_type", st_hash)
+    let offers: Vec<Record> = listed_under(&conductors[1], &bob, "get_offers_for_service_type", st_hash)
         .await;
     assert_eq!(offers.iter().map(hash_of).collect::<Vec<_>>(), vec![hash_of(&second_offer)]);
     assert_eq!(titles_of_offers(&offers), vec!["Second edit"], "the offer, once, as its latest revision");
@@ -749,16 +744,14 @@ async fn an_archived_listing_is_not_listed_under_its_service_type() {
         .await;
     await_consistency_s(15, [&alice, &bob]).await.unwrap();
 
-    let requests: Vec<Record> = conductors[1]
-        .call(&bob.zome("service_types"), "get_requests_for_service_type", st_hash.clone())
+    let requests: Vec<Record> = listed_under(&conductors[1], &bob, "get_requests_for_service_type", st_hash.clone())
         .await;
     assert_eq!(
         requests.iter().map(hash_of).collect::<Vec<_>>(),
         vec![hash_of(&kept_request)],
         "the active request only"
     );
-    let offers: Vec<Record> = conductors[1]
-        .call(&bob.zome("service_types"), "get_offers_for_service_type", st_hash)
+    let offers: Vec<Record> = listed_under(&conductors[1], &bob, "get_offers_for_service_type", st_hash)
         .await;
     assert_eq!(
         offers.iter().map(hash_of).collect::<Vec<_>>(),
@@ -790,21 +783,17 @@ async fn a_listing_whose_edit_changed_its_service_type_leaves_the_old_one() {
         edit_offer(&conductors[0], &alice, &hash_of(&offer), &hash_of(&offer), "Moved", &new_type).await;
     await_consistency_s(15, [&alice, &bob]).await.unwrap();
 
-    let under_old: Vec<Record> = conductors[1]
-        .call(&bob.zome("service_types"), "get_requests_for_service_type", old_type.clone())
+    let under_old: Vec<Record> = listed_under(&conductors[1], &bob, "get_requests_for_service_type", old_type.clone())
         .await;
     assert!(under_old.is_empty(), "the request left its old type");
-    let under_new: Vec<Record> = conductors[1]
-        .call(&bob.zome("service_types"), "get_requests_for_service_type", new_type.clone())
+    let under_new: Vec<Record> = listed_under(&conductors[1], &bob, "get_requests_for_service_type", new_type.clone())
         .await;
     assert_eq!(under_new.iter().map(hash_of).collect::<Vec<_>>(), vec![hash_of(&edited_request)]);
 
-    let under_old: Vec<Record> = conductors[1]
-        .call(&bob.zome("service_types"), "get_offers_for_service_type", old_type)
+    let under_old: Vec<Record> = listed_under(&conductors[1], &bob, "get_offers_for_service_type", old_type)
         .await;
     assert!(under_old.is_empty(), "the offer left its old type");
-    let under_new: Vec<Record> = conductors[1]
-        .call(&bob.zome("service_types"), "get_offers_for_service_type", new_type)
+    let under_new: Vec<Record> = listed_under(&conductors[1], &bob, "get_offers_for_service_type", new_type)
         .await;
     assert_eq!(under_new.iter().map(hash_of).collect::<Vec<_>>(), vec![hash_of(&edited_offer)]);
 }

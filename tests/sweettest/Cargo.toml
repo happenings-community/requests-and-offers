@@ -127,3 +127,7 @@ path = "tests/record_op_premise.rs"
 [[test]]
 name = "grants"
 path = "tests/grants.rs"
+
+[[test]]
+name = "service_type_pages"
+path = "tests/service_type_pages.rs"

@@ -1,7 +1,5 @@
 # Detailed Feature Specifications
 
-> **Out of date:** The tag-based discovery sections (4.1 to 4.4) and the messaging status (7.1) do not match what `dev` ships. Tracked in [#480](https://github.com/happenings-community/requests-and-offers/issues/480).
-
 ## 1. User Management
 
 ### 1.1 User Profile
@@ -282,7 +280,7 @@ pub enum Timeframe {
 pub type TimeZone = String;
 ```
 
-_Note: Service Types integration is handled through separate linking mechanisms rather than direct embedding in the Request structure. The Service Types system provides tag-based discovery and categorization._
+_Note: Service Types integration is handled through separate linking mechanisms rather than direct embedding in the Request structure. A service type is Technical or Non-Technical._
 
 #### Request Features
 
@@ -306,7 +304,7 @@ _Note: Service Types integration is handled through separate linking mechanisms 
 - **`status`**: (ListingStatus enum) Active, Archived, or Deleted (soft delete); defaults to Active
 
 **Service Types Integration:**
-Service types are linked to requests through separate linking mechanisms rather than direct embedding, enabling flexible categorization and tag-based discovery.
+Service types are linked to requests through separate linking mechanisms rather than direct embedding, enabling flexible categorization.
 
 #### Request Links
 
@@ -341,7 +339,7 @@ pub struct Offer {
 }
 ```
 
-_Note: Service Types integration is handled through separate linking mechanisms rather than direct embedding in the Offer structure. The Service Types system provides tag-based discovery and categorization. Offers use the same supporting enums and types as Requests (see above)._
+_Note: Service Types integration is handled through separate linking mechanisms rather than direct embedding in the Offer structure. A service type is Technical or Non-Technical. Offers use the same supporting enums and types as Requests (see above)._
 
 #### Offer Features
 
@@ -361,7 +359,7 @@ _Note: Service Types integration is handled through separate linking mechanisms 
 - **`status`**: (ListingStatus enum) Active, Archived, or Deleted (soft delete); defaults to Active
 
 **Service Types Integration:**
-Service types are linked to offers through separate linking mechanisms rather than direct embedding, enabling flexible categorization and tag-based discovery.
+Service types are linked to offers through separate linking mechanisms rather than direct embedding, enabling flexible categorization.
 
 #### Offer Links
 
@@ -379,15 +377,8 @@ Service types are linked to offers through separate linking mechanisms rather th
 #### Matching Process
 
 - Manual matching in initial implementation
-- Service Type-based discovery and matching:
-  - Direct service type alignment between requests and offers
-  - Tag-based discovery for related content
-  - Cross-entity navigation through shared service types
-- Future algorithmic matching based on:
-  - Service type compatibility scoring
-  - Tag similarity analysis
-  - Availability/urgency compatibility
-  - User/organization preferences
+- Service Type-based discovery: a service type's page lists the active requests and offers that name it (today only a listing's first service type is matched)
+- Algorithmic matching (service type compatibility, availability and urgency, user and organization preferences) is not built: see [Matching System](post-mvp/matching-system.md)
 
 #### Proposal Formation
 
@@ -458,162 +449,57 @@ interface FeedbackEntry {
 
 ![Types of Support Requested](../assets/images/types-of-support-requested.png)
 
-## 4. Service Types and Tag-Based Discovery
+## 4. Service Types and Discovery
 
 ### 4.1 Service Types System
 
-Service Types are implemented as Resource Specifications in hREA, providing a comprehensive moderation workflow and tag-based discovery system for categorizing and organizing services, skills, and resources across the platform.
-
-#### Core Features
-
-- **User Suggestions**: Any authenticated user can suggest new service types via `suggest_service_type()`
-- **Admin Moderation**: Complete workflow with pending, approved, and rejected states managed through dedicated admin functions
-- **Tag-Based Discovery**: Comprehensive tagging system with path anchor indexing for efficient search and cross-entity discovery
-- **Cross-Entity Integration**: Full integration with requests, offers, and discovery workflows through cross-zome linking
-- **Quality Assurance**: Only approved service types can be used in new requests and offers, enforced at the zome level
+Service types categorize the services, skills and resources that requests and offers name.
+Each one is either **Technical** or **Non-Technical**, and they are mirrored into hREA as Resource Specifications.
+There are no tags.
 
 #### Service Type Structure (Current Implementation)
 
 ```rust
 pub struct ServiceType {
-    pub name: String,        // E.g., "Web Development", "Graphic Design", "Childcare"
-    pub description: String, // Detailed explanation of the service type (max 500 chars)
-    pub technical: bool,     // true for technical services, false for non-technical
+    pub name: String,
+    pub description: String,
+    pub technical: bool, // true for technical services, false for non-technical
+    pub grant: Option<ActionHash>, // the role grant the write rests on
 }
 ```
 
 #### Validation Rules
 
-- **`name`**: Required, non-empty, maximum 100 characters
-- **`description`**: Required, non-empty, maximum 500 characters (supports markdown)
-- **`technical`**: Required boolean, technical or non-technical service
+- The integrity zome refuses an empty `name` or `description`.
+- The interface asks for a name of 2 to 100 characters and a description of 10 to 500; the network does not enforce these lengths.
 
-#### Status Management Workflow
+#### Status Workflow
 
-Service Types follow a three-state validation workflow managed through path anchors:
+A service type is `pending`, `approved` or `rejected`.
 
-- **`Pending`** (`service_types.status.pending`): User-suggested service types awaiting admin review
-- **`Approved`** (`service_types.status.approved`): Admin-approved service types available for use in requests/offers
-- **`Rejected`** (`service_types.status.rejected`): Admin-rejected service types with optional reasoning
+- An accepted user or an administrator suggests one (`suggest_service_type`), which starts as pending.
+- An administrator creates one directly as approved (`create_service_type`), and approves, rejects, updates or deletes.
+- A request or an offer can only be linked to an approved service type; the coordinator zome checks this.
 
-#### Admin Functions
+The functions are listed in the [service types zome specification](../technical-specs/zomes/service_types.md).
 
-- **`create_service_type()`**: Direct creation and immediate approval by administrators
-- **`approve_service_type()`**: Approve pending service types, creates tag anchor links
-- **`reject_service_type()`**: Reject service types, triggers cross-zome cleanup
-- **`update_service_type()`**: Update existing service types with tag link management
-- **`delete_service_type()`**: Delete service types with comprehensive cleanup
+### 4.2 Discovery
 
-### 4.2 Tag-Based Discovery System
+- Service types are searched by name and description, and filtered by Technical or Non-Technical, both on the listing page and in the selector used in forms.
+- A service type's page lists the active requests and offers that name it.
 
-#### Path Anchor Architecture
+### 4.3 Pages
 
-- **Tag Anchors**: Dynamic paths (`service_types.tags.{url_encoded_tag_string}`) linking approved service types to specific tags
-- **All Tags Anchor**: Static path (`service_types.all_tags`) maintaining unique tag registry
-- **Cross-Zome Integration**: Tag-based discovery extends to requests and offers through linking mechanisms
+- `/service-types`: the approved service types, with search and the Technical and Non-Technical filter
+- `/service-types/[id]`: one service type, with its related requests and offers
+- `/service-types/suggest`: suggestion form
+- `/admin/service-types`: administration, with `moderate`, `create`, `[id]` and `[id]/edit` beneath it
 
-#### Discovery Functions
+`/tags/[tag]` remains only to redirect old links to `/service-types`.
 
-- ~~`get_service_types_by_tag()`~~: removed with the tag system (see `documentation/technical-specs/zomes/service_types.md`)
-- ~~`get_service_types_by_tags()`~~: removed with the tag system
-- ~~`get_all_unique_tags()`~~: no zome has it; the tag system was removed
-- ~~`search_tags_by_prefix()`~~: no zome has it; the tag system was removed
+### 4.4 Integration with Requests and Offers
 
-#### Tag Management Features
-
-- **Dynamic Tag Creation**: Tags are created when service types are approved, automatically indexed
-- **Automatic Cleanup**: Tag links removed when service types are rejected or deleted
-- **Orphan Detection**: Automatic removal of tags no longer associated with any approved service types
-- ~~**Cross-Entity Discovery**: Find requests and offers through service type tag relationships~~: removed with the tag system
-- **Tag Statistics**: Usage analytics and popularity metrics for tag cloud weighting
-
-### 4.3 User Workflow
-
-#### For General Users
-
-1. **Suggest Service Types**: Submit suggestions with name, description, and tags
-2. **Browse Approved Types**: View and search approved service types
-3. **Tag-Based Discovery**: Explore content through tag navigation
-4. **Use in Requests/Offers**: Select approved service types when creating content
-
-#### For Administrators
-
-1. **Review Suggestions**: Access dedicated moderation interface for pending items
-2. **Approve/Reject**: Make decisions with optional reasoning
-3. **Direct Creation**: Create and immediately approve service types
-4. **Bulk Operations**: Manage multiple service types efficiently
-5. **Analytics Dashboard**: View usage statistics and system health metrics
-
-### 4.4 UI Components and Pages
-
-#### Public Interface Pages
-
-- **Service Types Listing** (`/service-types`): Browse and search approved service types with tag-based filtering
-- **Service Type Details** (`/service-types/[id]`): Individual service type information with related requests/offers
-- **Suggestion Form** (`/service-types/suggest`): User-facing suggestion interface with validation
-- **Tag Discovery** (`/tags/[tag]`): Tag-based content discovery showing related requests, offers, and service types
-
-#### Admin Interface Pages
-
-- **Admin Dashboard** (`/admin/service-types`): Complete management interface with statistics and bulk operations
-- **Moderation Queue** (`/admin/service-types/moderate`): Dedicated pending suggestions review interface
-- **Direct Creation** (`/admin/service-types/create`): Admin service type creation with immediate approval
-- **Detail Management** (`/admin/service-types/[id]`): Individual item management with moderation actions
-
-#### Core UI Components
-
-- **`ServiceTypeCard.svelte`**: Display component with status indicators, tags, and navigation actions
-- **`ServiceTypeSelector.svelte`**: Multi-select component for forms with search and filtering capabilities
-- **`ServiceTypeSuggestionForm.svelte`**: Complete form for user suggestions with validation (500 char limits)
-- **`ServiceTypeList.svelte`**: Filterable lists with status-based organization
-
-#### Tag-Based Discovery Components
-
-- **`TagAutocomplete.svelte`**: Real-time tag suggestion with debounced search and prefix matching
-- **`TagCloud.svelte`**: Visual tag cloud weighted by popularity statistics
-- **`TagDetailsView.svelte`**: Comprehensive view showing all content associated with a specific tag
-- **`TagNavigationBar.svelte`**: Navigation component for tag-based browsing with breadcrumbs
-
-#### Admin Interface Components
-
-- **`ServiceTypeAdminDashboard.svelte`**: Complete dashboard for moderators with statistics and bulk operations
-- **`ServiceTypeModerationCard.svelte`**: Specialized card for admin review workflow with approve/reject actions
-
-### 4.5 Integration with Requests and Offers
-
-#### Request Integration
-
-- **Service Selection**: Choose from approved service types when creating requests
-- **Tag Discovery**: Find related requests through service type tags
-- **Requirement Specification**: Link requests to specific service type requirements
-
-#### Offer Integration
-
-- **Capability Declaration**: Specify offered services using approved service types
-- **Skill Matching**: Match offers to requests based on service type alignment
-- **Tag-Based Promotion**: Discover offers through service type tag navigation
-
-### 4.6 Technical Implementation
-
-#### Backend (Holochain Zomes)
-
-- **service_types_integrity**: Entry definitions, validation rules, and link types
-- **service_types_coordinator**: Business logic, moderation workflow, and external functions
-- **Cross-Zome Integration**: Validation and cleanup coordination with requests/offers zomes
-
-#### Frontend (SvelteKit + Effect TS)
-
-- **Service Layer**: Effect TS-based service with dependency injection
-- **Store Management**: Reactive Svelte stores with caching and event bus integration
-- **Component Library**: Comprehensive UI components for all user interactions
-- **Type Safety**: Complete TypeScript integration with Effect TS error handling
-
-#### Performance Optimizations
-
-- **Path Anchor Indexing**: Efficient tag-based queries and discovery
-- **Caching Strategy**: Service and store-level caching with intelligent invalidation
-- **Lazy Loading**: On-demand loading of large datasets with pagination support
-- **Event-Driven Updates**: Real-time state synchronization across components
+Requests and offers name approved service types, chosen in their forms.
 
 ### 4.5 Reporting Features
 
@@ -636,41 +522,19 @@ Service Types follow a three-state validation workflow managed through path anch
 
 ### 5.1 Search Capabilities
 
-Each major section includes search functionality:
+Each list page searches what it has already loaded, by a keyword typed in a search field.
 
-#### User Search
+| List | Searched | Other filters |
+|---|---|---|
+| Requests and Offers | title and description | All, My or Organization; active or archived |
+| Organizations | name, description, legal name, email, location | none |
+| Users | name and nickname | user type (creator or advocate) |
+| Service Types | name and description | Technical or Non-Technical |
 
-- Name
-- Service types (through associated requests/offers)
-- Tags (from service type associations)
-- Location
-- Organizations
-- Projects
+Requests and offers cannot be filtered by service type from their list pages: that view is the service type's own page.
+Projects are not built, so there is no project search.
 
-#### Project Search
-
-- Name
-- Organization
-- Status
-- Service types (through associated requests/offers)
-- Tags (from service type associations)
-
-#### Organization Search
-
-- Name
-- Members
-- Projects
-- Service types (through associated requests/offers)
-- Tags (from service type associations)
-
-#### Request/Offer Search
-
-- Service types (approved only)
-- Tags (from associated service types)
-- Status
-- Associated project/organization
-- Tag-based discovery and navigation
-- Cross-entity search through service type relationships
+---
 
 ## 6. Network Administration
 
@@ -744,23 +608,29 @@ The progenitor's pubkey is now cryptographically bound to the network. No one el
 - Project/Organization management
 - Service Types Moderation Interface: Dedicated tools for reviewing pending suggestions, bulk operations, and analytics
 - Request/Offer moderation
-- Tag-Based Discovery Tools: Administrative insights into tag usage, statistics, and content organization
 - Search and reporting tools
 
 ## 7. Communication and Negotiation
 
 ### 7.1 Messaging System
 
-**POST-MVP FEATURE**: The messaging system described below has been moved to post-MVP development. This functionality will be implemented after the simplified MVP has been validated with users.
+**Status: delivered in part.**
+This section is where the status of messaging is stated.
 
-- **User-to-User Messaging**: Allows users to communicate directly with one another, facilitating negotiations and discussions related to requests and offers.
-- **Administrative Communication**: Provides a channel for users to send messages to network administrators through an inbox within the administration panel.
-- **Features**:
-  - Direct messaging between users
-  - Negotiation support for requests/offers
-  - Administrative communication channel
-  - Message history tracking
-  - Agreement finalization support
+Built (alpha 2, [#91](https://github.com/happenings-community/requests-and-offers/issues/91)):
+
+- One-to-one conversations between members, in an encrypted inbox: content is encrypted to each recipient, while who wrote to whom, and when, is public
+- Listings, interests and proposals as cards in a conversation
+- Read receipts, archiving and blocking (a block holds on the member's device only)
+- Only accepted members send, and only an administrator may write to a member who is not accepted
+
+Not built:
+
+- Messages to and from administrators as a role: the `messaging` zome has them, the interface does not
+- File attachments and typing indicators
+- The global notification system ([#51](https://github.com/happenings-community/requests-and-offers/issues/51))
+
+The design is in [Chat System](post-mvp/messaging-system.md) and the zome in [`messaging.md`](../technical-specs/zomes/messaging.md).
 
 ### 7.2 Notification System
 

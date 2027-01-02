@@ -74,8 +74,8 @@ A user who offers help or services to others in the community.
    - I want to search requests and offers by keywords
    - So that I can quickly find relevant listings
 
-2. **Filter by Tags**
-   - I want to filter listings by tags/categories
+2. **Filter by Category**
+   - I want to browse service types by Technical or Non-Technical, and see the requests and offers that name one
    - So that I can narrow down to my areas of interest
 
 3. **View Contact Information**

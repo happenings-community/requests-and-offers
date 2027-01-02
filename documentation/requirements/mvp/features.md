@@ -1,7 +1,5 @@
 # MVP Features
 
-> **Out of date:** Search by keyword and filter by tags are not delivered: tags were replaced by Technical and Non-Technical service types. Tracked in [#480](https://github.com/happenings-community/requests-and-offers/issues/480).
-
 This document outlines the features included in the MVP version of the Requests and Offers application.
 
 ## Core Features (Delivered)
@@ -24,8 +22,8 @@ This document outlines the features included in the MVP version of the Requests 
 
 - Browse all active requests
 - Browse all active offers
-- Search listings by keyword
-- Filter listings by tags
+- Search listings by keyword in their title and description
+- Filter listings by all, my own or my organization's
 
 ### 4. Contact Information Display
 
@@ -47,27 +45,34 @@ This document outlines the features included in the MVP version of the Requests 
 
 Milestone: **MVP: hREA Completion & Real-time Signals**
 
-- Complete hREA entity mapping end-to-end (#1)
-- Real-time signal integration throughout the application (#12)
+Delivered:
+
+- hREA entity mapping (#1)
 - Action hash type safety improvements (#25)
+
+Not delivered:
+
+- Real-time signal integration throughout the application (#12): between members, only messaging sends signals
 
 ### 7. Chat System
 
 Milestone: **MVP: Chat System**
 
-- 1-to-1 conversations initiated from request/offer listings (#91)
-- Real-time messaging via Holochain signals
-- Global notification system (#51)
-- "Propose a Deal" action within conversation threads
-- System messages for proposal lifecycle events
+Its status is stated in [features 7.1](../features.md#71-messaging-system).
 
 ### 8. Exchange Process & Reputation
 
 Milestone: **MVP: Exchange Process & Reputation**
 
-- hREA Agreement/Commitment/EconomicEvent lifecycle (#90)
-- Conversation-embedded proposals and negotiation
-- Review and reputation system (star ratings, on-time/as-agreed flags)
+Delivered in part (#90 is still open):
+
+- Interest on a listing, then an agreement, counter-proposals, completion, review and cancellation, mirrored into hREA as agreements, commitments and economic events
+- Proposals as cards in conversations
+- Reviews with a star rating and on-time and as-agreed flags
+
+Not delivered:
+
+- Aggregated reputation
 - Administrator inbox and task management (#52)
 - Administrator audit trail (#53)
 - Feedback-conditional fulfillment gate

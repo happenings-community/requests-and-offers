@@ -64,7 +64,7 @@ The primary objective is to create a simple, open-source Holochain application t
 
 - Exchange coordination system
 - Proposal and agreement workflows
-- In-app messaging
+- In-app messaging (since brought into the MVP: see [features 7.1](features.md#71-messaging-system))
 - Review and reputation systems
 - Advanced matching algorithms
 - Mutual Credit Currency components

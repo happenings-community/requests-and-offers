@@ -55,9 +55,11 @@ For a full explanation including configuration, API reference, and test patterns
 
 The project integrates the hREA (Holochain Resource-Event-Agent) framework for Valueflows-based economic coordination. For details see [hREA Integration](hrea-integration.md).
 
-## Frontend Refactoring Programme (proposed)
+## Frontend Refactoring Programme (in progress)
 
-A set of design documents proposing how the frontend should evolve, derived from a comparison with the Foldkit framework and grounded in a verified audit of the current code. Nothing in it is implemented.
+A set of design documents proposing how the frontend should evolve, derived from a comparison with the Foldkit framework and grounded in a verified audit of the current code.
+Parts of it are on `dev`: the ratchet test, the development event log, the task runner for some component reads, an empty coordination module, both store import cycles broken, and invariant 9 for zome calls.
+Most of it is still proposed; [the implementation plan](frontend-refactoring/08-implementation-plan.md) § Status on 2 January 2027 says which.
 
 The programme moves the frontend along three axes: **execution** (where Effects run and who can cancel them), **coordination** (where cross-domain reactions live), and **representation** (what a domain's state can legally be). It is designed to be valuable in pieces: the first two phases deliver five of its nine invariants in about 4.7 weeks, and a ninth, plain data across effect boundaries, already holds for zome calls.
 

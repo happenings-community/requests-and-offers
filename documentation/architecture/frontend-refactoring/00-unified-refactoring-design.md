@@ -5,14 +5,16 @@ The seven proposals are not seven refactors. They are one refactor with seven la
 ## Thesis
 
 The Requests and Offers frontend coordinates itself implicitly. Eleven stores reach into each other by import, react to each other through subscriptions registered inside store factories, run effects at 161 scattered `run*` call sites and 225 more `runEffect` calls in components, and describe every domain's state with the same three loosely-related fields.
-The counts are those of `f5c799ad` on 20 November 2026; [README](README.md) § Verified baseline gives the `git grep` behind each, and its re-measure at `fb7092e8` on 30 November reads 157 `run*` call sites and 222 `runEffect` calls. Each of those is defensible on its own. Together they mean that no single file answers the question "what happens when a user is accepted", and no type prevents a state that cannot exist.
+The counts are those of `f5c799ad` on 20 November 2026; [README](README.md) § Verified baseline gives the `git grep` behind each, and its re-measure at `fb7092e8` on 30 November reads 157 `run*` call sites and 222 `runEffect` calls.
+At `711f26fa`, on 2 January 2027, they are 147 and 222, and the store imports are 11 with no cycle.
+Each of those is defensible on its own. Together they mean that no single file answers the question "what happens when a user is accepted", and no type prevents a state that cannot exist.
 
 The refactor makes coordination explicit along three axes, and nothing else.
 
 | Axis | Question it answers | Today | After | Proposals |
 |---|---|---|---|---|
-| **Execution** | Where does an Effect run, and who can stop it? | 161 `run*` call sites, 23 in components, plus 225 `runEffect` calls in components, no cancellation | One task-runner, fibers owned by their component and interrupted on teardown | 1 (Phase 0 only; the runtime half stays deferred) |
-| **Coordination** | Where do cross-domain reactions live? | 18 in a store factory, 10 in components, 13 imports, two cycles | One routing table, one import direction, one entry door for local and remote change | 2, 3, 5, 7 |
+| **Execution** | Where does an Effect run, and who can stop it? | 147 `run*` call sites, 11 in components, plus 222 `runEffect` calls in components; cancellation only where `useEffectTask` is used | One task-runner, fibers owned by their component and interrupted on teardown | 1 (Phase 0 only; the runtime half stays deferred) |
+| **Coordination** | Where do cross-domain reactions live? | 19 in `hrea.store`, 9 in components, 11 imports, no cycle | One routing table, one import direction, one entry door for local and remote change | 2, 3, 5, 7 |
 | **Representation** | What can a domain's state legally be? | `loading: boolean` plus nullable error, three fields, eight combinations | One tagged union of six states, transitions in a pure function | 4a, 6 |
 
 Two pieces sit outside all three and are filed as speculative rather than scheduled. Proposal 4b proposes a state the network does not report. Proposal 1's second phase, a `ManagedRuntime` over a merged layer, is close enough to the `createAppRuntime()` that commit `e31c0324` deliberately removed from this repository in September 2025 that it needs a fresh reason before it is scheduled, and the research did not supply one.
@@ -71,7 +73,7 @@ An architecture expressed as checks is different in kind. The rule fires at the 
 Each invariant below is written so that a machine, not a memory, decides whether it holds. Each is enforceable by lint, grep, or a test. None requires judgment to evaluate.
 
 1. No file under `src/lib/stores/` imports another `*.store.svelte`.
-2. No `.svelte` file calls `runPromise`, `runSync`, or `runFork`, or calls `runEffect`, which is `E.runPromise` under another name (`ui/src/lib/utils/effect.ts:9`).
+2. No `.svelte` file calls `runPromise`, `runSync`, or `runFork`, or calls `runEffect`, which is `E.runPromise` under another name (`ui/src/lib/utils/effect.ts:8`).
 3. No file under `components/` or `routes/`, `.svelte` or `.ts`, imports `storeEvents`, except under `components/hrea/test-page/`.
 4. Every cross-domain reaction appears in `store-coordination.ts` and nowhere else.
 5. `state.ts` modules import nothing from `svelte`, `effect`, or any service.
@@ -85,7 +87,7 @@ Each invariant below is written so that a machine, not a memory, decides whether
 | # | Mechanism | Fails at |
 |---|---|---|
 | 1 | ESLint `no-restricted-imports`, scoped to `src/lib/stores/**`; until it holds, a ratchet test over store-to-store imports (11 since #675, 13 before #673) | write time, in the editor; the ratchet in `bun run test:unit` |
-| 2 | Ratchet test over `grep -rE "run(Promise\|Sync\|Fork)\|runEffect\(" ui/src --include=*.svelte`: 23 direct calls and 222 `runEffect` calls at `fb7092e8` (225 at `f5c799ad`, until #542 deleted three with their components), and the ceiling may only fall | `bun run test:unit`, in CI |
+| 2 | Ratchet test over `grep -rE "run(Promise\|Sync\|Fork)\|runEffect\(" ui/src --include=*.svelte`: 11 direct calls and 222 `runEffect` calls at `711f26fa` (23 and 225 at `f5c799ad`, until #548 to #550 converted twelve direct calls and #542 deleted three `runEffect` calls with their components), and the ceiling may only fall | `bun run test:unit`, in CI |
 | 3 | ESLint `no-restricted-imports`, scoped to `components/**` and `routes/**`, with a `hrea/test-page` override; until it holds, a ratchet test (6 importing files and 9 subscriptions since #670, 7 and 10 before) | write time; the ratchet in `bun run test:unit` |
 | 4 | Follows from 1 and 3; no separate check needed | CI, transitively |
 | 5 | ESLint `no-restricted-imports`, scoped to `**/state.ts` | write time |
@@ -94,7 +96,12 @@ Each invariant below is written so that a machine, not a memory, decides whether
 | 8 | A two-agent e2e assertion that a remote change reaches the UI through the bus | `bun test:e2e` |
 | 9 | For zome calls, which are the boundary every write crosses: `toZomePayload` (`ui/src/lib/utils/zome-payload.ts`) at the one place each raw-client call is made, unit tests that send a `$state` proxy and assert `structuredClone` succeeds on what the client receives, and a ratchet entry that every raw-client `callZome({ ... })` sends `null` or `toZomePayload(...)` (holds: 4 calls, 0 without). Storage and `postMessage` carry strings today and have no check yet | `bun run test:unit`, in CI |
 
-Five of the nine are lint or grep, which means they cost close to nothing to run, and they go into CI on the first day as ratchets. They are written to fail loudly and early rather than to be comprehensive: an invariant that needs interpretation is not an invariant.
+Invariants 2 and 7 were written before one rule settled in the review of #546 and recorded by #669: `useEffectTask` is for reads.
+Interrupting a task does not stop a zome call that was sent, it skips the store's follow-up, so a write stays with the store or an uninterruptible run (#654 shows it in flight).
+A write started from a component therefore still runs through `runPromise` or `runEffect` today, and how these two invariants count it is not decided ([08](08-implementation-plan.md) § Phase 0 gate).
+
+Five of the nine are lint or grep, which means they cost close to nothing to run.
+The ratchet counts invariants 1, 2, 3, 6 and 9 today; of those only 9 holds, and 4, 5, 7 and 8 have no machine check yet. They are written to fail loudly and early rather than to be comprehensive: an invariant that needs interpretation is not an invariant.
 
 ### The check job: a ratchet test, not a script
 
@@ -162,7 +169,7 @@ Until then every borrowing here is an idea, never a dependency.
 
 The case is not that the current code is bad. It works, and it shipped an alpha. The case is that the next two drops of committed work each add a domain, and every architectural cost gets paid again per domain rather than once.
 
-See [09-pipeline-alignment.md](09-pipeline-alignment.md) for the mapping from each proposal to the open issues and pull requests it serves. The short version: the messaging work needs live signals and per-conversation resource lifecycles, the stewarding drop adds a tenth domain that will read users and administration, the `@holochain/client` 0.22.0 release adds a signal variant, and three alpha-test bugs (#133, #134, #138) were these designs unbuilt: all three are now closed, but #134's bug class, a detail modal that writes after it unmounts, is still in the code (`UserDetailsModal.svelte:35` awaits `E.runPromise` at `fb7092e8`; the open #549 converts it).
+See [09-pipeline-alignment.md](09-pipeline-alignment.md) for the mapping from each proposal to the open issues and pull requests it serves. The short version: the messaging work needs live signals and per-conversation resource lifecycles, the stewarding drop adds a tenth domain that will read users and administration, the `@holochain/client` 0.22.0 release adds a signal variant, and three alpha-test bugs (#133, #134, #138) were these designs unbuilt: all three are now closed, and #134's bug class, a detail modal that writes after it unmounts, is closed in the detail modals since #549 (`UserDetailsModal.svelte` reads as a task), while 11 direct runs and 222 `runEffect` calls remain in components.
 
 ## Sequencing
 

@@ -3,38 +3,41 @@
 Sequencing, effort, gates and pull-request breakdown for the [unified refactoring design](00-unified-refactoring-design.md).
 
 Counts in this plan are those of `f5c799ad` (20 November 2026); [README](README.md) § Verified baseline gives the `git grep` behind each, and § Drift lists D1 to D21, the places an earlier revision disagreed with the code.
-They were re-measured on 30 November 2026 at `fb7092e8`, the head of `origin/dev`; where a count moved, this plan gives both values and the README's baseline table has a column for each commit.
+They were re-measured on 30 November 2026 at `fb7092e8` and on 2 January 2027 at `711f26fa`, each the head of `origin/dev`; the README's baseline table has a column for each commit.
 
-## Status on 30 November 2026
+## Status on 2 January 2027
 
-The programme is delivered as one stack of incremental refactoring pull requests, merged one at a time (Soushi, 20 November): each one improves the code as it stands and tends toward Phase 0, and only what is ready merges while the rest rides on.
+The programme is delivered as incremental refactoring pull requests, merged one at a time (Soushi, 20 November): each one improves the code as it stands, and only what is ready merges.
+Tracking issues on the beta 1 milestone: #627 (Phase 0), #628 (Phase 1), #629 (PR 3.2) and #630 (Foldkit spike), all open.
+#202 is the pull request that added these documents, merged on 7 September.
 
-**Landed on `dev`, all in the `v0.6.0-alpha.2` tag (23 November) except #622.**
+**Landed on `dev`.**
 
 | PR | What | Plan row |
 |---|---|---|
-| #538 | The re-baselined counts at `f5c799ad`, D1 to D21 | § Tracking |
-| #539 | The architecture ratchet, `ui/tests/unit/seam/invariants.test.ts` | PR 0.5, done |
-| #540 | The unused Effect and Svelte glue module deleted | alpha 2 clean-up, done |
-| #542 | 11 components nothing imports deleted; the `runEffect` ceiling falls from 225 to 222 | alpha 2 clean-up, done |
-| #543 | 4 composables and a guard nothing imports deleted | alpha 2 clean-up, done |
-| #622 | Invariant 9: zome payloads leave the page as plain data through `toZomePayload`, with its two ratchet entries (INV9) | [00](00-unified-refactoring-design.md) invariant 9, holds for zome calls |
+| #538 to #543 | Re-baselined counts, the architecture ratchet, dead-code deletions (in `v0.6.0-alpha.2`) | § Tracking, PR 0.5 |
+| #622 | Invariant 9: zome payloads leave the page as plain data through `toZomePayload` | [00](00-unified-refactoring-design.md) invariant 9 |
+| #545 to #550 | The Phase 0 stack, merged together on 16 December | PRs 0.1 to 0.3, and three slices of 0.4 |
+| #669 | Review follow-ups: `useEffectTask` documented as for reads only | PR 0.3 |
+| #671 | The coordination module, wired, with an empty routing table | PR 1.1 |
+| #672 | Vite 8 on SvelteKit 2 | U1 of #303 |
+| #673, #675 | Both store import cycles broken | PRs 1.6 and 1.7 |
 
-**Open, the rest of the stack, bottom up.**
-Each is open and marked ready for review, with CI green on its head; none is merged.
+**Open.** #705, PR 3.2, is ready for review and not merged.
 
-| PR | Plan row | Base | State |
-|---|---|---|---|
-| #545 | 0.1, the dev-only event log | `dev` | mergeable |
-| #546 | 0.3, `useEffectTask` | #545 | mergeable |
-| #547 | 0.2, status events through the log | #546 | mergeable |
-| #548 | 0.4, first slice: the two admin status-history pages; direct-run ceiling 23 to 19 | #547 | mergeable |
-| #549 | 0.4, second slice: detail modals and listing cards; 19 to 15 | #548 | mergeable; the `UserDetailsModal.svelte` conflict with `dev` was resolved when the stack merged `dev` on 8 December |
-| #550 | 0.4, third slice: the request form; 15 to 11 | #549 | mergeable |
+The Phase 0 stack and Phase 1's first slices are written on Effect 3 and landed before U2 and U3, so U3 migrates `useEffectTask` with the rest.
+The event log reads `import.meta.env.DEV` rather than `$app/environment`, so SvelteKit 3's rename does not reach it.
 
-The stack orders 0.3 before 0.2, and the three 0.4 slices convert only `run*` calls: after #550, 11 direct calls and all 222 `runEffect` calls remain for the rest of the sweep.
-These pull requests were opened on 20 November on Effect 3 and SvelteKit 2, before the platform upgrade; the event log reads `import.meta.env.DEV` rather than `$app/environment`, so SvelteKit 3's rename does not reach it.
-How they meet U2 and U3, merged before them or rebased after, is not decided in these docs.
+**The other beta 1 work competes for the same hours.**
+On 2 January the milestone holds 133 open issues and pull requests, among them:
+
+- pages and scale: #626 (the pagination design, draft) and #631 to #635, #637, #638, #640;
+- stewarding: #197 to #201, and the integrity stack under #687;
+- platform: #303 (U2), #228 (U3) and the draft #639 (Holochain 0.7.3);
+- messaging and signals: #494, #654, #649, #12 and #51.
+
+#636 is on the beta 2 milestone.
+The estimate below counts the programme alone.
 
 ## Calibration
 
@@ -82,7 +85,7 @@ Only one edge is hard: coordination must land before the import boundary, becaus
 ## Phase map
 
 Soushi decided on 20 November 2026 how the phases map onto the releases.
-The platform move comes first, and any slice that writes Effect code lands after it, so it is written once.
+The platform move was to come first, with any slice that writes Effect code landing after it, so it is written once; the Phase 0 stack landed before U2 and U3 instead (§ Status).
 Only the slices that run no code a member sees went in before the alpha 2 freeze: the re-baselined docs, the ratchet test and the deleted glue module; the event log waited, because it is runtime code.
 
 He confirmed the map on 30 November, planning beta 1.
@@ -98,7 +101,6 @@ After it, stabilisation runs through beta 2, beta 3 and later betas, possibly re
 | **After v0.6.0** | Phase 4 |
 
 #303 and #228 are never in flight together.
-The event log (PR 0.1) reads `import.meta.env.DEV`, which Vite replaces with a literal and SvelteKit 3 leaves alone, so its imports no longer tie it to U2 (an earlier draft imported `dev` from `$app/environment`, which Kit 3 renames `$app/env`); whether it merges before U2 or after is still the open question stated above, how these pull requests meet U2 and U3.
 `$lib` becomes `#lib` in SvelteKit 3 and rewrites every import line a later slice touches, which is the second reason the slices wait for U2.
 
 ## Phase 0. Instrumentation and safety net
@@ -107,33 +109,42 @@ The event log (PR 0.1) reads `import.meta.env.DEV`, which Vite replaces with a l
 
 This phase inverts the original note's ordering, which put the event log last and opportunistic. It goes first because it costs half a week, is guarded by `dev` so it cannot reach production, and instruments every phase after it. Debugging Phase 3 without it means reading console output for ordering bugs across two agents.
 
-| PR | Title | Est | Files | Status, 30 November |
+| PR | Title | Est | Files | Status, 2 January |
 |---|---|---|---|---|
-| 0.1 | `feat(ui): add dev-only store event log with JSON export` | 0.5wk | `stores/event-log.ts`, `stores/storeEvents.ts` | open, #545 |
-| 0.2 | `refactor(ui): replace emitStatusUpdate console logging with the event log` | 0.2wk | `stores/storeEvents.ts` + 2 call sites | open, #547 |
-| 0.3 | `feat(ui): add useEffectTask composable for cancellable component effects` | 0.5wk | `composables/ui/useEffectTask.svelte.ts` | open, #546 |
-| 0.4 | `refactor(ui): run component effects through useEffectTask` | 0.8wk, not re-cut | 73 `.svelte` files at `f5c799ad`: 23 `run*` calls in 14 files, and 225 `runEffect` calls in 66 files. At `fb7092e8`, 72 files: 23 `run*` calls in 14 files, and 222 `runEffect` calls in 65 files | in progress: #548, #549 (conflicts with `dev`), #550 open; they convert 12 of the 23 `run*` calls and none of the `runEffect` calls |
+| 0.1 | `feat(ui): add dev-only store event log with JSON export` | 0.5wk | `stores/event-log.ts`, `stores/storeEvents.ts` | **done**, #545 |
+| 0.2 | `refactor(ui): replace emitStatusUpdate console logging with the event log` | 0.2wk | `stores/storeEvents.ts` + 2 call sites | **done**, #547 |
+| 0.3 | `feat(ui): add useEffectTask composable for cancellable component effects` | 0.5wk | `composables/ui/useEffectTask.svelte.ts` | **done**, #546 and #669 |
+| 0.4 | `refactor(ui): run component effects through useEffectTask` | 0.8wk, not re-cut | 73 `.svelte` files at `f5c799ad`: 23 `run*` calls in 14 files, and 225 `runEffect` calls in 66 files. At `fb7092e8`, 72 files: 23 `run*` calls in 14 files, and 222 `runEffect` calls in 65 files | in progress: #548, #549 and #550 merged; they converted 12 of the 23 `run*` calls and none of the `runEffect` calls, leaving 11 and 222 in 68 files |
 | 0.5 | `test(ui): architecture ratchet, counts may only go down` | 0.1wk | `ui/tests/unit/seam/invariants.test.ts`; no CI workflow change | **done**, #539 |
 
 PR 0.5 is a ratchet test, not the bash script earlier revisions planned.
 CI's lint step is non-blocking by design, and the unit step blocks merges, so a unit test is the only check that can fail a pull request.
-The test counts invariants 1, 2, 3 and 6 against ceilings equal to today's counts, so it is green on the day it lands and red the moment a count moves: a rise names what to remove, and a fall names the ceiling to lower, so slack left by a conversion cannot be spent on a violation elsewhere.
-Invariant 2 counts `runEffect` as well as `runPromise`, `runSync` and `runFork`, because `runEffect` (`ui/src/lib/utils/effect.ts:9` at `fb7092e8`) is `E.runPromise` under another name.
+The test counts invariants 1, 2, 3 and 6, and 9 since #622, against ceilings equal to the counts of the day, so it is green on the day it lands and red the moment a count moves: a rise names what to remove, and a fall names the ceiling to lower, so slack left by a conversion cannot be spent on a violation elsewhere.
+Invariant 2 counts `runEffect` as well as `runPromise`, `runSync` and `runFork`, because `runEffect` (`ui/src/lib/utils/effect.ts:8`) is `E.runPromise` under another name.
 Each conversion pull request lowers its ceiling in the same commit, and an invariant that reaches zero becomes an equality.
 This replaces the earlier rule that a check enters only in the pull request that makes its invariant true, whose stated reason was a red build; a ratchet is never red.
 It is the mechanism behind the programme's maintainability claim: the architecture stops depending on whoever remembers it.
 Because it carries no runtime code, it landed before the alpha 2 freeze, ahead of the rest of Phase 0, in #539.
-Its ceilings at `fb7092e8`: 13 store-to-store imports, 23 direct runs and 222 `runEffect` calls in components, 7 component files importing `storeEvents` and 10 subscriptions, 11 stores exposing `loading`, and, since #622, 4 raw-client zome calls with 0 of them sending anything but `null` or `toZomePayload(...)`.
+Its ceilings at `711f26fa`: 11 store-to-store imports, 11 direct runs and 222 `runEffect` calls in components, 6 component files importing `storeEvents` and 9 subscriptions, 11 stores exposing `loading`, 4 raw-client zome calls with 0 of them sending anything but `null` or `toZomePayload(...)`, and, outside the nine invariants, 119 `console.log` calls (#670).
 
-PR 0.4's scope also covers #134's bug class: `UserDetailsModal.svelte:35` (`fb7092e8`) still awaits `E.runPromise`, although #134, #138 and #133 are all closed (D11). #549 converts it.
+PR 0.4's scope also covers #134's bug class. #549 converted the detail modals, `UserDetailsModal.svelte` among them; #134, #138 and #133 are all closed (D11).
 
 **Gate.** All five claims must hold before Phase 1 starts.
 
-- `git grep -nE 'run(Promise|Sync|Fork)|runEffect\(' -- 'ui/src/**/*.svelte'` returns 0, and the invariant 2 ceiling in `invariants.test.ts` is 0.
+- Every read a component starts runs as a `useEffectTask` task, or keeps its call with a comment saying why.
+- No write runs as a task: it stays with the store or an uninterruptible run (#546, #669; #654 shows it in flight).
+- The invariant 2 ceilings in `invariants.test.ts` equal the number of calls deliberately kept.
 - A test mounts a component, starts a task, unmounts, and the fiber's exit is `Interrupted`.
 - A production build contains no reference to `__roEventLog`.
 - `bun test:unit` passes with no new failures.
 - `invariants.test.ts` runs in the unit step of CI and passes.
+
+The gate first asked for `git grep -nE 'run(Promise|Sync|Fork)|runEffect\(' -- 'ui/src/**/*.svelte'` to return 0.
+That cannot hold as written while writes started from components stay out of tasks.
+The review of #549 agreed that `AddAdministratorModal` stays as it is.
+Which of the other remaining direct calls are converted, kept or moved to a store is not decided (the three writes of `ServiceTypeModerationTable`, its list read, the two tag components, `UserProfile` and the two edit routes), nor are the `runEffect` calls that write.
+
+PR 1.1, 1.6 and 1.7 merged on 24 December, before this gate was met.
 
 ## Phase 1. Coordination
 
@@ -141,14 +152,14 @@ PR 0.4's scope also covers #134's bug class: `UserDetailsModal.svelte:35` (`fb70
 
 | PR | Title | Est | Notes |
 |---|---|---|---|
-| 1.1 | `feat(ui): add store-coordination module and initialize it in the root layout` | 0.3wk | Empty routing table, wired, no moves yet |
+| 1.1 | `feat(ui): add store-coordination module and initialize it in the root layout` | 0.3wk | Empty routing table, wired, no moves yet **Done**, #671 |
 | 1.2 | `refactor(ui): move hREA identity and exchange reactions into coordination` | 0.3wk | A pure move: the 18 `hreaStore.handle*` methods already exist (D7, `createEventHandlers` at `hrea.store.svelte.ts:362` at `fb7092e8`), wired through `createEventSubscriptions`. Five of the 18 subscriptions: user, organization, and the three exchange events |
 | 1.3 | `refactor(ui): move the remaining hREA reactions into coordination` | 0.3wk | The remaining 13 of the 18, and a 19th that #556 added on 20 November outside `createEventSubscriptions`: the store's own `exchanges:loaded` subscription, which repairs unmirrored exchanges (`hrea.store.svelte.ts:3118` at `fb7092e8`), also a cross-domain reaction |
-| 1.4 | `refactor(ui): components read status, never subscribe` | 0.4wk | 10 sites in 7 files, `NavBar.svelte` and the status-history routes among them; `test-page` exempt |
+| 1.4 | `refactor(ui): components read status, never subscribe` | 0.4wk | 9 sites in 6 files, `NavBar.svelte` and the status-history routes among them; `test-page` exempt |
 | 1.5 | `chore(ui): forbid storeEvents imports in components and routes` | 0.2wk | ESLint, with the `test-page` override |
-| 1.6 | `refactor(ui): break the administration and users store cycle` | 0.4wk | Decide direction first; administration depends on users |
-| 1.7 | `refactor(ui): break the administration and organizations store cycle` | 0.2wk | Same treatment |
-| 1.8 | `refactor(ui): move display joins into composables` | 0.4wk | 9 imports, not 4: requests 2, offers 2, `hrea.store` 1, and `messaging.store` 4 (`users`, `exchanges`, `requests`, `offers`); option B in proposal 3. With the four imports of the two cycles of PRs 1.6 and 1.7, these are the 13 imports of invariant 1 |
+| 1.6 | `refactor(ui): break the administration and users store cycle` | 0.4wk | Decide direction first; administration depends on users **Done**, #673 |
+| 1.7 | `refactor(ui): break the administration and organizations store cycle` | 0.2wk | Same treatment **Done**, #675 |
+| 1.8 | `refactor(ui): move display joins into composables` | 0.4wk | 5 imports: requests 2, offers 2, `hrea.store` 1 (option B in proposal 3). The 4 of `messaging.store` belong to #494. The 2 `administration` keeps have no row yet (raised on #628) |
 | 1.9 | `chore(ui): forbid store-to-store imports` | 0.1wk | Should pass on the first run |
 
 **Risk to watch.** PR 1.2 changes when the hREA reactions register: today at module import, afterwards at layout mount. Audit for boot-time emits first. If any exist, coordination initializes earlier rather than the move being abandoned.
@@ -192,6 +203,8 @@ The compatibility surface is what makes this safe: each store keeps `data` and `
 Only PR 3.2, the observation step, is in beta 1.
 PRs 3.3 to 3.5, and any remote-signal work, land after beta 1, in the betas toward v0.6.0 final.
 
+Only PR 3.2 is in progress (#705); `SignalService` (PR 3.1) does not exist, and #705 registers on `onZomeSignal` directly.
+
 Six domain coordinator zomes emit a five-variant `Signal` enum from `post_commit` (`administration`, `mediums_of_exchange`, `offers`, `requests`, `service_types`, `users_organizations`).
 `exchanges` emits nothing, and `misc`, which owns no entries, does not either.
 `messaging` emits a different union, `Signal::Nudge` and `Signal::Receipt`, from `recv_remote_signal` (D8, from #213 and #364).
@@ -215,10 +228,11 @@ PR 3.2 is deliberately observation-only: decode and log, change nothing. It prov
 **Decided on 20 November: a change on one agent reaches another agent's UI local first, then through nudges for the two flows that poll today, approval and exchange turn.**
 PRs 3.3 to 3.5 wire the zomes' own signals for the agent's own UI.
 Then a coordinator change in `administration` and in `exchanges` sends a `Nudge` carrying one `ActionHash` to the agent concerned (the accepted member, the counterparty), and signal routing turns the hash into a fetch and a `StoreEvents` event.
-The two polls drop to a fallback for an offline receiver, as `useApprovalWatch` already intends.
+The two polls were to drop to a fallback for an offline receiver.
+Since 11 December the direction is to replace each periodic poll with a signal reaction, with a catch-up read on open or reconnect rather than a fallback loop (#649; [05](05-conductor-signals.md) lists the timers).
 No integrity zome changes, so no DNA hash change.
 The messaging store's handler moves onto the bus in the same phase, so every remote change enters through one door.
-This is remote-signal work, so it lands after beta 1, toward v0.6.0 final.
+This is remote-signal work, which the decisions of 30 November place after beta 1, toward v0.6.0 final; #649 sits on the beta 1 milestone, and the two are not reconciled.
 
 **The gate as first written cannot pass on the signals the six zomes emit (D9), so it is rewritten to match the decision above.**
 `post_commit` signals reach only the client of the agent whose call committed; `useApprovalWatch.svelte.ts` says so in its header comment, and doc 05 quotes #181 saying the same.

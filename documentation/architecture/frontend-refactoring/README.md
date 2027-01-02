@@ -4,6 +4,7 @@ Eleven documents: one unified design, seven proposal designs (with proposal 4 sp
 Derived from the Foldkit comparison note and revised against research verified on 2026-08-22.
 Re-baselined on 2026-11-20 at `f5c799ad`, the head of `origin/dev` after #380.
 Brought up to date on 2026-11-30 at `fb7092e8`, the head of `origin/dev` after #623: what landed, what is open, the decisions of 30 November, and the counts re-measured.
+Brought up to date on 2027-01-02 at `711f26fa`, the head of `origin/dev` after #694: the Phase 0 stack and the first Phase 1 slices landed, the counts re-measured, and the work that now overlaps the programme named.
 
 ## Framing
 
@@ -56,7 +57,9 @@ Roughly 13 weeks in total at ten hours a week, of which the first 4.7 deliver fi
 Earlier revisions said "six of the eight" and "4.5 weeks"; both disagreed with the plan's own headings (4.7 weeks) and its stopping point (five invariants).
 Counting `runEffect` in invariant 2 makes Phase 0 larger than its 2.1 weeks, by an estimate not yet re-cut (see [08](08-implementation-plan.md) § Calibration).
 
-On 30 November the ratchet (PR 0.5, #539) and the alpha 2 clean-up (#540, #542, #543) are on `dev`, invariant 9 holds for zome calls (#622), and the rest of Phase 0 is an open stack, #545 to #550 ([08](08-implementation-plan.md) § Status on 30 November 2026).
+On 2 January 2027 the Phase 0 stack (#545 to #550) is on `dev`, merged on 16 December, and so are PRs 1.1, 1.6 and 1.7 of Phase 1 ([08](08-implementation-plan.md) § Status on 2 January 2027).
+Neither phase is finished and neither gate passes.
+The work is tracked by #627 (Phase 0), #628 (Phase 1), #629 (PR 3.2) and #630 (Foldkit spike); #202 is the pull request that added these documents, merged on 7 September.
 
 ## The claim, in one line
 
@@ -74,7 +77,7 @@ Each is recorded where the plan carries it; this section is the index.
 
 | Decision | What it means for the plan | Where it lands |
 |---|---|---|
-| **The programme lands as one stack of incremental refactoring pull requests, merged one at a time.** | Each pull request improves the code as it stands and tends toward Phase 0; only what is ready merges, and the rest rides on. #538 to #543 landed that way, and #545 to #550 continue the stack | [08](08-implementation-plan.md) § Status on 30 November 2026 |
+| **The programme lands as one stack of incremental refactoring pull requests, merged one at a time.** | Each pull request improves the code as it stands and tends toward Phase 0; only what is ready merges, and the rest rides on. #538 to #543 landed that way, and #545 to #550 continued the stack | [08](08-implementation-plan.md) § Status on 2 January 2027 |
 | **Before the freeze, only the slices that run no code a member sees.** | The re-baselined docs (#538), the ratchet (#539) and the deleted glue module (#540) went in before the freeze, with the two dead-code deletions (#542, #543). The event log waited: it is runtime code, and SvelteKit 3 would rewrite it | [08](08-implementation-plan.md) § Phase map |
 | **Platform move.** Beta 1 upgrades the app to Effect 4 and SvelteKit 3, Kit first | Three steps: U1 Vite 8 on SvelteKit 2, U2 SvelteKit 3, U3 Effect 4. Any slice that writes Effect code lands after U3 and is written once. Coordination (Phase 1) is plain TypeScript over the bus and runs alongside the upgrade. #303 and #228 are never in flight together | [08](08-implementation-plan.md) § Phase map |
 | **Phase map.** Beta 1 is the upgrade, Phases 0 and 1, and Phase 3's observation step (PR 3.2) | Phase 2, the rest of Phase 3 and any remote-signal work go in the final (0.6.0). Phase 4 comes after 0.6.0 | [08](08-implementation-plan.md) § Phase map and § Fit with the release train |
@@ -94,42 +97,43 @@ Soushi took these on 30 November 2026, planning beta 1.
 | **Beta 1 is tagged around 18 January 2027, and stabilisation follows it.** | Beta 2, beta 3 and later betas, possibly release candidates, lead to the full v0.6.0 at the end of Q1 2027, early Q2 at the latest. Phase 2, the rest of Phase 3 and any remote-signal work, which the plan put in "v0.6.0 final", land in those betas; the plan does not assign them to a particular one | [08](08-implementation-plan.md) § Phase map and § Fit with the release train |
 | **Tracking issues on the beta 1 milestone.** | One issue each for Phase 0, Phase 1, PR 3.2 and the Foldkit spike, with the plan's PR rows as their checklists | [08](08-implementation-plan.md) § Tracking |
 
-## Verified baseline (2026-11-20 at `f5c799ad`, re-measured 2026-11-30 at `fb7092e8`)
+## Verified baseline (2026-11-20 at `f5c799ad`, re-measured 2026-11-30 at `fb7092e8` and 2027-01-02 at `711f26fa`)
 
-Counted at `f5c799ad`, the head of `origin/dev` on 20 November 2026, after #380, and again at `fb7092e8`, the head of `origin/dev` on 30 November 2026, after #623.
+Counted at `f5c799ad`, the head of `origin/dev` on 20 November 2026, after #380, again at `fb7092e8`, the head of `origin/dev` on 30 November 2026, after #623, and at `711f26fa`, the head of `origin/dev` on 2 January 2027, after #694.
 The commit is named so the numbers stay checkable rather than decaying: re-running the counts on a later `dev` will give different values without any of them being wrong.
-Every row states the `git grep` that produces it, run from the repository root.
+Every row states the `git grep` that produces it, run from the repository root; for an older commit, add the commit before the `--`.
 The first column keeps the 22 August baseline, taken at `bc0c0ac5`, so the drift is visible.
 
-| Fact | At `bc0c0ac5` | At `f5c799ad` | At `fb7092e8` | Produced by |
-|---|---|---|---|---|
-| `runPromise` / `runSync` / `runFork` call sites in `ui/src` | 148 | 161 | 157 | `git grep -nE 'run(Promise\|Sync\|Fork)' -- ui/src \| wc -l` |
-| of which inside `.svelte` files | 21 | 23, in 14 files | 23, in 14 files | `git grep -nE 'run(Promise\|Sync\|Fork)' -- 'ui/src/**/*.svelte' \| wc -l`, and `-l` for the files |
-| `runEffect(` calls inside `.svelte` files | not counted | 225, in 66 files | 222, in 65 files (#542 deleted three with their components) | `git grep -nE 'runEffect\(' -- 'ui/src/**/*.svelte' \| wc -l`, and `-l` for the files |
-| `.svelte` files that run an Effect as an uncancellable Promise, either way | not counted | 73 | 72 | the two `-l` lists above, merged: `(git grep -lE 'run(Promise\|Sync\|Fork)' -- 'ui/src/**/*.svelte'; git grep -lE 'runEffect\(' -- 'ui/src/**/*.svelte') \| sort -u \| wc -l` |
-| `ManagedRuntime` files in `ui/src` | 0 | 0 | 0 | `git grep -l ManagedRuntime -- ui/src \| wc -l` |
-| `storeEventBus.on` sites in `ui/src` | 42 | 47 | 48 | `git grep -n 'storeEventBus\.on' -- ui/src \| wc -l` |
-| of which in `hrea.store` | 15 | 18 | 19: the 18 of `createEventSubscriptions`, and `exchanges:loaded` (#556) | the same, on `ui/src/lib/stores/hrea.store.svelte.ts` |
-| of which factory sites in `event-helpers.ts` | 7 | 7 | 7 | the same, on `ui/src/lib/utils/store-helpers/event-helpers.ts` |
-| of which in `components/hrea/test-page/` | 12 | 12 | 12 | the same, on `ui/src/lib/components/hrea/test-page` |
-| of which in production components and routes | 8 | 10, in 7 files | 10, in 7 files | `git grep -n 'storeEventBus\.on' -- ui/src/lib/components ui/src/routes ':!ui/src/lib/components/hrea/test-page' \| wc -l`, and `-l` for the files |
-| Typed events in `StoreEvents` | 30 | 34 | 35 (`exchanges:loaded`, #556) | `sed -n '/^export type StoreEvents/,/^};/p' ui/src/lib/stores/storeEvents.ts \| grep -c "^  '"` |
-| Store-to-store imports, forming two cycles | 8 | 13 | 13 | `git grep -nE "from '[^']*\.store\.svelte'" -- ui/src/lib/stores \| wc -l` |
-| Store files | 9 | 11 (`exchanges` and `messaging` are new) | 11 | `git ls-files 'ui/src/lib/stores/*.store.svelte.ts' \| wc -l` |
-| Store files that expose `loading` in any form (the interface field, a getter or the rune) | 8 | 11, 10 of them as the literal `loading: boolean` | 11, 10 as the literal | `git grep -lE 'loading: boolean|get loading\(|let loading\b' -- ui/src/lib/stores \| wc -l`; the literal alone is `git grep -l 'loading: boolean' -- ui/src/lib/stores \| wc -l` |
-| Raw-client zome calls, and those whose payload is neither `null` nor `toZomePayload(...)` (invariant 9) | not counted | not counted | 4, and 0 (#622) | `git grep -n 'callZome({' -- ui/src \| wc -l`; the second number is the ratchet's INV9 check, which reads each call's payload |
-| Zome coordinators that emit a `Signal` from `post_commit` | 6 | 6 (plus `messaging`, which emits from `recv_remote_signal`) | 6 | `git grep -l 'fn post_commit' -- 'dnas/requests_and_offers/zomes/coordinator/*/src/lib.rs' \| wc -l` |
-| Zome-signal handling in `ui/src` | none | one registry, `onZomeSignal`, used by `messaging` only | unchanged | `git grep -n 'onZomeSignal' -- ui/src` |
-| Unit test files | not counted | 132, with 1,720 tests | 163; the test count was not re-run | `git ls-files ui/tests/unit \| grep -c '\.test\.ts$'`; the test count comes from a full `cd ui && bun run test:unit` |
-| `effect` | `^3.14.18` | `^3.14.18` declared, 3.17.11 resolved | unchanged | `grep -n '"effect": \["effect@' bun.lock` |
-| `@holochain/client` | `0.20.5` | `^0.21.0` | `^0.21.0` | `grep -n '"@holochain/client"' ui/package.json` |
-| SvelteKit, Svelte, Vite, TypeScript | not recorded | 2.37.0, 5.38.6, 5.4.19, 5.9.2 resolved | unchanged | `grep -nE '^    "(@sveltejs/kit\|svelte\|vite\|typescript)": \["' bun.lock` |
-| SvelteKit adapter | `adapter-static` | `adapter-static` | `adapter-static` | `grep -n 'adapter-static' ui/package.json` |
-| `package.json` version | not recorded | `0.6.0-alpha.1` | `0.6.0-alpha.2` | `grep -n '"version"' ui/package.json` |
+| Fact | At `bc0c0ac5` | At `f5c799ad` | At `fb7092e8` | At `711f26fa` | Produced by |
+|---|---|---|---|---|---|
+| `runPromise` / `runSync` / `runFork` call sites in `ui/src` | 148 | 161 | 157 | 147 | `git grep -nE 'run(Promise\|Sync\|Fork)' -- ui/src \| wc -l` |
+| of which inside `.svelte` files | 21 | 23, in 14 files | 23, in 14 files | 11, in 7 files | `git grep -nE 'run(Promise\|Sync\|Fork)' -- 'ui/src/**/*.svelte' \| wc -l`, and `-l` for the files |
+| `runEffect(` calls inside `.svelte` files | not counted | 225, in 66 files | 222, in 65 files (#542 deleted three with their components) | 222, in 65 files | `git grep -nE 'runEffect\(' -- 'ui/src/**/*.svelte' \| wc -l`, and `-l` for the files |
+| `.svelte` files that run an Effect as an uncancellable Promise, either way | not counted | 73 | 72 | 68 | the two `-l` lists above, merged: `(git grep -lE 'run(Promise\|Sync\|Fork)' -- 'ui/src/**/*.svelte'; git grep -lE 'runEffect\(' -- 'ui/src/**/*.svelte') \| sort -u \| wc -l` |
+| `ManagedRuntime` files in `ui/src` | 0 | 0 | 0 | 0 | `git grep -l ManagedRuntime -- ui/src \| wc -l` |
+| `storeEventBus.on` sites in `ui/src` | 42 | 47 | 48 | 47 | `git grep -n 'storeEventBus\.on' -- ui/src \| wc -l` |
+| of which in `hrea.store` | 15 | 18 | 19: the 18 of `createEventSubscriptions`, and `exchanges:loaded` (#556) | 19 | the same, on `ui/src/lib/stores/hrea.store.svelte.ts` |
+| of which factory sites in `event-helpers.ts` | 7 | 7 | 7 | 7 | the same, on `ui/src/lib/utils/store-helpers/event-helpers.ts` |
+| of which in `components/hrea/test-page/` | 12 | 12 | 12 | 12 | the same, on `ui/src/lib/components/hrea/test-page` |
+| of which in production components and routes | 8 | 10, in 7 files | 10, in 7 files | 9, in 6 files | `git grep -n 'storeEventBus\.on' -- ui/src/lib/components ui/src/routes ':!ui/src/lib/components/hrea/test-page' \| wc -l`, and `-l` for the files |
+| Typed events in `StoreEvents` | 30 | 34 | 35 (`exchanges:loaded`, #556) | 35 | `sed -n '/^export type StoreEvents/,/^};/p' ui/src/lib/stores/storeEvents.ts \| grep -c "^  '"` |
+| Store-to-store imports, forming two cycles | 8 | 13 | 13 | 11, no cycle (#673, #675) | `git grep -nE "from '[^']*\.store\.svelte'" -- ui/src/lib/stores \| wc -l` |
+| Store files | 9 | 11 (`exchanges` and `messaging` are new) | 11 | 11 | `git ls-files 'ui/src/lib/stores/*.store.svelte.ts' \| wc -l` |
+| Store files that expose `loading` in any form (the interface field, a getter or the rune) | 8 | 11, 10 of them as the literal `loading: boolean` | 11, 10 as the literal | 11, 10 as the literal | `git grep -lE 'loading: boolean|get loading\(|let loading\b' -- ui/src/lib/stores \| wc -l`; the literal alone is `git grep -l 'loading: boolean' -- ui/src/lib/stores \| wc -l` |
+| Raw-client zome calls, and those whose payload is neither `null` nor `toZomePayload(...)` (invariant 9) | not counted | not counted | 4, and 0 (#622) | 4, and 0 | `git grep -n 'callZome({' -- ui/src \| wc -l`; the second number is the ratchet's INV9 check, which reads each call's payload |
+| Zome coordinators that emit a `Signal` from `post_commit` | 6 | 6 (plus `messaging`, which emits from `recv_remote_signal`) | 6 | 6 | `git grep -l 'fn post_commit' -- 'dnas/requests_and_offers/zomes/coordinator/*/src/lib.rs' \| wc -l` |
+| Zome-signal handling in `ui/src` | none | one registry, `onZomeSignal`, used by `messaging` only | unchanged | `messaging`; #705, open, adds a dev-only log of the six domain zomes | `git grep -n 'onZomeSignal' -- ui/src` |
+| Unit test files | not counted | 132, with 1,720 tests | 163; the test count was not re-run | 177; the test count was not re-run | `git ls-files ui/tests/unit \| grep -c '\.test\.ts$'`; the test count comes from a full `cd ui && bun run test:unit` |
+| `effect` | `^3.14.18` | `^3.14.18` declared, 3.17.11 resolved | unchanged | unchanged | `grep -n '"effect": \["effect@' bun.lock` |
+| `@holochain/client` | `0.20.5` | `^0.21.0` | `^0.21.0` | `^0.21.0` | `grep -n '"@holochain/client"' ui/package.json` |
+| SvelteKit, Svelte, Vite, TypeScript | not recorded | 2.37.0, 5.38.6, 5.4.19, 5.9.2 resolved | unchanged | 2.70.4, 5.61.1, 8.4.4, 5.9.2 resolved (#672 moved to Vite 8) | `grep -nE '^    "(@sveltejs/kit\|svelte\|vite\|typescript)": \["' bun.lock` |
+| SvelteKit adapter | `adapter-static` | `adapter-static` | `adapter-static` | `adapter-static` | `grep -n 'adapter-static' ui/package.json` |
+| `package.json` version | not recorded | `0.6.0-alpha.1` | `0.6.0-alpha.2` | `0.6.0-alpha.2` | `grep -n '"version"' ui/package.json` |
 
 At `f5c799ad` the programme had not landed: no `event-log.ts`, `useEffectTask`, `store-coordination.ts`, `entity-state.schemas.ts`, `SignalService` or `ui/scripts/check-invariants.sh` existed.
 At `fb7092e8` that is still so (`git ls-files ui | grep -E 'event-log|useEffectTask|store-coordination|entity-state|SignalService|check-invariants'` prints nothing), and the first piece is on `dev`: the ratchet test `ui/tests/unit/seam/invariants.test.ts` (#539), with invariant 9's two entries since #622.
-The event log and `useEffectTask` exist only in the open pull requests #545 and #546.
+At that commit the event log and `useEffectTask` existed only in the then open pull requests #545 and #546.
+At `711f26fa` `event-log.ts`, `useEffectTask.svelte.ts` and `store-coordination.ts` are on `dev`; `entity-state.schemas.ts` and `SignalService` do not exist.
 `onZomeSignal` was built for messaging (#308), not as part of the programme.
 
 ## Drift since the 22 August baseline
@@ -149,7 +153,7 @@ Each names where the docs now say it.
 | D8 | six zomes emit `Signal`, others do not | six emit from `post_commit`; `exchanges` emits nothing; `messaging` emits `Nudge` and `Receipt` from `recv_remote_signal` | [08](08-implementation-plan.md) Phase 3 |
 | D9 | Phase 3's gate: agent A approves a service type, agent B's UI reflects it | `post_commit` signals reach only the agent's own client; the gate cannot pass on them. The decision of 20 November covers approval and exchange turn through nudges, not service types, and the gates are rewritten to match | [08](08-implementation-plan.md) Phase 3 gate, [05](05-conductor-signals.md) § Verification |
 | D10 | Phase 3 touches the DNA, so it wants its own minor version | its steps are frontend only, except optional 3.6, a coordinator edit, which does not change the DNA hash | [08](08-implementation-plan.md) § Fit with the release train |
-| D11 | #134, #138 and #133 are unbuilt designs | all three are closed; #134's bug class is still in the code (`UserDetailsModal.svelte:34`) | [08](08-implementation-plan.md) Phase 0 |
+| D11 | #134, #138 and #133 are unbuilt designs | all three are closed; #134's bug class was still in the code at `f5c799ad` (`UserDetailsModal.svelte:34`, converted by #549 since) | [08](08-implementation-plan.md) Phase 0 |
 | D12 | `@holochain/client` 0.20.5 | `^0.21.0`, #193 closed on 2026-10-22 | this file |
 | D13 | `DOCUMENTATION_INDEX.md` links the deleted `app-runtime.md` | fixed; it points at [01](01-application-runtime.md) | nothing to do |
 | D14 | "v0.5.2 in alpha testing, v0.6.0 in flight" | `0.6.0-alpha.1`; alpha 2 is due to be tagged on 23 November | [08](08-implementation-plan.md) § Fit with the release train |

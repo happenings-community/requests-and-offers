@@ -7,10 +7,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Changed
-
-- **Lists**: the members list, the administrators' lists of members and organizations, and coordinator names read their records eight at a time instead of one round trip after another, and the service type status lists and an exchange's records are fetched in batches inside the zomes ([#635](https://github.com/happenings-community/requests-and-offers/issues/635)).
-
 ### Added
 
 - **Release**: `scripts/progenitor-steward.ts update-profile` changes the steward's own name, bio, email or picture. The steward's profile shows in the member list and, with its name and email, under Contact the administrators, and `grant` could only set it once, as "Steward" with a placeholder email and no picture (`documentation/progenitor.md`).
@@ -35,6 +31,7 @@ The enforcement limits are listed under Known gaps in 0.6.0-alpha.2 below.
 
 ### Changed
 
+- **Lists**: the members list and the administrators' lists of members and organizations read their records eight at a time instead of one after another, coordinator names take the same limit where they had none, and the service type status lists and an exchange's records are fetched in batches inside the zomes ([#635](https://github.com/happenings-community/requests-and-offers/issues/635)).
 - **Navigation**: My Listings now comes before My Exchanges, on the bar, in the menu drawer and among the home page's cards.
 - **Privacy**: the browser console no longer prints member data: names, profile fields, listing titles, or a status with its suspension reason, on the admin pages and in the stores behind every page; the member details window follows in [#656](https://github.com/happenings-community/requests-and-offers/pull/656) ([#670](https://github.com/happenings-community/requests-and-offers/issues/670)).
 

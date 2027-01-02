@@ -51,6 +51,12 @@ The store-helpers provide a collection of reusable utilities organized into 5 mo
 
 - **`createWriteGuard`**: keeps a background re-read from undoing a local write. A poll that replaces a list notes the write count as it starts (`begin()`), and its answer is applied only if nothing was written meanwhile; every local write to the list calls `wrote()`. #340's rule for any list; the Admin menu's minute refresh of members and organisations uses it (#411), held by `ui/tests/unit/stores/administration.store.write-guard.test.ts`.
 
+### Replace In Place (`replace-in-place.ts`)
+
+- **`replaceInPlace`**: puts a re-read entity back where it stands in a list, and returns `false` when the list does not hold it. `syncCacheToState(entity, 'add')` moves it to the end, so a list whose records are read several at a time would be reshuffled. `getLatestUser` and `getLatestOrganization` use it for the accepted lists (#635).
+
+Such per-record reads go through **`allBounded`** (`ui/src/lib/utils/effect.ts`): at most `ZOME_READ_CONCURRENCY` (8) in flight, results in the order given. The first read that fails fails the whole list, as `E.all` does, so a list that must survive one catches it per record.
+
 ## API Reference
 
 ### Core Utilities

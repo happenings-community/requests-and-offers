@@ -46,6 +46,7 @@ const recordOf = (hash: Uint8Array, entry: unknown) =>
     entry: { Present: { entry: encode(entry) } }
   }) as unknown as HcRecord;
 
+let failing: number | undefined;
 let inFlight = 0;
 let mostInFlight = 0;
 
@@ -54,9 +55,10 @@ const slowRecord = (hash: Uint8Array) =>
     const n = hash[0];
     mostInFlight = Math.max(mostInFlight, ++inFlight);
     return E.sleep(`${COUNT - n + 1} millis`).pipe(
-      E.map(() => {
+      E.flatMap(() => {
         inFlight--;
-        return n === MISSING ? null : recordOf(hash, { name: `member ${n}`, urls: [] });
+        if (n === failing) return E.fail(new Error('no answer'));
+        return E.succeed(n === MISSING ? null : recordOf(hash, { name: `member ${n}`, urls: [] }));
       })
     );
   });
@@ -73,6 +75,7 @@ const holochainClient = {
 const names = (list: { name: string }[]) => list.map((item) => item.name);
 
 beforeEach(() => {
+  failing = undefined;
   inFlight = 0;
   mostInFlight = 0;
 });
@@ -107,6 +110,18 @@ describe('the members list', () => {
 
     expect(mostInFlight).toBe(ZOME_READ_CONCURRENCY);
     expect(names(users)).toEqual(found);
+  });
+
+  it.each([
+    ['the members list', () => store.getAcceptedUsers()],
+    ['members by hash', () => store.getUsersByActionHashes(links.map((l) => l.target))]
+  ])('%s fails when one read fails, and stops loading', async (_name, read) => {
+    failing = 3;
+
+    const result = await E.runPromise(E.either(read() as E.Effect<unknown, Error>));
+
+    expect(result._tag).toBe('Left');
+    expect(store.loading).toBe(false);
   });
 
   it('keeps each member in place when the whole list is read again, answers in any order', async () => {

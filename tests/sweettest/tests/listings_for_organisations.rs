@@ -1240,7 +1240,13 @@ async fn an_active_list_links_the_original_never_a_revision() {
         ("offers_integrity", "offers.active", ACTIVE_OFFERS, offer_revision, "an active-offers link to a revision"),
         ("requests_integrity", "requests.active", ACTIVE_REQUESTS, request_revision, "an active-requests link to a revision"),
     ] {
-        let base: EntryHash = w.conductors[3].call(&w.mallory.zome("forge"), "forge_path_hash", path.to_string()).await;
+        // The bucket of the revision's own week, so only the original-record rule stands
+        // in the way (#626).
+        let written: Option<Record> = w.conductors[3].call(&w.mallory.zome("forge"), "forge_get", revision.clone()).await;
+        let week = written.expect("her revision is on her chain").action().timestamp().as_micros().div_euclid(604_800_000_000);
+        let base: EntryHash = w.conductors[3]
+            .call(&w.mallory.zome("forge"), "forge_path_hash", format!("{path}.w{week}"))
+            .await;
         let index = zome_index(&w.conductors[3], &w.mallory, zome).await;
         let forged = reason(
             w.conductors[3]

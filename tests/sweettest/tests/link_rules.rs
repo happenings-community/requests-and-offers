@@ -1298,7 +1298,11 @@ async fn an_active_listing_sits_in_its_weeks_bucket() {
     refused(&not_a_week, "a week link's tag must name a week", "a week link whose tag is not a week");
     let wrong_base = forge_link(&conductors[1], &mallory, bucket("requests", week).await, bucket("requests", week).await, rq, WEEKS, week.to_le_bytes().to_vec()).await;
     refused(&wrong_base, "requests.active.weeks", "a week link from somewhere other than the index");
-    forge_link(&conductors[1], &mallory, index.clone(), bucket("requests", week - 1).await, rq, WEEKS, (week - 1).to_le_bytes().to_vec())
+    // The week before the one this link is written in, read from the clock now, not from
+    // the request, in case a week turned since it was posted.
+    let this_week = (std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_micros() as i64)
+        .div_euclid(WEEK_MICROS);
+    forge_link(&conductors[1], &mallory, index.clone(), bucket("requests", this_week - 1).await, rq, WEEKS, (this_week - 1).to_le_bytes().to_vec())
         .await
         .expect("a week link for the week before is accepted");
     let gone = forge_delete_link(&conductors[1], &mallory, week_link.create_link_hash.clone()).await;

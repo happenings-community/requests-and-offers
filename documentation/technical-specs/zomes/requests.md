@@ -4,6 +4,38 @@
 
 The Requests zome provides core functionality for creating, managing, and finding support requests in the Requests and Offers application. Requests represent needs expressed by users, projects, or organizations seeking assistance, skills, or resources from other members of the community.
 
+## Coordinator externs
+
+Every `#[hdk_extern]` in `zomes/coordinator/requests/src/request.rs`, `zomes/coordinator/requests/src/lib.rs`, with its signature.
+
+```rust
+pub fn create_request(input: RequestInput) -> ExternResult<Record>
+pub fn get_request(action_hash: ActionHash) -> ExternResult<Option<Record>>
+pub fn get_latest_request_record(original_action_hash: ActionHash) -> ExternResult<Option<Record>>
+pub fn get_latest_request(original_action_hash: ActionHash) -> ExternResult<Request>
+pub fn get_active_requests(_: ()) -> ExternResult<Vec<Record>>
+pub fn get_archived_requests(_: ()) -> ExternResult<Vec<Record>>
+pub fn get_user_requests(user_hash: ActionHash) -> ExternResult<Vec<Record>>
+pub fn get_organization_requests(organization_hash: ActionHash) -> ExternResult<Vec<Record>>
+pub fn get_request_creator(request_hash: ActionHash) -> ExternResult<Option<ActionHash>>
+pub fn get_request_organization(request_hash: ActionHash) -> ExternResult<Option<ActionHash>>
+pub fn get_user_active_requests(user_hash: ActionHash) -> ExternResult<Vec<Record>>
+pub fn get_user_archived_requests(user_hash: ActionHash) -> ExternResult<Vec<Record>>
+pub fn update_request(input: UpdateRequestInput) -> ExternResult<Record>
+pub fn delete_request(original_action_hash: ActionHash) -> ExternResult<bool>
+pub fn archive_request(original_action_hash: ActionHash) -> ExternResult<bool>
+pub fn get_my_listings(user_hash: ActionHash) -> ExternResult<Vec<Record>>
+pub fn get_listed_requests(targets: Vec<ActionHash>) -> ExternResult<Vec<Record>>
+```
+
+Callbacks the conductor runs:
+
+```rust
+pub fn init(_: ()) -> ExternResult<InitCallbackResult>
+#[hdk_extern(infallible)]
+pub fn post_commit(committed_actions: Vec<SignedActionHashed>)
+```
+
 ## Technical Implementation
 
 The Requests zome is implemented in two parts:
@@ -163,6 +195,7 @@ During creation, the `requests_coordinator` zome must:
   - `request`: The request data
   - `organization`: Optional organization hash to associate with the request
   - `service_type_hash`: The one approved service type this request names. A listing names one service; several services in one exchange belong on the agreement, as separate commitments.
+  - `medium_of_exchange_hashes`: The mediums of exchange the request names; each must be approved
 
 **Returns:**
 
@@ -172,6 +205,14 @@ During creation, the `requests_coordinator` zome must:
 **Access Control:**
 
 - Requires a valid user profile for the agent
+
+### Get Request
+
+```rust
+pub fn get_request(action_hash: ActionHash) -> ExternResult<Option<Record>>
+```
+
+The record at exactly that hash, revision or not.
 
 ### Get Latest Request Record
 
@@ -223,6 +264,7 @@ During an update, the `requests_coordinator` zome replaces the `RequestToService
   - `previous_action_hash`: The most recent action hash
   - `updated_request`: The updated request data
   - `service_type_hash`: The one approved service type the request names after the update
+  - `medium_of_exchange_hashes`: The mediums of exchange the request names after the update
 
 **Returns:**
 
@@ -339,6 +381,14 @@ Retrieves all requests created by a specific user.
 **Returns:**
 
 - `Vec<Record>`: Array of request records created by the user, the latest revision of each one, fetched in one batched read. An item whose latest revision cannot be resolved is left out and logged; the call fails only if the batched read itself fails
+
+### Get My Listings
+
+```rust
+pub fn get_my_listings(user_hash: ActionHash) -> ExternResult<Vec<Record>>
+```
+
+Returns what `get_user_requests` returns for the same hash.
 
 ### Get Listed Requests
 

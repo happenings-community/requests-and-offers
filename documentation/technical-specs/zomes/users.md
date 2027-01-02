@@ -7,6 +7,31 @@ The Users Organizations Zome manages user profiles, agent relationships, and pro
 1. Integrity Zome: Defines entry and link types, validation rules
 2. Coordinator Zome: Implements business logic and external functions
 
+## Coordinator externs
+
+Every `#[hdk_extern]` in `zomes/coordinator/users_organizations/src/user.rs`, `zomes/coordinator/users_organizations/src/administration.rs`, `zomes/coordinator/users_organizations/src/lib.rs`, with its signature.
+
+```rust
+pub fn create_user(input: User) -> ExternResult<Record>
+pub fn can_claim_first_administrator(_: ()) -> ExternResult<bool>
+pub fn claim_first_administrator(_: ()) -> ExternResult<bool>
+pub fn get_latest_user_record(original_action_hash: ActionHash) -> ExternResult<Option<Record>>
+pub fn get_latest_user(original_action_hash: ActionHash) -> ExternResult<User>
+pub fn get_agent_user(author: AgentPubKey) -> ExternResult<Vec<Link>>
+pub fn get_user_agents(user_original_action_hash: ActionHash) -> ExternResult<Vec<AgentPubKey>>
+pub fn update_user(input: UpdateUserInput) -> ExternResult<Record>
+pub fn get_all_users(_: ()) -> ExternResult<Vec<Link>>
+pub fn get_user_status_link(user_original_action_hash: ActionHash) -> ExternResult<Option<Link>>
+```
+
+Callbacks the conductor runs:
+
+```rust
+pub fn init(_: ()) -> ExternResult<InitCallbackResult>
+#[hdk_extern(infallible)]
+pub fn post_commit(committed_actions: Vec<SignedActionHashed>)
+```
+
 ## Technical Implementation
 
 ### 1. Entry Types
@@ -30,9 +55,6 @@ pub struct User {
 
     /// User type: 'advocate' or 'creator'
     pub user_type: String,
-
-    /// User's skills
-    pub skills: Vec<String>,
 
     /// Contact information
     pub email: String,
@@ -63,7 +85,7 @@ pub enum LinkTypes {
 ##### `create_user`
 
 ```rust
-pub fn create_user(user: User) -> ExternResult<Record>
+pub fn create_user(input: User) -> ExternResult<Record>
 ```
 
 - Creates new user profile
@@ -108,6 +130,22 @@ pub fn update_user(input: UpdateUserInput) -> ExternResult<Record>
 
 #### Profile Retrieval
 
+##### `get_all_users`
+
+```rust
+pub fn get_all_users(_: ()) -> ExternResult<Vec<Link>>
+```
+
+- The `AllUsers` links, administrator only
+
+##### `get_user_status_link`
+
+```rust
+pub fn get_user_status_link(user_original_action_hash: ActionHash) -> ExternResult<Option<Link>>
+```
+
+- The user's first `UserStatus` link, or `None`
+
 ##### `get_latest_user_record`
 
 ```rust
@@ -151,26 +189,14 @@ pub fn get_user_agents(user_original_action_hash: ActionHash) -> ExternResult<Ve
 #### Profile Validation
 
 ```rust
+// users_organizations_integrity, not a zome call
 pub fn validate_user(user: User) -> ExternResult<ValidateCallbackResult>
 ```
 
+- Requires a non-empty name
 - Validates user type ('advocate' or 'creator')
 - Verifies picture format if present
 - Validates email address format
-
-#### Update Validation
-
-```rust
-pub fn validate_update_user(
-    _action: Update,
-    _user: User,
-    _original_action: TypedAction<EntryCreationData>,
-    _original_user: User,
-) -> ExternResult<ValidateCallbackResult>
-```
-
-- Currently allows all valid updates
-- Maintains base validation rules
 
 #### Delete Prevention
 
@@ -232,7 +258,6 @@ let user = User {
     bio: "Holochain Developer".to_string(),
     picture: None,
     user_type: "creator".to_string(),
-    skills: vec!["Rust".to_string(), "Holochain".to_string()],
     email: "john@example.com".to_string(),
     phone: None,
     time_zone: "UTC+0".to_string(),

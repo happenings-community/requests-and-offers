@@ -41,7 +41,6 @@ pub struct User {
     pub bio: String,  // supports markdown (rendered with `marked` + `DOMPurify`)
     pub picture: Option<SerializedBytes>,
     pub user_type: String,
-    pub skills: Vec<String>,
     pub email: String,
     pub phone: Option<String>,
     pub time_zone: String,
@@ -52,10 +51,12 @@ pub struct User {
 pub struct Organization {
     pub name: String,
     pub description: String,
+    pub full_legal_name: String,
     pub logo: Option<SerializedBytes>,
     pub email: String,
     pub urls: Vec<String>,
     pub location: String,
+    pub grant: Option<ActionHash>,
 }
 ```
 

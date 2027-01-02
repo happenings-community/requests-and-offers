@@ -98,6 +98,7 @@
 - [Service Types](technical-specs/zomes/service_types.md)
 - [Administration](technical-specs/zomes/administration.md)
 - [Messaging](technical-specs/zomes/messaging.md)
+- [Misc](technical-specs/zomes/misc.md)
 
 ---
 

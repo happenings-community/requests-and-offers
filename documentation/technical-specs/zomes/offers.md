@@ -4,6 +4,38 @@
 
 The Offers zome provides core functionality for creating, managing, and finding support offers in the Requests and Offers application. Offers represent capabilities, skills, or resources that users, projects, or organizations can provide to other members of the community.
 
+## Coordinator externs
+
+Every `#[hdk_extern]` in `zomes/coordinator/offers/src/offer.rs`, `zomes/coordinator/offers/src/lib.rs`, with its signature.
+
+```rust
+pub fn create_offer(input: OfferInput) -> ExternResult<Record>
+pub fn get_offer(action_hash: ActionHash) -> ExternResult<Option<Record>>
+pub fn get_latest_offer_record(original_action_hash: ActionHash) -> ExternResult<Option<Record>>
+pub fn get_latest_offer(original_action_hash: ActionHash) -> ExternResult<Offer>
+pub fn get_active_offers(_: ()) -> ExternResult<Vec<Record>>
+pub fn get_archived_offers(_: ()) -> ExternResult<Vec<Record>>
+pub fn get_user_offers(user_hash: ActionHash) -> ExternResult<Vec<Record>>
+pub fn get_organization_offers(organization_hash: ActionHash) -> ExternResult<Vec<Record>>
+pub fn get_offer_creator(offer_hash: ActionHash) -> ExternResult<Option<ActionHash>>
+pub fn get_offer_organization(offer_hash: ActionHash) -> ExternResult<Option<ActionHash>>
+pub fn get_user_active_offers(user_hash: ActionHash) -> ExternResult<Vec<Record>>
+pub fn get_user_archived_offers(user_hash: ActionHash) -> ExternResult<Vec<Record>>
+pub fn update_offer(input: UpdateOfferInput) -> ExternResult<Record>
+pub fn delete_offer(original_action_hash: ActionHash) -> ExternResult<bool>
+pub fn archive_offer(original_action_hash: ActionHash) -> ExternResult<bool>
+pub fn get_my_listings(user_hash: ActionHash) -> ExternResult<Vec<Record>>
+pub fn get_listed_offers(targets: Vec<ActionHash>) -> ExternResult<Vec<Record>>
+```
+
+Callbacks the conductor runs:
+
+```rust
+pub fn init(_: ()) -> ExternResult<InitCallbackResult>
+#[hdk_extern(infallible)]
+pub fn post_commit(committed_actions: Vec<SignedActionHashed>)
+```
+
 ## Technical Implementation
 
 The Offers zome is implemented in two parts:
@@ -151,6 +183,7 @@ During creation, the `offers_coordinator` zome must:
   - `offer`: The offer data
   - `organization`: Optional organization hash to associate with the offer
   - `service_type_hash`: The one approved service type this offer names. A listing names one service; several services in one exchange belong on the agreement, as separate commitments.
+  - `medium_of_exchange_hashes`: The mediums of exchange the offer names; each must be approved
 
 **Returns:**
 
@@ -160,6 +193,14 @@ During creation, the `offers_coordinator` zome must:
 **Access Control:**
 
 - Requires a valid user profile for the agent
+
+### Get Offer
+
+```rust
+pub fn get_offer(action_hash: ActionHash) -> ExternResult<Option<Record>>
+```
+
+The record at exactly that hash, revision or not.
 
 ### Get Latest Offer Record
 
@@ -211,6 +252,7 @@ During an update, the `offers_coordinator` zome replaces the `OfferToServiceType
   - `previous_action_hash`: The most recent action hash
   - `updated_offer`: The updated offer data
   - `service_type_hash`: The one approved service type the offer names after the update
+  - `medium_of_exchange_hashes`: The mediums of exchange the offer names after the update
 
 **Returns:**
 
@@ -327,6 +369,14 @@ Retrieves all offers created by a specific user.
 **Returns:**
 
 - `Vec<Record>`: Array of offer records created by the user, the latest revision of each one, fetched in one batched read. An item whose latest revision cannot be resolved is left out and logged; the call fails only if the batched read itself fails
+
+### Get My Listings
+
+```rust
+pub fn get_my_listings(user_hash: ActionHash) -> ExternResult<Vec<Record>>
+```
+
+Returns what `get_user_offers` returns for the same hash.
 
 ### Get Listed Offers
 

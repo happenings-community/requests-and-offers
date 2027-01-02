@@ -7,6 +7,42 @@ The Organizations Zome manages organization profiles and their relationships wit
 1. Integrity Zome: Defines entry and link types, validation rules
 2. Coordinator Zome: Implements business logic and external functions
 
+## Coordinator externs
+
+Every `#[hdk_extern]` in `zomes/coordinator/users_organizations/src/organization.rs`, `zomes/coordinator/users_organizations/src/administration.rs`, with its signature.
+
+```rust
+pub fn create_organization(organization: Organization) -> ExternResult<Record>
+pub fn register_approved_coordinator(input: ApprovedCoordinatorInput) -> ExternResult<bool>
+pub fn get_latest_organization_record(original_action_hash: ActionHash) -> ExternResult<Option<Record>>
+pub fn get_latest_organization(original_action_hash: ActionHash) -> ExternResult<Organization>
+pub fn add_member_to_organization(input: OrganizationUserInput) -> ExternResult<bool>
+pub fn invite_member_to_organization(_input: OrganizationUserInput) -> ExternResult<bool>
+pub fn get_organization_members_links(organization_original_action_hash: ActionHash) -> ExternResult<Vec<Link>>
+pub fn get_organization_members(organization_original_action_hash: ActionHash) -> ExternResult<Vec<User>>
+pub fn is_organization_member(input: OrganizationUserInput) -> ExternResult<bool>
+pub fn get_user_organizations_links(user_original_action_hash: ActionHash) -> ExternResult<Vec<Link>>
+pub fn get_user_organizations(user_original_action_hash: ActionHash) -> ExternResult<Vec<Organization>>
+pub fn add_coordinator_to_organization(input: OrganizationUserInput) -> ExternResult<bool>
+pub fn invite_coordinator_to_organization(_input: OrganizationUserInput) -> ExternResult<bool>
+pub fn get_organization_coordinators_links(organization_original_action_hash: ActionHash) -> ExternResult<Vec<Link>>
+pub fn get_organization_coordinators(organization_original_action_hash: ActionHash) -> ExternResult<Vec<User>>
+pub fn is_organization_coordinator(input: OrganizationUserInput) -> ExternResult<bool>
+pub fn get_organization_contacts_links(organization_original_action_hash: ActionHash) -> ExternResult<Vec<Link>>
+pub fn get_organization_contact(organization_original_action_hash: ActionHash) -> ExternResult<Option<(User, String)>>
+pub fn set_organization_contact(input: OrganizationContactInput) -> ExternResult<bool>
+pub fn remove_organization_contact(organization_original_action_hash: ActionHash) -> ExternResult<bool>
+pub fn is_organization_contact(input: OrganizationUserInput) -> ExternResult<bool>
+pub fn check_if_agent_is_organization_coordinator(organization_original_action_hash: ActionHash) -> ExternResult<bool>
+pub fn leave_organization(original_action_hash: ActionHash) -> ExternResult<bool>
+pub fn remove_organization_member(input: OrganizationUserInput) -> ExternResult<ActionHash>
+pub fn remove_organization_coordinator(input: OrganizationUserInput) -> ExternResult<bool>
+pub fn update_organization(input: UpdateOrganizationInput) -> ExternResult<Record>
+pub fn delete_organization(organization_original_action_hash: ActionHash) -> ExternResult<ActionHash>
+pub fn get_all_organizations_links(_: ()) -> ExternResult<Vec<Link>>
+pub fn get_organization_status_link(organization_original_action_hash: ActionHash) -> ExternResult<Option<Link>>
+```
+
 ## Technical Implementation
 
 ### 1. Entry Types
@@ -108,6 +144,22 @@ pub fn delete_organization(organization_original_action_hash: ActionHash) -> Ext
 
 #### Organization Retrieval
 
+##### `get_all_organizations_links`
+
+```rust
+pub fn get_all_organizations_links(_: ()) -> ExternResult<Vec<Link>>
+```
+
+- An administrator gets every `AllOrganizations` link; anyone else gets the links of the accepted organisations
+
+##### `get_organization_status_link`
+
+```rust
+pub fn get_organization_status_link(organization_original_action_hash: ActionHash) -> ExternResult<Option<Link>>
+```
+
+- The organisation's first `OrganizationStatus` link, or `None`
+
 ##### `get_latest_organization_record`
 
 ```rust
@@ -167,7 +219,18 @@ pub fn leave_organization(original_action_hash: ActionHash) -> ExternResult<bool
 - Removes contact link if the leaving member is the contact person
 - Returns success boolean
 
+##### `invite_member_to_organization` and `invite_coordinator_to_organization`
+
+```rust
+pub fn invite_member_to_organization(_input: OrganizationUserInput) -> ExternResult<bool>
+pub fn invite_coordinator_to_organization(_input: OrganizationUserInput) -> ExternResult<bool>
+```
+
+- Not built: both bodies are `todo!()`, so a call fails. They wait on notifications
+
 #### Query Functions
+
+The `_links` variants (`get_organization_members_links`, `get_user_organizations_links`, `get_organization_coordinators_links`) return the raw links behind the reads below.
 
 ##### `get_organization_members`
 
@@ -345,17 +408,3 @@ Contact links are automatically cleaned up in:
 - **`leave_organization`**: Removes contact link if the leaving member is the contact
 - **`remove_organization_member`**: Removes contact link if the removed member is the contact
 - **`delete_organization`**: Removes all contact links as part of organization cleanup
-
-### 7. Status Integration
-
-#### Query Functions
-
-##### `is_organization_accepted`
-
-```rust
-pub fn is_organization_accepted(organization_original_action_hash: &ActionHash) -> ExternResult<bool>
-```
-
-- Checks organization status
-- Verifies if status is "accepted"
-- Returns boolean status

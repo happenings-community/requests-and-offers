@@ -15,15 +15,23 @@ Each release from `v0.6.0-alpha.2` attaches an `edge-node-config.json` that carr
 
 ## Step 1: Start the Edge Node container
 
+The image must run the same Holochain line as the release (`holochainVersion` in its `release-manifest.json`).
+On 2 January 2027 every image published on `ghcr.io/holo-host/edgenode`, `latest` included, runs Holochain 0.6 or older and cannot install a 0.7 release.
+The Edge Node repository is on 0.7, so build the image from it:
+
 ```bash
-docker pull ghcr.io/holo-host/edgenode
+git clone https://github.com/Holo-Host/edgenode.git
+./edgenode/docker/build-images.sh local-edgenode
 
 docker run --name requests-and-offers-edgenode -dit \
   -v $(pwd)/holo-data:/data \
-  ghcr.io/holo-host/edgenode
+  local-edgenode
+
+docker exec requests-and-offers-edgenode holochain --version
 ```
 
-The image must run the same Holochain line as the release (`holochainVersion` in its `release-manifest.json`).
+Once a 0.7 image is published, use it in place of `local-edgenode`.
+A `holo-data` folder written by a 0.6 image cannot be reused: start from an empty one.
 
 ## Step 2: Download the release files
 
@@ -59,6 +67,9 @@ list_happs
 `list_happs` shows the app as enabled, with the DNA hash of each cell.
 Compare them with `desktop.installedDnaHashes` in `release-manifest.json`: a different hash means the node is on another network than the desktop app.
 
+`install_happ` applies the network seed, not the bootstrap and relay URLs: the conductor takes those from `/etc/holochain/conductor-config.yaml` in the container.
+Check that they name the same servers as `desktop.bootstrapUrl` and `desktop.relayUrl` in `release-manifest.json`; for `v0.6.0-alpha.2` the image's defaults do.
+
 ## Step 4: Check network connectivity
 
 Exit the container and run from the host:
@@ -88,7 +99,7 @@ A release whose title ends in `(new network)` does not join the previous network
 
 **No peers in `dump-network-stats`:**
 
-- Check that the machine reaches the bootstrap server named in `ro_config.json`.
+- Check that the bootstrap and relay URLs in the container's `/etc/holochain/conductor-config.yaml` are the release's, and that the machine reaches them.
 - Compare the DNA hashes from `list_happs` with `release-manifest.json`.
 - Check that the network seed in `ro_config.json` is the release's `desktop.networkSeed`.
 

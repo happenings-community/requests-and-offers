@@ -45,7 +45,8 @@ fi
 echo -e "${GREEN}✓ Container running${NC}"
 
 # Check hApp is installed and enabled
-HAPP_STATUS=$(docker exec "$CONTAINER" list_happs 2>/dev/null)
+# `|| true`: under set -e a failing call would end the script before its message below.
+HAPP_STATUS=$(docker exec "$CONTAINER" list_happs 2>/dev/null || true)
 if echo "$HAPP_STATUS" | jq -e '[.[].status.type] | any(. == "enabled")' > /dev/null 2>&1; then
     VERSION=$(echo "$HAPP_STATUS" | jq -r '[.[] | select(.status.type == "enabled") | .installed_app_id][0] // "unknown"' 2>/dev/null || echo "unknown")
     echo -e "${GREEN}✓ hApp installed and enabled (${VERSION})${NC}"
@@ -57,9 +58,11 @@ else
 fi
 
 # Check network stats
-STATS=$(docker exec "$CONTAINER" hc client call -p 4444 dump-network-stats 2>/dev/null)
+STATS=$(docker exec "$CONTAINER" hc client call -p 4444 dump-network-stats 2>/dev/null || true)
 if [ -z "$STATS" ]; then
     echo -e "${RED}✗ Could not retrieve network stats${NC}"
+    echo "  This check needs an Edge Node image on Holochain 0.7 (hc client call)."
+    echo "  Check the version with: docker exec $CONTAINER holochain --version"
     exit 1
 fi
 

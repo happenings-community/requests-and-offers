@@ -31,7 +31,7 @@ A **peer-to-peer exchange network** for the Holochain community. Creators, devel
 ## 📦 Install
 
 Desktop builds for Windows, macOS (also through Homebrew) and Linux are on the [latest release](https://github.com/happenings-community/requests-and-offers/releases/latest); [INSTALL.md](INSTALL.md) walks through each one.
-The hApp also runs as a Moss (Weave) tool: `bun applet-dev` starts it in a local Moss.
+The hApp is also built to run as a Moss (Weave) tool, but the current version, on Holochain 0.7, does not run in a stable Moss yet ([Moss integration](documentation/MOSS_INTEGRATION.md#10-version-compatibility)).
 
 ## 🚀 Quick Start
 

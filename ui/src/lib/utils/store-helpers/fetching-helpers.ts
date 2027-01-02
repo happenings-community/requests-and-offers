@@ -250,6 +250,8 @@ export const createStatusAwareFetcher = <
 /**
  * Creates a paginated fetcher for large datasets
  *
+ * Unused: nothing calls it (#652). Its offset and total are not how lists will page (#631).
+ *
  * @param serviceMethod Service method that supports pagination
  * @param errorHandler Error handler function
  * @returns Paginated fetcher

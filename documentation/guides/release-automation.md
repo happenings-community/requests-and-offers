@@ -13,7 +13,7 @@ The workflow is [`.github/workflows/release.yml`](https://github.com/happenings-
 | `heavy-tests` | runs Sweettest and e2e | either suite fails |
 | `build` | keys the hApp (`scripts/release-progenitor.ts`), packs it under Nix with `bun run package`, writes the manifest, the edge node config and the release note | the key is malformed, the tag and `package.json` disagree, the wrapper bundles another Holochain line, or a note placeholder cannot be filled |
 | `publish` | creates the GitHub release on this repository and marks it Latest, alphas included | the manifest names no progenitor key |
-| `desktop` | points the wrapper's `release` branch at the published webhapp and creates the wrapper's release as a draft | `KANGAROO_PAT` is missing or lacks `contents: write` on the wrapper |
+| `desktop` | points the wrapper's `release` branch at the published webhapp and creates the wrapper's release as a draft | only the desktop handoff stops, since the main release is already published: `KANGAROO_PAT` is missing or lacks `contents: write` on the wrapper |
 
 ## What it writes
 
@@ -48,6 +48,12 @@ It does not exercise the `publish` and `desktop` jobs: not `KANGAROO_PAT`, not t
 To build installers from a dry run without a tag, the wrapper has a [`test-installers`](https://github.com/happenings-community/requests-and-offers-kangaroo-electron/blob/main/.github/workflows/test-installers.yaml) workflow that takes the run id.
 
 `allow_dev_mode` builds without a progenitor key while `PROGENITOR_PUBKEY` is empty, for exercising the chain only.
+
+## Auto-update
+
+The wrapper's builds publish update metadata for Linux, macOS and Windows (`latest-linux.yml`, `latest-mac.yml`, `latest.yml`) since v0.6.0-alpha.2.
+No update on macOS or Windows is on record, and the builds are unsigned.
+A pre-release is never offered as an update to another pre-release, since each has its own data folder.
 
 ## Re-running
 

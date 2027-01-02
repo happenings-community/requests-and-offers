@@ -4,7 +4,7 @@
 > These sections come from the former `RELEASE_CHECKLIST.md` and describe the manual process that predates the tag-triggered release chain.
 > Several commands here publish an unkeyed build, reset branches or rewrite files across the repository.
 > Release with [Releasing Requests and Offers](../RELEASE.md).
-
+> Production Checks and Build Acceptance, named below, are sections of that page; Automated Release is now [The automated release path](../guides/release-automation.md).
 
 This checklist ensures consistent, reliable releases by following a systematic process that addresses common failure points and edge cases.
 
@@ -773,7 +773,7 @@ gh release view v0.2.3 --json assets
 # - holochain-v<holochain-version>-requests-a.exe
 # - lair-keystore-requests-a.exe
 # - elevate.exe
-# - latest-linux.yml  (the only auto-update metadata file, see the decisions below)
+# - latest-linux.yml  (the only auto-update metadata file in v0.6.0-alpha.1)
 
 # Re-trigger builds if assets missing
 cd deployment/kangaroo-electron

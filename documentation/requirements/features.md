@@ -377,7 +377,7 @@ Service types are linked to offers through separate linking mechanisms rather th
 #### Matching Process
 
 - Manual matching in initial implementation
-- Service Type-based discovery: a service type's page lists the active requests and offers that name it (today only a listing's first service type is matched)
+- Service Type-based discovery: a service type's page lists the active requests and offers that name it
 - Algorithmic matching (service type compatibility, availability and urgency, user and organization preferences) is not built: see [Matching System](post-mvp/matching-system.md)
 
 #### Proposal Formation
@@ -499,7 +499,7 @@ The functions are listed in the [service types zome specification](../technical-
 
 ### 4.4 Integration with Requests and Offers
 
-Requests and offers name approved service types, chosen in their forms.
+Each request or offer names one approved service type, chosen in its form.
 
 ### 4.5 Reporting Features
 

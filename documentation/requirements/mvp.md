@@ -106,4 +106,4 @@ The MVP prioritizes:
 - Contact information display for direct communication
 - Basic listing management (archive/delete)
 
-Post-MVP versions will add the exchange coordination system, proposal workflows, in-app messaging, and other advanced features based on user feedback and community needs.
+Post-MVP versions will add the exchange coordination system, proposal workflows, and other advanced features based on user feedback and community needs.

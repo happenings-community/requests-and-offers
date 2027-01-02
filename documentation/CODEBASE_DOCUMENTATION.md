@@ -536,7 +536,7 @@ requests-and-offers/
 
 The `kangaroo-electron` submodule is pinned to a commit on the Holochain 0.6.1 line.
 Releases are built from the wrapper's `release` branch, which is on the Holochain line of the hApp: read versions and network settings there, not in the submodule.
-To build or test the current release line, clone the wrapper itself and check out its `release` branch.
+It cannot run the current hApp, which needs Holochain 0.7: to run or build the desktop app, clone the wrapper itself on its `release` branch, as below.
 
 ### **Desktop App Architecture**
 
@@ -571,18 +571,20 @@ The installers are not code signed (`macOSCodeSigning` and `windowsEVCodeSigning
 ### **Development Workflow**
 
 ```bash
-# Clone with submodules
-git clone --recurse-submodules https://github.com/happenings-community/requests-and-offers.git
-
-# Desktop app development: pouch/ holds the packaged .webhapp; replace it with
-# your own (`bun run package` in this repository writes workdir/requests_and_offers.webhapp)
-cd deployment/kangaroo-electron
-yarn setup
+git clone --branch release https://github.com/happenings-community/requests-and-offers-kangaroo-electron.git
+cd requests-and-offers-kangaroo-electron
+yarn setup   # also downloads the published .webhapp named in kangaroo.config.ts
 yarn dev
 
 # Build for production, one script per platform
 yarn build:linux   # or build:win, build:mac-arm64, build:mac-x64
 ```
+
+To run your own build of the hApp instead of the published one:
+
+1. In this repository, `nix develop --command bun run package` writes `workdir/requests_and_offers.webhapp`.
+2. In the wrapper, remove the `webhapp` field from `kangaroo.config.ts`: `yarn setup` refuses a `.webhapp` in `pouch/` while that field names a URL.
+3. Put your `.webhapp` in `pouch/`, as the only one there, then run `yarn setup` and `yarn dev`.
 
 ### **Release**
 
@@ -759,8 +761,8 @@ bun test
 cd ui && UI_PORT=8880 bun start
 cd ui && bun run test:unit
 
-# Desktop app development (see Desktop Applications above)
-cd deployment/kangaroo-electron && yarn setup && yarn dev
+# Desktop app development, in a clone of the wrapper's release branch (see Desktop Applications above)
+yarn setup && yarn dev
 
 # Submodule management
 git submodule update --remote deployment/kangaroo-electron

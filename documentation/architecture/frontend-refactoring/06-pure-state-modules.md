@@ -2,7 +2,8 @@
 
 ## Problem
 
-Each store is a single file that owns three things at once: reactive references (`$state`), business state transitions, and Effect orchestration. `ui/README.md` documented 268 passing tests in August; a full `bun run test:unit` at `f5c799ad` runs 1,720 tests in 132 files. The count is not the issue; reachability is. The state machines can only be exercised through the reactive layer, which means testing a transition requires a rune context, and testing a sequence of transitions requires driving it through async store methods.
+Each store is a single file that owns three things at once: reactive references (`$state`), business state transitions, and Effect orchestration. `ui/README.md` documented 268 passing tests in August; a full `bun run test:unit` at `f5c799ad` runs 1,720 tests in 132 files.
+At `711f26fa` there are 177 unit test files; the test count was not re-run. The count is not the issue; reachability is. The state machines can only be exercised through the reactive layer, which means testing a transition requires a rune context, and testing a sequence of transitions requires driving it through async store methods.
 
 ## Design
 
@@ -70,6 +71,7 @@ function createServiceTypesStore() {
 ```
 
 `$state.raw` rather than `$state`, deliberately. The reducer returns a new object each time, so deep reactivity buys nothing and costs a proxy on every read.
+It also fits invariant 9 ([00](00-unified-refactoring-design.md)): what leaves the page is plain data, which `toZomePayload` already enforces for zome calls (#622).
 
 ```mermaid
 graph TD

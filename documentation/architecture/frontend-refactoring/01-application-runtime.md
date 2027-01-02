@@ -3,9 +3,11 @@
 ## Problem
 
 161 `runPromise` / `runSync` / `runFork` call sites across `ui/src`, 23 of them inside 14 `.svelte` files, counted at `f5c799ad` (148 and 21 at `bc0c0ac5`). No `ManagedRuntime` anywhere.
-Beside them, `runEffect` (`ui/src/lib/utils/effect.ts:8`) is `E.runPromise` under another name, and components call it 225 times in 66 files, so 73 `.svelte` files run Effects as uncancellable Promises.
+At `711f26fa`, after #548 to #550, they are 147 and 11, the 11 in 7 files.
+Beside them, `runEffect` (`ui/src/lib/utils/effect.ts:8`) is `E.runPromise` under another name, and components call it 225 times in 66 files, so 73 `.svelte` files run Effects as uncancellable Promises (222 times, 65 files and 68 files at `711f26fa`).
 
-The obvious rationale for a single runtime does not apply here, and the design has to say so or it will be built for the wrong reason. Every store already provides its layers exactly once, at module scope:
+The obvious rationale for a single runtime does not apply here, and the design has to say so or it will be built for the wrong reason. `messaging.store` and `weave.store` provide their layers inside each call; #494 changes the first.
+Every other store provides them at module scope:
 
 ```ts
 // ui/src/lib/stores/requests.store.svelte.ts (tail)
@@ -20,10 +22,10 @@ const requestsStore: RequestsStore = pipe(
 
 No component contains an `E.provide` at all. Store methods return `E.Effect<A, E>` with `R = never`, and components run them directly. So services are constructed once per store module, the Apollo client memoized inside `HreaServiceLive` is safe, and "build the layers once instead of per call" is already satisfied by a different mechanism. Effect's own docs confirm why this works: layer memoization is by reference equality, and locally-provided layers do not memoize by default.
 
-What the 23 direct component call sites, and the 225 `runEffect` calls beside them, actually cost is **cancellation**. `E.runPromise` returns a Promise and no fiber. A modal that unmounts mid-fetch cannot interrupt its own work; the request completes, resolves into a destroyed component, and its error path has nowhere to go.
+What the direct component call sites, and the `runEffect` calls beside them, actually cost is **cancellation**. `E.runPromise` returns a Promise and no fiber. A modal that unmounts mid-fetch cannot interrupt its own work; the request completes, resolves into a destroyed component, and its error path has nowhere to go.
 
 ```ts
-// ui/src/lib/components/users/UserDetailsModal.svelte:32
+// ui/src/lib/components/users/UserDetailsModal.svelte, as it was at f5c799ad; #549 converted it
 const status = await E.runPromise(
   administrationStore.getLatestStatusForEntity(user.original_action_hash!, ...)
 );
@@ -36,6 +38,9 @@ Secondary costs: no shared retry, timeout or telemetry policy, and no single sea
 Two phases. Phase 0 delivers the whole cancellation benefit with no runtime at all. Phase 1 adds the runtime once there is something for it to own.
 
 ### Phase 0: a task-running composable
+
+Built by #546, with follow-ups in #669.
+The sketch below is illustrative: the implementation in `ui/src/lib/composables/ui/useEffectTask.svelte.ts` also waits for the run it replaces to finish interrupting, keeps the caller's `$effect` from tracking what the task reads, adds `taskValue`, and is documented for reads only.
 
 ```ts
 // ui/src/lib/composables/ui/useEffectTask.svelte.ts
@@ -117,8 +122,6 @@ Stores then stop self-providing, and `useEffectTask` forks through `AppRuntime.r
 
 **This was built here once and removed on purpose.** Commit `58906914 refactor(runtime): centralize dependency injection with unified AppServicesTag` introduced `ui/src/lib/runtime/app-runtime.ts` with a `createAppRuntime()` that did `Layer.mergeAll` over all nine services, plus `documentation/architecture/app-runtime.md` describing it. Commit `e31c0324 refactor(architecture): remove application runtime abstraction and simplify service layer` (2025-09-29) deleted all of it: 32 files, 3,176 deletions against 646 insertions, roughly 2,530 net lines removed, including an 898-line `ui/tests/unit/runtime/app-runtime.test.ts`. Its stated reason was that the abstraction was complex and the simplification kept full functionality.
 
-The `DOCUMENTATION_INDEX.md` link to `architecture/app-runtime.md` still points at the deleted file, which is how this history surfaced.
-
 **What was actually removed, and what this document proposes, are not the same thing.**
 
 | | Removed in `e31c0324` | Proposed here |
@@ -171,7 +174,7 @@ Applied here: `HolochainClientServiceLive` and `HreaServiceLive` are clearly app
 
 **Gained.** Component-scoped cancellation. One seam for retry, timeout and telemetry. Effects stay values until the edge that runs them, which makes composables testable without a DOM.
 
-**Paid.** `ManagedRuntime.dispose()` closes the layer scope and poisons the runtime with `Effect.die`, but it does **not** interrupt fibers started with `runFork`; those fork against the global scheduler. Whatever `useEffectTask` forks, `useEffectTask` interrupts. A disposed runtime still passes `isManagedRuntime`, so that guard proves nothing about usability. The first `runSync` on an unbuilt layer goes through an async boundary and will throw unless the entire layer is synchronous, which is a real constraint given eleven of the thirteen services use `Layer.effect`.
+**Paid.** `ManagedRuntime.dispose()` closes the layer scope and poisons the runtime with `Effect.die`, but it does **not** interrupt fibers started with `runFork`; those fork against the global scheduler. Whatever `useEffectTask` forks, `useEffectTask` interrupts. A disposed runtime still passes `isManagedRuntime`, so that guard proves nothing about usability. The first `runSync` on an unbuilt layer goes through an async boundary and will throw unless the entire layer is synchronous, which is a real constraint given 13 of the 15 service layers use `Layer.effect` at `711f26fa`.
 
 **Import note.** `import { ManagedRuntime } from 'effect'` works on both 3.x and 4.x. `import * as MR from 'effect/ManagedRuntime'` is 3.x only, since Effect 4 dropped per-module export subpaths.
 
@@ -187,8 +190,10 @@ Applied here: `HolochainClientServiceLive` and `HreaServiceLive` are clearly app
 
 ## Migration
 
-1. Add `useEffectTask`, no other change. Convert the two riskiest component sites (`UserDetailsModal`, `OrganizationDetailsModal`). `UserDetailsModal.svelte:34` still awaits `E.runPromise`, although #134 is closed.
-2. Sweep the remaining 19 `.svelte` call sites.
+Steps 1 and 2 are partly done (#546, #548 to #550); 11 direct calls remain, and [08](08-implementation-plan.md) § Phase 0 says what holds them.
+
+1. Add `useEffectTask`, no other change. Convert the two riskiest component sites (`UserDetailsModal`, `OrganizationDetailsModal`). Both read as tasks since #549.
+2. Sweep the remaining `.svelte` call sites.
 3. Stop. Steps 1 and 2 are the scheduled work.
 4. Phase 1, only if revisited: add `AppLayer` and `AppRuntime`, then per store delete the trailing `E.provide` chain and construct through the runtime, one store per pull request, Service Types first. Read `e31c0324` before starting.
 

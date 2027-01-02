@@ -37,6 +37,8 @@ A cycle between two modules that each construct a singleton at module scope (`pi
 
 The convenience of a direct import is real. So is the cost: it is the mechanism by which a domain acquires an invisible dependency on another domain's initialization order.
 
+At `711f26fa` the 11 are `administration` to `users` and `organizations` (`:32`, `:33`), `hrea` to `users` (`:12`), `messaging` to `users`, `exchanges`, `requests` and `offers` (`:53`, `:55` to `:57`), and `requests` and `offers` to `users` and `serviceTypes` (`:13`, `:14` in each).
+
 ## Design
 
 Three replacements, chosen per call site by what the importing store actually needs.
@@ -77,7 +79,7 @@ const rows = $derived(
 );
 ```
 
-This is where nine of the thirteen belong: `requests` and `offers` import `users` and `serviceTypes` to decorate rows for display, `hrea` reads `users`, and `messaging` reads four stores. That is view concern, not store concern. The other four are the two cycles, which coordination breaks.
+This is where nine of the thirteen counted at `f5c799ad` belong: `requests` and `offers` import `users` and `serviceTypes` to decorate rows for display, `hrea` reads `users`, and `messaging` reads four stores. That is view concern, not store concern. The other four were the two cycles: #673 and #675 cut one import of each through option A, and the two that `administration` keeps are still to be placed (§ Migration).
 
 ### C. Cross-domain write, resolved by coordination
 
@@ -119,10 +121,15 @@ Scoped with an override so the rule applies inside `src/lib/stores/**` only. Com
 
 Order matters, because the cycles must break before the lint rule can go in.
 
-1. `administration` and `users`. Decide which direction is structural; the evidence says administration depends on users, not the reverse. Move `users.store`'s use of administration to option A or B.
-2. `administration` and `organizations`. Same treatment.
+1. `administration` and `users`. Done in #673. Decide which direction is structural; the evidence says administration depends on users, not the reverse. Move `users.store`'s use of administration to option A or B.
+2. `administration` and `organizations`. Same treatment. Done in #675.
 3. `requests` and `offers` toward `users` and `serviceTypes`. These are display joins; option B.
 4. Add the lint rule. It should pass on the first run, not require exceptions.
+
+The two imports `administration` keeps (`:32`, `:33`) have no row in [08](08-implementation-plan.md) yet, so the rule cannot pass until they are given one (raised on #628).
+
+**The four `messaging` imports belong to #494**, which rebuilds that store in the seven-layer pattern and reaches the other stores by whichever way this document settles; PR 1.8 takes the five display joins of `requests`, `offers` and `hrea`.
+#494 was planned as the first messaging pull request of alpha 3 and sits on the beta 1 milestone.
 
 ## Verification
 

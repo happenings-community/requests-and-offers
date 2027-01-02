@@ -16,7 +16,8 @@ So this is not a greenfield proposal. It is finishing a half-built path, and the
 
 ## What the client actually gives you
 
-Verified against `@holochain/client` 0.20.5, and unchanged in 0.21.0, the release paired with Holochain 0.7 that the project now pins:
+Verified against `@holochain/client` 0.20.5, and unchanged in 0.21.0, the release paired with Holochain 0.7 that `dev` pins.
+The draft #639 moves the app to Holochain 0.7.3 and `@holochain/client` 0.21.3; the signal field was not re-checked there:
 
 ```ts
 // lib/api/app/types.d.ts
@@ -144,9 +145,32 @@ const toStoreEvent = (s: RoSignal): [keyof StoreEvents, unknown] | null => {
 
 A signal carries hashes, not entities. Routing therefore has to fetch before emitting, which means the routing step is itself an Effect and can fail. That failure must not tear down the stream; `Stream.catchAll` back into the stream, log, and continue.
 
-### Polling stays
+### Polls give way to signals, fetching stays
 
-`holochain-open-dev/common` runs a 20 second poll alongside its signal subscriptions and documents signals as an optimization. Given signals are undelivered when the receiver is offline and carry no ordering guarantee, this design does the same: **signals reduce latency, they never replace fetching.** Cache expiry from [proposal 4a](04a-entity-lifecycle-states.md) remains the correctness mechanism.
+Soushi, 11 December: use signals as much as possible, to be idiomatic, and less home-made polling and watching.
+#649 carries it: every periodic poll is replaced by a reaction to a signal, except where no signal can arrive, and every poll that remains is named with its reason.
+A signal still triggers a read and never replaces one, since signals are undelivered when the receiver is offline and carry no ordering guarantee.
+A member who was away catches up through a read on open or on reconnect, not through a loop, and public data never sends a signal to every member.
+Cache expiry from [proposal 4a](04a-entity-lifecycle-states.md) remains the correctness mechanism.
+
+The periodic timers in `ui/src` at `711f26fa` (`git grep -n 'setInterval' -- ui/src`):
+
+| Where | Every | What it does |
+|---|---|---|
+| `NavBar.svelte:122` | 15 s | refreshes the member's exchanges |
+| `NavBar.svelte:175` | 60 s | refreshes the administrator's lists |
+| `routes/admin/+page.svelte:254` | 30 s | refreshes the application queue |
+| `useExchangeDetails.svelte.ts:292` | 15 s | re-reads an open exchange until it settles |
+| `useApprovalWatch.svelte.ts:157` | 15 s | re-reads a pending member's status (#329) |
+| `useMessagingWhileSignedIn.svelte.ts:40` | 15 s | re-reads conversations |
+| `messaging.store.svelte.ts:891` | 30 s | retries messages waiting in the outbox, a write retry rather than a read |
+| `useBackgroundAdminCheck.svelte.ts:63` | 60 s | re-checks whether the member is an administrator |
+| `routes/+layout.svelte:511` | 15 s | network status |
+| `NetworkStatusPopup.svelte:196` | 30 s | network configuration |
+
+Which of these keeps its timer, and why, is #649's to say.
+This also serves #12 (real-time signals across the app), and #51 (notifications) is meant to consume the same substrate.
+#649 is on the beta 1 milestone, while [08](08-implementation-plan.md) places remote-signal work after beta 1: the two are not reconciled.
 
 ## Consequences
 

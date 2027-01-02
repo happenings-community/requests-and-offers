@@ -2,20 +2,23 @@
 
 ## Problem
 
-47 `storeEventBus.on` sites at `f5c799ad` (42 at `bc0c0ac5`). The distribution matters more than the total:
+47 `storeEventBus.on` sites at `711f26fa` (42 at `bc0c0ac5`, 47 at `f5c799ad`, 48 at `fb7092e8`). The distribution matters more than the total:
 
 | Location | Count | Character |
 |---|---|---|
-| `stores/hrea.store.svelte.ts` | 18 | Cross-domain reactions buried in a store factory |
+| `stores/hrea.store.svelte.ts` | 19 | Cross-domain reactions buried in a store factory: 18 in `createEventSubscriptions`, and `exchanges:loaded` (#556) |
 | `utils/store-helpers/event-helpers.ts` | 7 | Generic factory, one per lifecycle event kind |
 | `components/hrea/test-page/*` | 12 | Dev-only surface |
-| Production components and routes | 10, in 7 files | `ActionBar` 2, `NavBar` 1, `UserDetailsModal` 1, `admin/+page` 2, `admin/users/+page` 1, `admin/users/status-history/+page` 2, `admin/organizations/status-history/+page` 1 |
+| Production components and routes | 9, in 6 files | `ActionBar` 2, `NavBar` 1, `UserDetailsModal` 1, `admin/+page` 2, `admin/users/status-history/+page` 2, `admin/organizations/status-history/+page` 1 |
 
-The production problem is 18 plus 10: the `hrea.store` factory and the production components, not the 47 total. Every component subscriber unsubscribes correctly, so this is not a leak. It is a traceability problem: the `StoreEvents` map declares 34 typed events (the three exchange events are new), the emit sites are clean, and the handler graph is readable nowhere.
+The production problem is 19 plus 9: the `hrea.store` factory and the production components, not the total. Every component subscriber unsubscribes correctly, so this is not a leak. It is a traceability problem: the `StoreEvents` map declares 35 typed events, the emit sites are clean, and the handler graph is readable nowhere.
 
-The chain that motivates the work: `users.store` emits `user:accepted`, `hrea.store` reacts inside its own factory by conditionally creating an hREA agent. Nothing in either file tells you the other exists.
+The chain that motivates the work: `administration.store` emits `user:accepted`, `hrea.store` reacts inside its own factory by conditionally creating an hREA agent. Nothing in either file tells you the other exists.
 
 ## Design
+
+The module is on `dev` since #671 (PR 1.1), wired in the root layout with an empty routing table; the listing below is illustrative, and `stores/store-coordination.ts` holds the real shape, a `ROUTES` array.
+No reaction has moved into it yet.
 
 One module owns every cross-domain subscription. Stores emit. Coordination routes. Components read reactive state and never subscribe.
 
@@ -77,7 +80,7 @@ onDestroy(initializeCoordination());
 
 ```mermaid
 sequenceDiagram
-  participant U as users.store
+  participant U as administration.store
   participant B as storeEventBus
   participant C as store-coordination
   participant H as hrea.store
@@ -122,9 +125,10 @@ Its 12 subscriptions are a dev surface exercising hREA directly. They are exempt
 
 ## Migration
 
-1. Create `store-coordination.ts` with the module docstring and an empty list. Wire it in `+layout.svelte`.
-2. Move the 18 `hrea.store` subscriptions across, one commit per source domain. The 18 `hreaStore.handle*` methods already exist (`hrea.store.svelte.ts:366`) and are wired through `createEventSubscriptions` (`:593`), so this is a pure move.
-3. Move the 10 production component and route subscriptions, in 7 files.
+1. Create `store-coordination.ts` with the module docstring and an empty list. Wire it in `+layout.svelte`. Done in #671.
+2. Move the 18 `hrea.store` subscriptions across, one commit per source domain. The 18 handlers already exist (`createEventHandlers`, `hrea.store.svelte.ts:362` at `711f26fa`) and are wired through `createEventSubscriptions` (`:617`), so this is a pure move.
+   The 19th subscription, `exchanges:loaded` (`:3061`), sits outside it and moves too.
+3. Move the 9 production component and route subscriptions, in 6 files.
 4. Add an ESLint `no-restricted-imports` rule forbidding `storeEvents` in `components/` and `routes/`, with an override for `components/hrea/test-page/`.
 
 ## Verification

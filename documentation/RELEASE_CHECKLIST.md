@@ -449,7 +449,7 @@ The workflow runs the heavy suites first through `workflow_call`, and a red swee
 
 **Decisions left to a human** (the workflow does not decide them, and neither does this checklist):
 
-- **Auto-update is Linux-only today.** v0.6.0-alpha.1 published `latest-linux.yml` and no macOS or Windows update metadata, so only Linux installs can update themselves. Whether that is acceptable for pre-releases, or the wrapper must publish the other two, is open.
+- **Auto-update is untested outside Linux.** v0.6.0-alpha.1 published only `latest-linux.yml`; v0.6.0-alpha.2 published `latest.yml` and `latest-mac.yml` too, on unsigned builds, and no update on macOS or Windows is on record. A pre-release is never offered as an update to another pre-release, since each has its own data folder.
 - **`--clobber` on a published tag.** Replacing assets under a tag that testers already installed leaves them on a build nothing tells them is replaced. A version bump is the preferred answer. Whether `--clobber` is ever acceptable is open, and when it is used, Build Acceptance G applies.
 
 **Not yet automated**: the Homebrew cask, and upgrading the edge nodes. The cask steps below still apply. For edge nodes, the release's `edge-node-config.json` installs it on the desktop network with `install_happ`, and `edge-node/health-check.sh --manifest <release-manifest.json>` says whether a node is actually on the release it claims.

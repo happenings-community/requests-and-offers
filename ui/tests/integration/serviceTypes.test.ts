@@ -1,6 +1,7 @@
 import { expect, describe, it, beforeEach, vi } from 'vitest';
 import { Effect as E, Layer } from 'effect';
 import type { ActionHash, Record } from '@holochain/client';
+import type { Page } from '$lib/types/holochain';
 import {
   createServiceTypesStore,
   type ServiceTypesStore
@@ -15,10 +16,7 @@ import {
 } from '$lib/services/zomes/serviceTypes.service';
 import { CacheServiceLive } from '$lib/utils/cache.svelte';
 import type { ServiceTypeInDHT } from '$lib/types/holochain';
-import {
-  createTestServiceType,
-  createMockServiceTypeRecord
-} from '../unit/test-helpers';
+import { createTestServiceType, createMockServiceTypeRecord } from '../unit/test-helpers';
 import { runEffect } from '$lib/utils/effect';
 import { fakeActionHash } from '@holochain/client';
 import { SERVICE_TYPE_CONTEXTS } from '@/lib/errors/error-contexts';
@@ -119,17 +117,24 @@ const createMockServiceTypesService = (
   getRequestsForServiceType: (hash: ActionHash) =>
     E.tryPromise({
       try: () =>
-        mockHolochainClient.callZome('service_types', 'get_requests_for_service_type', hash),
+        mockHolochainClient.callZome('service_types', 'get_requests_for_service_type', {
+          service_type_hash: hash,
+          page: {}
+        }),
       catch: (error: unknown) =>
         ServiceTypeError.fromError(error, SERVICE_TYPE_CONTEXTS.GET_REQUESTS_FOR_SERVICE_TYPE)
-    }).pipe(E.map((records: unknown) => records as Record[])),
+    }).pipe(E.map((records: unknown) => records as Page<Record>)),
 
   getOffersForServiceType: (hash: ActionHash) =>
     E.tryPromise({
-      try: () => mockHolochainClient.callZome('service_types', 'get_offers_for_service_type', hash),
+      try: () =>
+        mockHolochainClient.callZome('service_types', 'get_offers_for_service_type', {
+          service_type_hash: hash,
+          page: {}
+        }),
       catch: (error: unknown) =>
         ServiceTypeError.fromError(error, SERVICE_TYPE_CONTEXTS.GET_OFFERS_FOR_SERVICE_TYPE)
-    }).pipe(E.map((records: unknown) => records as Record[])),
+    }).pipe(E.map((records: unknown) => records as Page<Record>)),
 
   getServiceTypesForEntity: (input: GetServiceTypeForEntityInput) =>
     E.tryPromise({

@@ -63,8 +63,8 @@ describe('ServiceTypesStore', () => {
       getAllServiceTypes: vi
         .fn()
         .mockReturnValue(E.succeed({ pending: [], approved: [mockRecord], rejected: [] })),
-      getRequestsForServiceType: vi.fn().mockReturnValue(E.succeed([mockRecord])),
-      getOffersForServiceType: vi.fn().mockReturnValue(E.succeed([mockRecord])),
+      getRequestsForServiceType: vi.fn().mockReturnValue(E.succeed({ items: [], next: null })),
+      getOffersForServiceType: vi.fn().mockReturnValue(E.succeed({ items: [], next: null })),
       getServiceTypesForEntity: vi.fn().mockReturnValue(E.succeed([mockActionHash])),
       linkToServiceType: vi.fn().mockReturnValue(E.succeed(undefined)),
       unlinkFromServiceType: vi.fn().mockReturnValue(E.succeed(undefined)),

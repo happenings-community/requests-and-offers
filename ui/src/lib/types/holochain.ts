@@ -1,4 +1,4 @@
-import type { ActionHash } from '@holochain/client';
+import type { ActionHash, Timestamp } from '@holochain/client';
 
 export type UserType = 'creator' | 'advocate';
 
@@ -309,4 +309,24 @@ export type ReviewInput = {
   on_time: boolean;
   as_agreed: boolean;
   comment: string;
+};
+
+/** What a paged zome read takes (`paging::PageInput`). */
+export type PageInput = {
+  limit?: number;
+  before?: PageKey;
+  since?: Timestamp;
+};
+
+/** A page's cursor: the key of the last index link the zome examined. */
+export type PageKey = {
+  week: number;
+  timestamp: Timestamp;
+  create_link_hash: ActionHash;
+};
+
+/** One page, newest first. It can be short or empty; only `next: null` is the end. */
+export type Page<T> = {
+  items: { key: PageKey; original_action_hash: ActionHash; item: T }[];
+  next: PageKey | null;
 };

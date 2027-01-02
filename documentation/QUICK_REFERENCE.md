@@ -47,14 +47,10 @@ cd ui && bun run format       # Format frontend code
 cd ui && bun run check        # TypeScript check
 
 # Submodule management
-git submodule update --remote kangaroo-electron    # Update desktop app
-git submodule update --remote homebrew               # Update homebrew formula
+git submodule update --remote deployment/kangaroo-electron    # Update desktop app
+git submodule update --remote deployment/homebrew               # Update homebrew formula
 cd deployment/kangaroo-electron && yarn dev            # Desktop app development
 cd deployment/kangaroo-electron && yarn build:linux    # Build desktop app (also build:win, build:mac-arm64, build:mac-x64)
-
-# Deployment automation
-./deployment/scripts/deploy.sh deploy 0.1.X          # Full deployment
-./deployment/scripts/deploy.sh status               # Check deployment status
 ```
 
 ## 🏗️ Architecture Quick Reference
@@ -273,31 +269,19 @@ yarn build:mac-arm64
 yarn build:mac-x64
 
 # Update kangaroo submodule
-git submodule update --remote kangaroo-electron
+git submodule update --remote deployment/kangaroo-electron
 cd deployment/kangaroo-electron
 yarn  # Install any new dependencies
 ```
 
-### Deployment Automation
+### Release
 
-```bash
-# Full automated deployment (webapp + desktop + homebrew)
-./deployment/scripts/deploy.sh deploy 0.1.0
-
-# Dry run to preview actions
-./deployment/scripts/deploy.sh deploy 0.1.0 --dry-run
-
-# Check deployment status
-./deployment/scripts/deploy.sh status
-
-# Validate completed deployment
-./deployment/scripts/deploy.sh validate 0.1.0
-```
+A `v*` tag drives the release: see the [Deployment Guide](guides/deployment.md).
 
 ### Platform-Specific Builds
 
 The kangaroo desktop app supports:
-- **Windows**: `.exe` installer with code signing
+- **Windows**: `.exe` installer (not code signed)
 - **macOS**: DMG packages (Intel + Apple Silicon)
 - **Linux**: AppImage and .deb packages
 

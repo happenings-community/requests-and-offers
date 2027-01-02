@@ -449,7 +449,7 @@ The workflow runs the heavy suites first through `workflow_call`, and a red swee
 
 **Decisions left to a human** (the workflow does not decide them, and neither does this checklist):
 
-- **Auto-update is Linux-only today.** v0.6.0-alpha.1 published `latest-linux.yml` and no macOS or Windows update metadata, so only Linux installs can update themselves. Whether that is acceptable for pre-releases, or the wrapper must publish the other two, is open.
+- **Auto-update is untested outside Linux.** v0.6.0-alpha.1 published only `latest-linux.yml`; v0.6.0-alpha.2 published `latest.yml` and `latest-mac.yml` too, on unsigned builds, and no update on macOS or Windows is on record. A pre-release is never offered as an update to another pre-release, since each has its own data folder.
 - **`--clobber` on a published tag.** Replacing assets under a tag that testers already installed leaves them on a build nothing tells them is replaced. A version bump is the preferred answer. Whether `--clobber` is ever acceptable is open, and when it is used, Build Acceptance G applies.
 
 **Not yet automated**: the Homebrew cask, and upgrading the edge nodes. The cask steps below still apply. For edge nodes, the release's `edge-node-config.json` installs it on the desktop network with `install_happ`, and `edge-node/health-check.sh --manifest <release-manifest.json>` says whether a node is actually on the release it claims.
@@ -554,7 +554,7 @@ cat squashfs-root/resources/app.asar.unpacked/resources/conductor-config.yaml
 
 The config check above proves the conductor's settings. It does not prove which conductor binary reads them. v0.6.0-alpha.1 shipped a go-pion build against an iroh relay, and every config check passed.
 
-In each extracted bundle, hash the conductor and lair binaries. The bundled names are `holochain-v<VERSION>-<first 10 characters of the appId, space replaced by a hyphen>` and `lair-keystore-<same suffix>`, which is `holochain-v0.6.1-requests-a` for this app, with `.exe` on Windows. Locate them with `find` rather than trusting a path.
+In each extracted bundle, hash the conductor and lair binaries. The bundled names are `holochain-v<VERSION>-<first 10 characters of the appId, space replaced by a hyphen>` and `lair-keystore-<same suffix>`, which for this app is `holochain-v<bins.holochainVersion>-requests-a` (`holochain-v0.7.0-requests-a` for v0.6.0-alpha.2), with `.exe` on Windows. Locate them with `find` rather than trusting a path.
 
 ```bash
 find OUT_DIR -type f \( -name 'holochain-v*' -o -name 'lair-keystore-*' \) -exec shasum -a 256 {} +
@@ -582,7 +582,7 @@ lipo -archs PATH_TO_BINARY   # macOS Mach-O only
 
 A launch that reaches `Happ installed` proves one machine. "Online, no peers" with a single working install is not a network check, so this is a gate and not a post-release sweep.
 
-- [ ] **Two machines on two different networks**, running the same build with the same network seed, see each other within two minutes. Holochain 0.6.x retries a wrong peer choice at about 118 seconds, so wait the full two minutes before calling it a failure. The seed is the desktop one: `desktop.networkSeed` in `release-manifest.json`, which is the wrapper's `networkSeed`, not the hApp's.
+- [ ] **Two machines on two different networks**, running the same build with the same network seed, see each other within two minutes. Wait the full two minutes before calling it a failure: Holochain 0.6.x was seen to retry a wrong peer choice at about 118 seconds, and that delay has not been measured on 0.7. The seed is the desktop one: `desktop.networkSeed` in `release-manifest.json`, which is the wrapper's `networkSeed`, not the hApp's.
 - [ ] **Their DNA hashes match each other.** The cell folder names under the conductor's `databases` directory carry the DNA hash. Two installs that differ here are on two different networks however alike they look.
 - [ ] **Those hashes match `desktop.installedDnaHashes`** in `release-manifest.json`. A mismatch on one role means the prediction's assumption failed for that role (see the manifest script's header), and the question to settle is which side is right before anything is announced.
 

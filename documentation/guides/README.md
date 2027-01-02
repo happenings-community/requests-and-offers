@@ -11,7 +11,7 @@ For a high-level project overview, see the main [Project Overview](../project-ov
 - **[Contributing](./contributing.md)**: Development workflow, feature process, testing, and standards.
 - **[Web Development Mode](./web-dev-mode.md)**: `bun start:web`, the app in browser tabs with one URL per member.
 - **[Project Board Automation](./project-board-automation.md)**: The `Closes` and `Impl` markers, and the workflow that moves `Impl` issues on the board.
-- **[Kangaroo Deployment Process](./deployment.md)**: Complete guide for cross-platform desktop app deployment.
+- **[Deployment](./deployment.md)**: The tag-triggered release chain and the desktop wrapper.
 
 ## Available Guides
 
@@ -52,16 +52,14 @@ How the next version number is chosen:
 - Breaking changes batched into one network reset
 - Pre-releases and the rule after 1.0
 
-### [Kangaroo Deployment Process](./deployment.md)
+### [Deployment](./deployment.md)
 
-Comprehensive cross-platform desktop application deployment:
+From a tag to what people run:
 
-- Repository architecture and coordination
-- Complete 5-phase deployment workflow
-- Cross-platform build process (Windows, macOS, Linux)
-- Asset generation and distribution
-- Homebrew formula management
-- Security considerations and troubleshooting
+- What is released, and from which repository
+- The tag-triggered release chain
+- The desktop wrapper
+- What is still done by hand
 
 ## Guide Standards
 

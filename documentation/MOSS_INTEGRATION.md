@@ -1,7 +1,5 @@
 # Moss/Weave Integration
 
-> **Out of date:** The version table in section 10 predates the move to Holochain 0.7. Tracked in [#481](https://github.com/happenings-community/requests-and-offers/issues/481).
-
 This document describes how Requests & Offers integrates with the Weave/Moss ecosystem as a Moss Tool. It covers architecture, design decisions, and development setup.
 
 ## Overview
@@ -285,6 +283,8 @@ User opens R&O
 
 ## 8. Development Setup
 
+> The Weave CLI this repository pins runs Holochain 0.6, so this setup does not run the current hApp (see [section 10](#10-version-compatibility)).
+
 ### Directory structure
 
 ```
@@ -348,13 +348,20 @@ Key methods used from `@theweave/api`:
 
 ## 10. Version Compatibility
 
-| Package | Version |
-|---------|---------|
-| `@theweave/api` | 0.6.3 |
-| `@theweave/cli` | 0.15.10 |
-| Moss | 0.15.x |
-| Holochain | 0.6.x |
-| R&O | 0.3.0 |
+**The current R&O (Holochain 0.7) does not run in a stable Moss release.**
+The latest stable Moss, 0.15.8, runs Holochain 0.6.1, which cannot run a 0.7 hApp.
+Moss 0.16, built on Holochain 0.7, is at release candidate stage (`v0.16.0-rc.18`, 26 December 2026), and R&O has not been tested in it.
+
+| Package | In this repository | Line it belongs to |
+|---------|--------------------|--------------------|
+| `@theweave/api` | 0.6.3 (depends on `@holochain/client` 0.20) | Moss 0.15, Holochain 0.6 |
+| `@theweave/cli` | 0.15.10 (fetches Holochain 0.6.0) | Moss 0.15, Holochain 0.6 |
+| R&O | Holochain 0.7, `@holochain/client` 0.21 | Holochain 0.7 |
+
+So `bun run applet-dev` cannot run the current hApp, and the tool list in `weave/` still points at `0.3.0-alpha.1`.
+Release builds are also keyed to the network steward, which leaves a Moss group with no administrator ([progenitor.md](progenitor.md), *Release builds: the steward key*).
+
+The rest of this document describes the integration code as it is in `ui/`.
 
 ---
 

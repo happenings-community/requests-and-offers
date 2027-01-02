@@ -124,7 +124,8 @@ describe('the admin shell (forced dark mode, #205)', () => {
     ...globSync('src/routes/admin/**/*.svelte'),
     'src/lib/components/mediums-of-exchange/MediumOfExchangeForm.svelte',
     'src/lib/components/mediums-of-exchange/MediumOfExchangeSuggestionForm.svelte',
-    'src/lib/components/service-types/ServiceTypeForm.svelte'
+    'src/lib/components/service-types/ServiceTypeForm.svelte',
+    'src/lib/components/shared/status/StatusTable.svelte'
   ];
 
   it('finds the admin files', () => {

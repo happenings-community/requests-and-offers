@@ -210,6 +210,58 @@ mod tests {
   }
 
   #[test]
+  fn the_pages_together_hold_each_shown_item_once_in_order() {
+    // Up to four links share each timestamp, so a page often ends between two equal dates, and
+    // every third item is left out.
+    let entries = index_entries(
+      (1..=250).map(|n| (Timestamp(i64::from(n / 4)), hash(n), hash(n))),
+      |target| target,
+    );
+    let shown = |entry: &IndexEntry| entry.key.create_link_hash.get_raw_36()[1] % 3 != 0;
+    let whole: Vec<PageKey> = entries
+      .iter()
+      .filter(|entry| shown(entry))
+      .map(|entry| entry.key.clone())
+      .collect();
+
+    for limit in [1, 3, 7, 20, 100] {
+      let mut walked = Vec::new();
+      let mut before = None;
+      let mut pages = 0;
+      loop {
+        pages += 1;
+        assert!(
+          pages <= entries.len(),
+          "pages of {limit} never reach the end: the cursor does not move"
+        );
+        let input = PageInput {
+          limit: Some(limit),
+          before,
+          since: None,
+        };
+        let page = read_page(entries.clone(), &input, |batch| {
+          Ok(
+            batch
+              .iter()
+              .map(|entry| shown(entry).then_some(()))
+              .collect(),
+          )
+        })
+        .unwrap();
+        walked.extend(page.items.into_iter().map(|listed| listed.key));
+        before = page.next;
+        if before.is_none() {
+          break;
+        }
+      }
+      assert_eq!(
+        walked, whole,
+        "pages of {limit} skip, repeat or reorder an item"
+      );
+    }
+  }
+
+  #[test]
   fn a_limit_is_clamped_to_between_1_and_100_and_defaults_to_20() {
     let length = |limit| {
       read(

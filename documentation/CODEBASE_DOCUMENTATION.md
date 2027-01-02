@@ -515,109 +515,79 @@ Components follow **clean separation of concerns**:
 
 ## 🖥️ **Desktop Applications (Kangaroo)**
 
-### **Submodule Structure**
+The desktop app is an Electron wrapper, built with electron-vite, in its own repository: [requests-and-offers-kangaroo-electron](https://github.com/happenings-community/requests-and-offers-kangaroo-electron), a fork of Holochain's Kangaroo.
+Its [README](https://github.com/happenings-community/requests-and-offers-kangaroo-electron#readme) covers setup, local and CI builds, versioning, auto-updates, code signing and command line options.
 
-The project includes desktop applications as git submodules for unified development:
+### **Submodule Structure**
 
 ```
 requests-and-offers/
-├── deployment/                   # Deployment repositories as git submodules
-│   ├── kangaroo-electron/        # Desktop app repository (submodule)
-│   │   ├── src/                 # Electron application source code
-│   │   ├── pouch/               # WebHapp packaging directory
-│   │   ├── kangaroo.config.ts   # Desktop app configuration
-│   │   └── dist/                # Built applications
-│   ├── homebrew/                 # Homebrew formula repository (submodule)
-│   └── scripts/                  # Deployment automation scripts
-│       ├── deploy.sh            # Main deployment orchestrator
-│       ├── config/              # Configuration files
-│       └── lib/                 # Deployment utilities
+└── deployment/
+    ├── kangaroo-electron/        # Desktop wrapper (submodule)
+    │   ├── src/main/             # Electron main process: starts lair and Holochain, installs the hApp
+    │   ├── src/preload/          # What the app window and splash screen can call
+    │   ├── src/renderer/         # Splash, password and not-found pages
+    │   ├── scripts/              # Fetch binaries and webhapp, unpack, write configs, make icons
+    │   ├── templates/            # Conductor config and electron-builder templates
+    │   ├── pouch/                # The .webhapp to package
+    │   └── kangaroo.config.ts    # App id, version, network settings, binary versions and hashes
+    └── homebrew/                 # Homebrew tap (submodule)
 ```
+
+The `kangaroo-electron` submodule is pinned to a commit on the Holochain 0.6.1 line.
+Releases are built from the wrapper's `release` branch, which is on the Holochain line of the hApp: read versions and network settings there, not in the submodule.
+To build or test the current release line, clone the wrapper itself and check out its `release` branch.
 
 ### **Desktop App Architecture**
 
-The Kangaroo desktop applications are built using **Electron** (electron-vite) with the following architecture:
-
 ```mermaid
 graph TB
-    subgraph "Desktop Application Layer"
-        A[Electron Renderer]
-        B[Electron Main Process]
-        C[WebHapp Integration]
+    subgraph "Electron desktop app"
+        Main[Main process]
+        Window["App window: the SvelteKit UI, served from webhapp://"]
+        Lair[lair keystore process]
+        Conductor[Holochain conductor process]
     end
 
-    subgraph "WebHapp Layer"
-        D[SvelteKit Application]
-        E[Holochain Client]
-        F[hREA Framework]
-    end
-
-    subgraph "Platform Build System"
-        G[Windows Build]
-        H[macOS Build]
-        I[Linux Build]
-    end
-
-    A --> D
-    B --> E
-    D --> E
-    E --> F
-
-    A --> G
-    A --> H
-    A --> I
+    Main -->|starts| Lair
+    Main -->|starts and installs the hApp| Conductor
+    Main -->|opens| Window
+    Window -->|"zome calls to sign (IPC)"| Main
+    Main -->|signs with| Lair
+    Window -->|app websocket| Conductor
+    Conductor --> Lair
 ```
 
-### **Key Desktop Features**
+The conductor runs the hApp's DNAs, including hREA, and connects to peers through the bootstrap and relay servers set in `kangaroo.config.ts`.
 
-#### **Cross-Platform Support**
-- **Windows**: Installer (.exe) with code signing
-- **macOS**: DMG packages (Intel and Apple Silicon)
-- **Linux**: AppImage and .deb packages
+### **Packaging**
 
-#### **WebHapp Integration**
-- **Automatic Updates**: Seamless webhapp version synchronization
-- **Local Packaging**: WebHapp embedded in desktop application
-- **Network Configuration**: Production network settings for Holochain connectivity
+1. `yarn setup` installs dependencies, downloads the Holochain and lair binaries (checked by sha256), fetches the webhapp when `kangaroo.config.ts` names a URL, and writes the conductor and electron-builder configs.
+2. The build unpacks the `.webhapp` from `pouch/` into `resources/` (the UI and the `.happ`) and makes the icons from the UI's `icon.png`.
+3. electron-builder writes the installers to `dist/`: a Windows setup `.exe`, macOS `.dmg` files (arm64 and x64), and a Linux AppImage and `.deb`.
 
-#### **Development Workflow**
+The installers are not code signed (`macOSCodeSigning` and `windowsEVCodeSigning` are `false`).
+
+### **Development Workflow**
+
 ```bash
 # Clone with submodules
 git clone --recurse-submodules https://github.com/happenings-community/requests-and-offers.git
 
-# Update submodules to latest
-git submodule update --remote
-
-# Desktop app development
+# Desktop app development: pouch/ holds the packaged .webhapp; replace it with
+# your own (`bun run package` in this repository writes workdir/requests_and_offers.webhapp)
 cd deployment/kangaroo-electron
+yarn setup
 yarn dev
 
 # Build for production, one script per platform
 yarn build:linux   # or build:win, build:mac-arm64, build:mac-x64
 ```
 
-### **Deployment Automation**
+### **Release**
 
-The project includes comprehensive deployment automation:
-
-```bash
-# Full deployment (webapp + desktop + homebrew)
-./deployment/scripts/deploy.sh deploy 0.1.X
-
-# Desktop-specific deployment
-./deployment/scripts/lib/kangaroo-deployer.sh deploy 0.1.X
-
-# Homebrew formula updates
-./deployment/scripts/lib/homebrew-updater.sh update 0.1.X
-```
-
-**Automated Features**:
-- ✅ **Environment Validation**: Checks submodules, tools, and permissions
-- ✅ **WebApp Building**: Automated hApp compilation and packaging
-- ✅ **Desktop Builds**: Parallel builds across all platforms
-- ✅ **Asset Validation**: Comprehensive asset verification
-- ✅ **Homebrew Updates**: Automatic formula updates with checksums
-- ✅ **Rollback Capabilities**: One-command rollback if issues occur
+A `v*` tag drives the release: `.github/workflows/release.yml` publishes the main release and hands the webhapp to the desktop wrapper.
+See the [Deployment Guide](guides/deployment.md) and the [Release Checklist](RELEASE_CHECKLIST.md).
 
 ---
 
@@ -789,12 +759,12 @@ bun test
 cd ui && UI_PORT=8880 bun start
 cd ui && bun run test:unit
 
-# Desktop app development
-cd deployment/kangaroo-electron && yarn dev
+# Desktop app development (see Desktop Applications above)
+cd deployment/kangaroo-electron && yarn setup && yarn dev
 
 # Submodule management
-git submodule update --remote kangaroo-electron
-git submodule update --remote homebrew
+git submodule update --remote deployment/kangaroo-electron
+git submodule update --remote deployment/homebrew
 ```
 
 ### **Code Quality Pipeline**

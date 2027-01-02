@@ -353,9 +353,16 @@
                 </p>
               {/if}
             {/if}
-            <button class="variant-filled-secondary btn w-fit" onclick={handleStatusHistoryModal}>
-              Status History
-            </button>
+            <!-- Every revision's reason is in the history, an information request included, so only its coordinators and proposer see it, as on a member's own profile (#331, #513); administrators read it from the admin pages -->
+            {#if agentIsCoordinator || agentIsProposer}
+              <button
+                class="variant-filled-secondary btn w-fit"
+                onclick={handleStatusHistoryModal}
+                data-testid="status-history-button"
+              >
+                Status History
+              </button>
+            {/if}
           </div>
         </div>
       </header>

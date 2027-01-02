@@ -111,8 +111,8 @@ export function applyBlocks<T extends { from: AgentPubKey }>(
  *
  * Matched on a fragment rather than the whole sentence, so that rewording the tail does
  * not silently turn every queued message into a refusal. The zome's constant is
- * `DEVICES_NOT_FOUND` in `coordinator/messaging/src/message.rs`, and **its doc comment
- * points back here**: the two have to move together.
+ * `DEVICES_NOT_FOUND` in `dnas/requests_and_offers/utils/src/errors.rs` (#517), and
+ * **its doc comment points back here**: the two have to move together.
  */
 const DEVICES_NOT_FOUND_FRAGMENT = "could not reach that member's devices";
 

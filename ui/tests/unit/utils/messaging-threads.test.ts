@@ -460,7 +460,7 @@ describe('isDevicesNotFound', () => {
    * If this throws, the constant has moved or been reshaped, and that is the right
    * outcome: the two sides have to move together.
    */
-  const ZOME_SOURCE = 'dnas/requests_and_offers/zomes/coordinator/messaging/src/message.rs';
+  const ZOME_SOURCE = 'dnas/requests_and_offers/utils/src/errors.rs';
 
   const zomeLiteral = (): string => {
     // Vitest runs with the working directory at `ui/`, but do not depend on it: try the
@@ -477,14 +477,14 @@ describe('isDevicesNotFound', () => {
     const match = source.match(/pub const DEVICES_NOT_FOUND: &str = "([^"]*)";/);
     if (!match) {
       throw new Error(
-        'DEVICES_NOT_FOUND not found as a single-line literal in message.rs. It is kept on ' +
+        'DEVICES_NOT_FOUND not found as a single-line literal in errors.rs. It is kept on ' +
           'one line precisely so this can read it; see the comment above the constant.'
       );
     }
     return match[1].replace(/\\'/g, "'");
   };
 
-  it("recognises the zome's own string, read from message.rs", () => {
+  it("recognises the zome's own string, read from errors.rs", () => {
     expect(isDevicesNotFound(zomeLiteral())).toBe(true);
   });
 
@@ -1059,7 +1059,7 @@ describe('the composer byte budget', () => {
  * **The limit, read from the zome itself.** The app's `MAX_CONTENT_BYTES` mirrors the
  * coordinator's, and a mirror that drifts lets the composer offer to send what the zome
  * refuses, or refuse what it would take. So the zome's constant is read out of
- * `message.rs` and evaluated, as the `DEVICES_NOT_FOUND` contract above is.
+ * `message.rs` and evaluated, as the `DEVICES_NOT_FOUND` contract above reads `errors.rs`.
  *
  * **To make this go red:** change either constant on its own.
  */

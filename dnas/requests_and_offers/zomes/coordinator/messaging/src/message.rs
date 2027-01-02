@@ -10,25 +10,9 @@ use crate::roles::{require_enabled, require_holder, role_holders, RoleDirection,
 use crate::{send_nudge, SendNudgeInput};
 use utils::grants::{can_i, Ability};
 
-/// Returned when a member's agent keys cannot be found from this device right now.
-///
-/// **It never means the member has none.** A member cannot create a profile or a listing
-/// without an agent key, so the list is never genuinely empty. What an empty lookup means
-/// is that *this* device could not find them: `get_user_agents` reads links with
-/// `GetStrategy::Network`, which `holochain_integrity_types` 0.7.0 documents at
-/// `src/get_strategy.rs:9-10` as falling back to locally cached metadata, so with no
-/// network and a cold cache it returns nothing at all.
-///
-/// The old wording, "That member has no agent keys", reported that as the recipient's
-/// fault. It is a condition of this device, it passes on its own, and the caller should
-/// wait and try again rather than tell the member something untrue. The interface matches
-/// on this string to hold the message in its outbox, so **changing the text means
-/// changing it there too** (`ui/src/lib/utils/messaging-threads.ts`, added by #308).
-/// **One line, no continuation.** A `\` continuation here once collapsed into four
-/// spaces inside the sentence, which both test suites happily matched while the real
-/// string did not. #308's UI test reads this literal straight out of this file, so it
-/// stays on one line and stays easy to extract.
-pub const DEVICES_NOT_FOUND: &str = "Could not reach that member's devices just now. The message has not been sent; try again in a moment.";
+/// The send's refusal when no device of a recipient can be found; kept with its
+/// reasoning beside `MessagingError::DevicesNotFound` in `utils::errors` (#517).
+pub use utils::errors::DEVICES_NOT_FOUND;
 
 /// Largest message content this zome will encrypt and send: **3 KiB**.
 ///
@@ -433,7 +417,7 @@ fn deliver(
     }
   }
   if agents.is_empty() {
-    return Err(MessagingError::DevicesNotFound(DEVICES_NOT_FOUND.to_string()).into());
+    return Err(MessagingError::DevicesNotFound.into());
   }
 
   let mut sent = Vec::with_capacity(agents.len());

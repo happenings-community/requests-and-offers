@@ -200,11 +200,31 @@ pub enum MessagingError {
   #[error("A send needs a send ID, so that one with no answer can be checked before it is tried again")]
   SendIdMissing,
 
-  /// Carries `messaging::message::DEVICES_NOT_FOUND`, which the coordinator keeps beside
-  /// the reasoning for its wording.
-  #[error("{0}")]
-  DevicesNotFound(String),
+  /// No device of a recipient could be found from this device: nothing was written, so the
+  /// interface holds the message and tries again. Its text is `DEVICES_NOT_FOUND`, below.
+  #[error("{}", DEVICES_NOT_FOUND)]
+  DevicesNotFound,
 }
+
+/// Returned when a member's agent keys cannot be found from this device right now.
+///
+/// **It never means the member has none.** A member cannot create a profile or a listing
+/// without an agent key, so the list is never genuinely empty. What an empty lookup means
+/// is that *this* device could not find them: `get_user_agents` reads links with
+/// `GetStrategy::Network`, which `holochain_integrity_types` 0.7.0 documents at
+/// `src/get_strategy.rs:9-10` as falling back to locally cached metadata, so with no
+/// network and a cold cache it returns nothing at all.
+///
+/// The old wording, "That member has no agent keys", reported that as the recipient's
+/// fault. It is a condition of this device, it passes on its own, and the caller should
+/// wait and try again rather than tell the member something untrue. The interface matches
+/// on this string to hold the message in its outbox, so **changing the text means
+/// changing it there too** (`ui/src/lib/utils/messaging-threads.ts`, added by #308).
+/// **One line, no continuation.** A `\` continuation here once collapsed into four
+/// spaces inside the sentence, which both test suites happily matched while the real
+/// string did not. #308's UI test reads this literal straight out of this file, so it
+/// stays on one line and stays easy to extract.
+pub const DEVICES_NOT_FOUND: &str = "Could not reach that member's devices just now. The message has not been sent; try again in a moment.";
 
 impl From<CommonError> for WasmError {
   fn from(err: CommonError) -> Self {
@@ -1502,5 +1522,18 @@ mod validation_reason_tests {
       ListingValidationError::AmountWithoutUnit,
       "an amount must name its unit",
     );
+  }
+}
+
+#[cfg(test)]
+mod messaging_error_tests {
+  use super::*;
+
+  /// The interface matches on this text to hold a message in its outbox (#308), so the
+  /// variant prints the constant and nothing else (#517).
+  #[test]
+  fn devices_not_found_prints_its_constant() {
+    assert_eq!(MessagingError::DevicesNotFound.to_string(), DEVICES_NOT_FOUND);
+    assert!(DEVICES_NOT_FOUND.to_lowercase().contains("could not reach that member's devices"));
   }
 }

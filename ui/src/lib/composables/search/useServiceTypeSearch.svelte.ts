@@ -116,7 +116,9 @@ export function useServiceTypeSearch(
 
   return {
     searchState: state,
-    hasActiveFilters,
+    get hasActiveFilters() {
+      return hasActiveFilters;
+    },
     filterServiceTypes,
     clearAllFilters,
     updateSearchTerm,

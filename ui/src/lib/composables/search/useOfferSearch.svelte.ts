@@ -72,7 +72,9 @@ export function useOfferSearch(options: OfferSearchOptions = {}): OfferSearchRet
 
   return {
     searchState: state,
-    hasActiveFilters,
+    get hasActiveFilters() {
+      return hasActiveFilters;
+    },
     filterOffers,
     clearAllFilters,
     updateSearchTerm

@@ -87,7 +87,9 @@ export function useUserSearch(options: UserSearchOptions = {}): UserSearchReturn
 
   return {
     searchState: state,
-    hasActiveFilters,
+    get hasActiveFilters() {
+      return hasActiveFilters;
+    },
     filterUsers,
     clearAllFilters,
     updateSearchTerm,

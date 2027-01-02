@@ -72,7 +72,9 @@ export function useRequestSearch(options: RequestSearchOptions = {}): RequestSea
 
   return {
     searchState: state,
-    hasActiveFilters,
+    get hasActiveFilters() {
+      return hasActiveFilters;
+    },
     filterRequests,
     clearAllFilters,
     updateSearchTerm

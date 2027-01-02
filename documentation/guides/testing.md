@@ -456,6 +456,14 @@ bun run test:sweettest:offers
 bun run test:sweettest:users
 bun run test:sweettest:organizations
 bun run test:sweettest:administration
+bun run test:sweettest:service-types-status
+bun run test:sweettest:mediums-of-exchange
+bun run test:sweettest:exchanges
+bun run test:sweettest:misc
+bun run test:sweettest:grants
+bun run test:sweettest:messaging
+bun run test:sweettest:timeframes
+bun run test:sweettest:integrity
 
 # Backend Sweettest tests (requires Nix)
 nix develop --command cargo test --manifest-path tests/sweettest/Cargo.toml

@@ -343,7 +343,7 @@ One page of the offers a service type lists. `get_offers_for_service_type` in th
 
 **Returns:**
 
-- `Page<Record>`: Each offer's latest revision, only when one of the links points at that revision and its status is active. Archived offers are left out. A read examines at most 100 entries, and `next` is the last one examined. A offer whose update links cannot be read is skipped and logged. A target whose root is not reachable yet counts as its own root, so a stale active revision can show until gossip brings the root
+- `Page<Record>`: Each offer's latest revision, only when one of the links points at that revision and its status is active. Archived offers are left out. A read examines at most 100 entries, and `next` is the last one examined. An offer whose update links cannot be read is skipped and logged. A target whose root is not reachable yet counts as its own root, so a stale active revision can show until gossip brings the root
 
 ### Get Organization Offers
 

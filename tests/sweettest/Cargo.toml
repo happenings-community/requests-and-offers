@@ -24,6 +24,7 @@ rmp-serde  = "1"
 holochain_serialized_bytes = { workspace = true }
 # For record_op_premise: it writes one op's verdict straight into a conductor's
 # DHT database, which the store's own API refuses for a locally validated op.
+# For read_premises: it writes links with chosen dates into a source chain.
 holochain_state = "=0.7.0"
 sodoken = "0.1"
 sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "sqlite"] }
@@ -119,6 +120,10 @@ path = "tests/messaging.rs"
 [[test]]
 name = "messaging_roles"
 path = "tests/messaging_roles.rs"
+
+[[test]]
+name = "read_premises"
+path = "tests/read_premises.rs"
 
 [[test]]
 name = "record_op_premise"

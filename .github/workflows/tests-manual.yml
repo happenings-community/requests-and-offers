@@ -107,6 +107,7 @@ jobs:
           - exchanges_attacks
           - exchanges_attacks_review
           - mediums_of_exchange
+          - read_premises
           - record_op_premise
           - administration_administrator_management
           - administration_progenitor

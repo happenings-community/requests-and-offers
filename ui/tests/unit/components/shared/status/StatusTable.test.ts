@@ -55,6 +55,7 @@ describe('StatusTable', () => {
     ['pending', 'Pending', 'variant-soft-warning'],
     ['accepted', 'Accepted', 'variant-soft-success'],
     ['rejected', 'Rejected', 'variant-soft-error'],
+    ['archived', 'Archived', 'variant-soft-surface'],
     ['suspended indefinitely', 'Suspended indefinitely', 'variant-soft-error']
   ] as const)('shows "%s" as a chip reading "%s"', (status_type, label, variant) => {
     render(StatusTable, { props: { statusHistory: [revision({ status_type })] } });
@@ -73,5 +74,18 @@ describe('StatusTable', () => {
     render(StatusTable, { props: { statusHistory: [ended] } });
     const expected = { label: 'Suspended temporarily', variant: 'variant-soft-error' };
     expect(chips()).toEqual([expected, expected]);
+  });
+
+  it('shows N/A and no chip for a revision whose status is missing', () => {
+    const withoutStatus = { ...revision({}), status: undefined } as unknown as Revision;
+    const { container } = render(StatusTable, { props: { statusHistory: [withoutStatus] } });
+    expect(screen.queryAllByTestId('history-status')).toEqual([]);
+    expect(container.querySelector('tbody td:nth-child(3)')?.textContent?.trim()).toBe('N/A');
+  });
+
+  it('says so when there is no history, in the colour of the text around it', () => {
+    // It sits on the window's surface-500 in light mode, where a surface grey vanishes.
+    render(StatusTable, { props: { statusHistory: [] } });
+    expect(screen.getByText('No status history found.').className).not.toMatch(/text-surface/);
   });
 });

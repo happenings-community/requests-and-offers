@@ -19,6 +19,8 @@ The typed `StoreEvents` map already makes a faithful log possible in a few dozen
 ## Design
 
 Not time travel. Just the log.
+Built by #545 in `ui/src/lib/stores/event-log.ts`; the samples below are the design's sketch, and the source file is the reference.
+No store slice is recorded.
 
 ```ts
 // ui/src/lib/stores/event-log.ts
@@ -33,7 +35,7 @@ export type LogEntry = {
   readonly event: keyof StoreEvents | `signal:${ZomeName}`;
   readonly payload: unknown;
   readonly origin: 'local' | 'signal';
-  readonly slice?: unknown;      // snapshot of the affected store slice, dev only
+  readonly source?: string;      // the store call behind a status event
 };
 
 const CAPACITY = 500;
@@ -101,13 +103,13 @@ A log is worth much more when two of them can be lined up. Each entry carries `a
 
 **Gained.** A reproducible artifact to attach to a bug report. Direct support for [proposal 5](05-conductor-signals.md): the `origin` field answers "did a store say this, or did a zome signal it", which is the first question in every signal bug, including echo suppression. Until signals are routed onto the bus (PR 3.3), the domain zomes' signals go straight to the log, and they are always this agent's own commits (#629).
 
-**Paid.** Almost nothing. Guarded by `dev`, so it compiles out of production builds. The ring buffer is bounded. The one real cost is the slice snapshot, which is why `slice` is optional and off by default; deep-cloning a store's data on every event would be noticeable on list-heavy admin screens.
+**Paid.** Almost nothing. Guarded by `dev`, so it compiles out of production builds. The ring buffer is bounded. A slice snapshot was left out: deep-cloning a store's data on every event would be noticeable on list-heavy admin screens.
 
 **Superseded.** `emitStatusUpdate` and its emoji `console.log` were deleted in PR 0.2 (#547). It was the same idea, worse, for two events; the two status events now go through `emit`, which records their `source` in the log.
 
 ## Alternatives considered
 
-**Full time travel, as Foldkit's DevTools provide.** Foldkit can replay because it has one Model and a pure `update`. Nine independent rune stores have no single snapshot to restore. Genuinely blocked, not merely expensive, unless [proposal 6](06-pure-state-modules.md) lands for every domain first, at which point replaying per domain becomes possible and this document can be revisited.
+**Full time travel, as Foldkit's DevTools provide.** Foldkit can replay because it has one Model and a pure `update`. Eleven independent rune stores have no single snapshot to restore. Genuinely blocked, not merely expensive, unless [proposal 6](06-pure-state-modules.md) lands for every domain first, at which point replaying per domain becomes possible and this document can be revisited.
 
 **Redux DevTools protocol.** Would give a real UI for free. Rejected as a first step: the adapter work exceeds the value of a `console.table`, and the protocol assumes a single store.
 

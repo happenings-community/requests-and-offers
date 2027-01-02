@@ -11,6 +11,43 @@
   - `mediums_of_exchange_integrity`: Handles data validation, entry definitions, and validation rules.
   - `mediums_of_exchange_coordinator`: Provides externally callable functions for business logic, interacting with the integrity zome and managing data flows.
 
+## Coordinator externs
+
+Every `#[hdk_extern]` in `zomes/coordinator/mediums_of_exchange/src/medium_of_exchange.rs`, `zomes/coordinator/mediums_of_exchange/src/lib.rs`, with its signature.
+
+```rust
+pub fn suggest_medium_of_exchange(input: MediumOfExchangeInput) -> ExternResult<Record>
+pub fn create_medium_of_exchange(input: MediumOfExchangeInput) -> ExternResult<Record>
+pub fn update_medium_of_exchange(input: UpdateMediumOfExchangeInput) -> ExternResult<Record>
+pub fn delete_medium_of_exchange(medium_of_exchange_hash: ActionHash) -> ExternResult<()>
+pub fn get_medium_of_exchange(medium_of_exchange_hash: ActionHash) -> ExternResult<Option<Record>>
+pub fn get_latest_medium_of_exchange_record(original_action_hash: ActionHash) -> ExternResult<Option<Record>>
+pub fn resolve_to_original(action_hash: ActionHash) -> ExternResult<ActionHash>
+pub fn get_all_mediums_of_exchange(_: ()) -> ExternResult<Vec<Record>>
+pub fn get_pending_mediums_of_exchange(_: ()) -> ExternResult<Vec<Record>>
+pub fn get_approved_mediums_of_exchange(_: ()) -> ExternResult<Vec<Record>>
+pub fn get_rejected_mediums_of_exchange(_: ()) -> ExternResult<Vec<Record>>
+pub fn approve_medium_of_exchange(medium_of_exchange_hash: ActionHash) -> ExternResult<()>
+pub fn reject_medium_of_exchange(medium_of_exchange_hash: ActionHash) -> ExternResult<()>
+pub fn get_requests_for_medium_of_exchange(medium_of_exchange_hash: ActionHash) -> ExternResult<Vec<Record>>
+pub fn get_offers_for_medium_of_exchange(medium_of_exchange_hash: ActionHash) -> ExternResult<Vec<Record>>
+pub fn get_medium_of_exchange_for_entity(input: GetMediumOfExchangeForEntityInput) -> ExternResult<Option<ActionHash>>
+pub fn link_to_medium_of_exchange(input: MediumOfExchangeLinkInput) -> ExternResult<()>
+pub fn unlink_from_medium_of_exchange(input: MediumOfExchangeLinkInput) -> ExternResult<()>
+pub fn update_medium_of_exchange_links(input: UpdateMediumOfExchangeLinksInput) -> ExternResult<()>
+pub fn get_mediums_of_exchange_for_entity(input: GetMediumOfExchangeForEntityInput) -> ExternResult<Vec<ActionHash>>
+pub fn delete_all_medium_of_exchange_links_for_entity(input: GetMediumOfExchangeForEntityInput) -> ExternResult<()>
+pub fn is_medium_of_exchange_approved(medium_of_exchange_hash: ActionHash) -> ExternResult<bool>
+```
+
+Callbacks the conductor runs, and the remote-signal entry point:
+
+```rust
+pub fn init(_: ()) -> ExternResult<InitCallbackResult>
+#[hdk_extern(infallible)]
+pub fn post_commit(committed_actions: Vec<SignedActionHashed>)
+```
+
 ## 2. Integrity Zome (`mediums_of_exchange_integrity`)
 
 ### 2.1. Entry Types
@@ -166,6 +203,12 @@ Input/Output structs are defined in Rust for type safety and clarity.
   - **Description**: Gets the latest version of a medium of exchange given the original action hash, or any revision's, which it resolves to the chain root first (#229).
   - **Access Control**: Public.
   - **Returns**: Latest version `Record` or original if no updates.
+
+- **`resolve_to_original(action_hash: ActionHash) -> ExternResult<ActionHash>`**
+  - **Description**: The chain root of any revision hash. It is not specific to mediums of exchange.
+
+- **`get_medium_of_exchange_for_entity(input: GetMediumOfExchangeForEntityInput) -> ExternResult<Option<ActionHash>>`**
+  - **Description**: The first medium of exchange a request or offer names, or `None`.
 
 - **`get_all_mediums_of_exchange() -> ExternResult<Vec<Record>>`**
   - **Description**: Retrieves all `MediumOfExchange` entries regardless of status.

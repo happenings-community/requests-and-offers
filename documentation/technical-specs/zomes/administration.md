@@ -21,7 +21,7 @@ Key properties:
 
 ### Progenitor Externs
 
-One public function is available in the `administration` coordinator for checking progenitor status:
+One function is available in the `administration` coordinator for checking progenitor status:
 
 ```rust
 // Check if the current calling agent is the network progenitor
@@ -35,6 +35,51 @@ pub fn is_progenitor(_: ()) -> ExternResult<bool>
 ### Administrator Registration
 
 The first administrator is registered automatically when the progenitor calls `create_user` (production mode). In dev mode (no progenitor key configured), nobody is registered by `create_user`: the first administrator claims the seat with `users_organizations::claim_first_administrator`, refused once an administrator is visible (#600). Subsequent administrators are added explicitly via `add_administrator` (which requires an existing administrator or the progenitor to call it).
+
+## Coordinator externs
+
+Every `#[hdk_extern]` in `zomes/coordinator/administration/src/administration.rs`, `zomes/coordinator/administration/src/status.rs`, `zomes/coordinator/administration/src/grants.rs`, `zomes/coordinator/administration/src/lib.rs`, with its signature.
+
+```rust
+pub fn is_progenitor(_: ()) -> ExternResult<bool>
+pub fn add_administrator(input: EntityActionHashAgents) -> ExternResult<bool>
+pub fn get_all_administrators_links(entity: String) -> ExternResult<Vec<Link>>
+pub fn check_if_entity_is_administrator(input: EntityActionHash) -> ExternResult<bool>
+pub fn check_if_agent_is_administrator(input: EntityAgent) -> ExternResult<bool>
+pub fn remove_administrator(input: EntityActionHashAgents) -> ExternResult<bool>
+pub fn create_status(input: EntityActionHash) -> ExternResult<Record>
+fn get_entity_status_link(input: EntityActionHash) -> ExternResult<Link>
+pub fn get_latest_status_record(original_action_hash: ActionHash) -> ExternResult<Option<Record>>
+pub fn get_latest_status(original_action_hash: ActionHash) -> ExternResult<Option<Status>>
+pub fn get_latest_status_record_for_entity(input: EntityActionHash) -> ExternResult<Option<Record>>
+pub fn get_latest_status_for_entity(input: EntityActionHash) -> ExternResult<Option<Status>>
+pub fn create_accepted_entity_link(input: EntityActionHash) -> ExternResult<bool>
+pub fn get_accepted_entities(entity: String) -> ExternResult<Vec<Link>>
+pub fn check_if_entity_is_accepted(input: EntityActionHash) -> ExternResult<bool>
+pub fn get_all_revisions_for_status(original_status_hash: ActionHash) -> ExternResult<Vec<Record>>
+pub fn update_entity_status(input: UpdateEntityActionHash) -> ExternResult<Record>
+pub fn suspend_entity_temporarily(input: SuspendEntityInput) -> ExternResult<bool>
+pub fn suspend_entity_indefinitely(input: SuspendEntityInput) -> ExternResult<bool>
+pub fn unsuspend_entity_if_time_passed(input: UpdateInput) -> ExternResult<bool>
+pub fn unsuspend_entity(input: UpdateInput) -> ExternResult<bool>
+pub fn delete_status(input: EntityActionHash) -> ExternResult<bool>
+pub fn get_live_administrator_agents(_: ()) -> ExternResult<Vec<AgentPubKey>>
+pub fn is_there_an_administrator(_: ()) -> ExternResult<bool>
+pub fn can(input: CanInput) -> ExternResult<Option<ActionHash>>
+pub fn grant_role(input: GrantRoleInput) -> ExternResult<ActionHash>
+pub fn revoke_role(input: RevokeRoleInput) -> ExternResult<ActionHash>
+pub fn revoke_roles_of(input: RevokeRolesOfInput) -> ExternResult<usize>
+pub fn get_agent_grants(agent: AgentPubKey) -> ExternResult<Vec<Record>>
+pub fn get_all_grants_for_role(role: Role) -> ExternResult<Vec<Record>>
+```
+
+Callbacks the conductor runs, and the remote-signal entry point:
+
+```rust
+pub fn init(_: ()) -> ExternResult<InitCallbackResult>
+#[hdk_extern(infallible)]
+pub fn post_commit(committed_actions: Vec<SignedActionHashed>)
+```
 
 ## Technical Implementation
 
@@ -190,7 +235,7 @@ pub fn update_entity_status(input: UpdateEntityActionHash) -> ExternResult<Recor
 ##### `get_entity_status_link`
 
 ```rust
-pub fn get_entity_status_link(input: EntityActionHash) -> ExternResult<Link>
+fn get_entity_status_link(input: EntityActionHash) -> ExternResult<Link>
 ```
 
 - Retrieves status link for entity
@@ -233,7 +278,24 @@ pub fn get_latest_status_for_entity(input: EntityActionHash) -> ExternResult<Opt
 - Gets entity's latest status entry
 - Returns optional status
 
+##### `get_all_revisions_for_status`
+
+```rust
+pub fn get_all_revisions_for_status(original_status_hash: ActionHash) -> ExternResult<Vec<Record>>
+```
+
+- Every revision of a status; any hash in the chain is accepted
+
 #### Status Management Functions
+
+##### `delete_status`
+
+```rust
+pub fn delete_status(input: EntityActionHash) -> ExternResult<bool>
+```
+
+- Takes the entity out of the status index: deletes its `AcceptedEntity` and `EntityStatus` links
+- The `Status` entries stand, since validation refuses their deletion
 
 ##### `suspend_entity_temporarily`
 
@@ -282,15 +344,6 @@ pub fn create_accepted_entity_link(input: EntityActionHash) -> ExternResult<bool
 ```
 
 - Creates link for accepted entity
-- Returns success boolean
-
-##### `delete_accepted_entity_link`
-
-```rust
-pub fn delete_accepted_entity_link(input: EntityActionHash) -> ExternResult<bool>
-```
-
-- Removes accepted entity link
 - Returns success boolean
 
 ##### `get_accepted_entities`
@@ -428,7 +481,7 @@ add_administrator(input)?; // idempotent — safe to call even if already admin
 
 ```rust
 // Create entity status
-let status = create_status(entity_hash)?;
+let status = create_status(EntityActionHash { entity, entity_original_action_hash })?;
 
 // Suspend temporarily
 let suspend_input = SuspendEntityInput {
@@ -437,7 +490,7 @@ let suspend_input = SuspendEntityInput {
     status_original_action_hash: status_hash,
     status_previous_action_hash: prev_hash,
     reason: "Violation".to_string(),
-    duration: Some(Duration::days(7)),
+    duration_in_days: Some(7),
 };
 suspend_entity_temporarily(suspend_input)?;
 

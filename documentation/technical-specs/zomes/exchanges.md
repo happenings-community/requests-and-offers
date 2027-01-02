@@ -12,6 +12,26 @@
 
 The reasoning behind the six-entry shape: [`documentation/architecture/EXCHANGE_RECORD.md`](../../architecture/EXCHANGE_RECORD.md).
 
+## Coordinator externs
+
+Every `#[hdk_extern]` in `zomes/coordinator/exchanges/src/exchange.rs`, with its signature.
+
+```rust
+pub fn create_interest(input: CreateInterestInput) -> ExternResult<Record>
+pub fn withdraw_interest(interest: ActionHash) -> ExternResult<ActionHash>
+pub fn get_interests_for_listing(listing: ActionHash) -> ExternResult<Vec<Record>>
+pub fn get_my_interests(_: ()) -> ExternResult<Vec<Record>>
+pub fn create_agreement(input: CreateAgreementInput) -> ExternResult<Record>
+pub fn counter_agreement(input: CounterAgreementInput) -> ExternResult<Record>
+pub fn respond_to_agreement(input: RespondInput) -> ExternResult<Record>
+pub fn complete_agreement(agreement: ActionHash) -> ExternResult<Record>
+pub fn review_agreement(input: ReviewInput) -> ExternResult<Record>
+pub fn cancel_agreement(input: CancelInput) -> ExternResult<Record>
+pub fn get_exchange(agreement: ActionHash) -> ExternResult<Exchange>
+pub fn get_my_exchanges(_: ()) -> ExternResult<Vec<Exchange>>
+pub fn get_exchanges_for_listing(listing: ActionHash) -> ExternResult<Vec<Exchange>>
+```
+
 ## 2. Integrity Zome (`exchanges_integrity`)
 
 ### 2.1. Entry Types

@@ -9,6 +9,31 @@ This page covers the signal layer (sections 1 to 5, #213) and the encrypted inbo
 - **A nudge carries one `ActionHash` and never content.** What it points at is stored data that validation has seen, a nudge cannot push arbitrary bytes at another agent's UI, and no size bound is needed because the hash is fixed-length. A receipt is the exception: it carries a time that no validation sees, which is the sender's claim and nothing more.
 - **Zome structure**: the signal layer described in sections 2 to 5 needs no entry or link types. The inbox (section 6) adds an integrity zome, `messaging_integrity`, with one entry type and one link type, and so is part of the DNA hash. #364 removes three private entry types from it and changes what `recv_remote_signal` takes, so it changes both the DNA hash and the remote-signal wire format.
 
+## Coordinator externs
+
+Every `#[hdk_extern]` in `zomes/coordinator/messaging/src/message.rs`, `zomes/coordinator/messaging/src/inbox.rs`, `zomes/coordinator/messaging/src/cases.rs`, `zomes/coordinator/messaging/src/lib.rs`, with its signature.
+
+```rust
+pub fn send_message(input: SendMessageInput) -> ExternResult<Vec<SentMessage>>
+pub fn send_role_message(input: SendRoleMessageInput) -> ExternResult<Vec<SentMessage>>
+pub fn get_inbox(_: ()) -> ExternResult<Vec<InboxEntry>>
+pub fn get_inbox_delta(input: GetInboxDeltaInput) -> ExternResult<InboxDelta>
+pub fn get_message(hash: ActionHash) -> ExternResult<MessageRead>
+pub fn get_sent(_: ()) -> ExternResult<Vec<Message>>
+pub fn find_sent(input: FindSentInput) -> ExternResult<Option<ActionHash>>
+pub fn get_role_inbox(role: RoleRef) -> ExternResult<Vec<Case>>
+pub fn get_my_role_correspondence(_: ()) -> ExternResult<Vec<RoleCorrespondence>>
+pub fn send_nudge(input: SendNudgeInput) -> ExternResult<()>
+pub fn send_receipt(input: SendReceiptInput) -> ExternResult<()>
+```
+
+Callbacks the conductor runs, and the remote-signal entry point:
+
+```rust
+pub fn init(_: ()) -> ExternResult<InitCallbackResult>
+pub fn recv_remote_signal(payload: RemotePayload) -> ExternResult<()>
+```
+
 ## 2. Coordinator Zome (`messaging`)
 
 ### 2.1. Externs

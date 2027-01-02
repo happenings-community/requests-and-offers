@@ -21,14 +21,14 @@ It describes `dev`. A PR that changes what validation enforces updates this page
 
 ## Dates are the author's
 
-Every action is dated by its author. System validation compares that date with one thing, the previous action on the author's chain (`check_prev_timestamp`), and only when a peer validates the action as chain activity. So:
+Every action is dated by its author. System validation compares that date with one thing, the previous action on the author's chain (`check_prev_timestamp`), and a peer makes that comparison only when it validates the action as chain activity. So:
 
 - A date in the future is accepted. App validation cannot refuse it: validation has no clock.
-- A link dated before the previous action is rejected as chain activity, but the op that puts it under its anchor is accepted, and `get_links` still lists it.
+- A link dated before the previous action is rejected as chain activity, but the op that puts it under its anchor is accepted, and on a peer that holds that op `get_links` still lists it. The peer that rejects it also blocks the author. That does not take the link down, but it can keep out ops the peer had not yet received from that author.
 
 A bound on dates therefore belongs in the code that reads, which has a clock: a coordinator or the interface leaves out what is dated further ahead than it tolerates. It protects members using the app, not the network, and no read applies one today.
 
-`tests/sweettest/tests/read_premises.rs` pins both points above on Holochain 0.7.0, and the order `get_links` returns: oldest first, equal timestamps by `create_link_hash`. Holochain documents no order for a tie, so a read that pages still sorts it itself.
+`tests/sweettest/tests/read_premises.rs` pins both points above, the block included, on Holochain 0.7.0, and the order `get_links` returns: oldest first, equal timestamps by `create_link_hash`. Holochain documents no order for a tie, so a read that pages still sorts it itself.
 
 ## Known limits on `dev`, and what closes them
 

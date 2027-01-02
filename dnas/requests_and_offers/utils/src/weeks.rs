@@ -15,8 +15,8 @@ use crate::errors::LinkProblem;
 /// starts on a Thursday at 00:00 UTC.
 pub const WEEK_MICROS: i64 = 604_800_000_000;
 
-/// The first week readers walk: the week of 1 January 2027, when the buckets came
-/// with #234's network reset. A week before it can only be a false one, dated back
+/// The first week readers walk: the week of 1 January 2027. The buckets come with
+/// the network reset of #687 to #691 (#234), which Beta 1 ships. A week before it can only be a false one, dated back
 /// by a modified client, and walking every empty bucket back to 1970 would slow
 /// each first page. A listing whose author's clock was set before this week is
 /// not listed.
@@ -80,6 +80,15 @@ pub fn weeks_to_read(weeks: impl IntoIterator<Item = i64>, now: Timestamp) -> Ve
   kept.sort_unstable_by(|a, b| b.cmp(a));
   kept.dedup();
   kept
+}
+
+/// What a reader keeps of the links it gathered from the buckets, in the order the
+/// active lists have always had, oldest first: every link but one dated further
+/// ahead of its clock than the allowance, which validation cannot refuse.
+pub fn in_read_order(mut links: Vec<Link>, now: Timestamp) -> Vec<Link> {
+  links.retain(|link| !dated_ahead(link.timestamp, now));
+  links.sort_by(|a, b| a.timestamp.cmp(&b.timestamp).then_with(|| a.create_link_hash.cmp(&b.create_link_hash)));
+  links
 }
 
 /// Validation for an active-list link: its base is the bucket of the week its
@@ -176,6 +185,37 @@ mod tests {
     let just_before = at_week(next, -AHEAD_MICROS);
     assert_eq!(weeks_to_read([next], just_before), vec![next]);
     assert!(weeks_to_read([next], at_week(next, -AHEAD_MICROS - 1)).is_empty());
+  }
+
+  fn link_at(micros: i64, id: u8) -> Link {
+    Link {
+      author: AgentPubKey::from_raw_36(vec![0; 36]),
+      base: EntryHash::from_raw_36(vec![1; 36]).into(),
+      target: ActionHash::from_raw_36(vec![id; 36]).into(),
+      timestamp: Timestamp::from_micros(micros),
+      zome_index: 0.into(),
+      link_type: 0.into(),
+      tag: LinkTag::new(vec![]),
+      create_link_hash: ActionHash::from_raw_36(vec![id; 36]),
+    }
+  }
+
+  /// **To make it go red:** drop the `retain` in `in_read_order` (the link dated ahead
+  /// is kept), or its sort (the links come back in the order gathered).
+  #[test]
+  fn readers_keep_links_oldest_first_and_leave_out_one_dated_ahead() {
+    let now = at_week(FIRST_WEEK + 2, 0);
+    let gathered = vec![
+      link_at(now.as_micros() - 10, 3),
+      link_at(now.as_micros() + AHEAD_MICROS + 1, 9),
+      link_at(now.as_micros() - WEEK_MICROS, 1),
+      link_at(now.as_micros() + AHEAD_MICROS, 5),
+    ];
+    let kept: Vec<u8> = in_read_order(gathered, now)
+      .into_iter()
+      .map(|link| link.create_link_hash.get_raw_36()[0])
+      .collect();
+    assert_eq!(kept, vec![1, 3, 5]);
   }
 
   /// **To make it go red:** drop the allowance from `dated_ahead`.

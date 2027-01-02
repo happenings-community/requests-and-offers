@@ -326,10 +326,11 @@ fn index_in_its_week(offer_hash: &ActionHash, created_at: Timestamp) -> ExternRe
   Ok(())
 }
 
-/// Every active-list link, from each real week's bucket, newest week first. A week
-/// before the first one, or starting more than an hour ahead of this node's clock,
-/// is skipped, and so is a link dated more than an hour ahead: validation has no
-/// clock, so only a reader can leave out what a modified client dated ahead (#626).
+/// Every active-list link from each real week's bucket, oldest first, as the list
+/// has always been read. A week before the first one, or starting more than an hour
+/// ahead of this node's clock, is skipped, and so is a link dated more than an hour
+/// ahead: validation has no clock, so only a reader can leave out what a modified
+/// client dated ahead (#626).
 fn active_links() -> ExternResult<Vec<Link>> {
   let now = sys_time()?;
   let filter = LinkTypes::OfferWeeks
@@ -341,13 +342,9 @@ fn active_links() -> ExternResult<Vec<Link>> {
     let filter = LinkTypes::ActiveOffers
       .try_into_filter()
       .map_err(|e| CommonError::LinkError(e.to_string()))?;
-    links.extend(
-      get_links(LinkQuery::new(weeks::bucket_hash(ACTIVE, week)?, filter), GetStrategy::Network)?
-        .into_iter()
-        .filter(|link| !weeks::dated_ahead(link.timestamp, now)),
-    );
+    links.extend(get_links(LinkQuery::new(weeks::bucket_hash(ACTIVE, week)?, filter), GetStrategy::Network)?);
   }
-  Ok(links)
+  Ok(weeks::in_read_order(links, now))
 }
 
 #[hdk_extern]

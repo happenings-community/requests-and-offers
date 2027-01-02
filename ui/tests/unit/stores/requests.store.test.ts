@@ -112,6 +112,17 @@ describe('Requests Store', () => {
     expect(result).toBeDefined();
   });
 
+  it('refuses a listing with no service type, without calling the zome (#581)', async () => {
+    const input = { ...(await createTestRequest()), service_type_hash: undefined };
+
+    const error = await runEffect(
+      E.flip(store.createRequest(input as unknown as Parameters<typeof store.createRequest>[0]))
+    );
+
+    expect(error.message).toContain('Choose a service type');
+    expect(mockRequestsService.createRequest).not.toHaveBeenCalled();
+  });
+
   it('should update a request', async () => {
     const mockRecord = await createMockRecord();
     const mockHash = mockRecord.signed_action.hashed.hash;

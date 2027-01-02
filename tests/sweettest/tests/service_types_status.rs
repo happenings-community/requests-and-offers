@@ -625,3 +625,47 @@ async fn rejecting_already_rejected_fails() {
     let count = rejected.iter().filter(|r| r.signed_action.hashed.hash == hash).count();
     assert_eq!(count, 1, "Should appear exactly once in rejected list");
 }
+
+/// A status list is read in batches (#635): it keeps the order the service types were
+/// listed in, and shows each one as its latest revision.
+#[tokio::test(flavor = "multi_thread")]
+async fn approved_list_keeps_its_order_and_shows_latest_revisions() {
+    let (conductors, alice, _bob, _alice_user_hash, _bob_user_hash) = setup().await;
+
+    let mut created: Vec<Record> = Vec::new();
+    for name in ["First", "Second", "Third"] {
+        created.push(
+            conductors[0]
+                .call(&alice.zome("service_types"), "create_service_type", sample_service_type(name))
+                .await,
+        );
+    }
+    let second = created[1].signed_action.hashed.hash.clone();
+    let revision: ActionHash = conductors[0]
+        .call(
+            &alice.zome("service_types"),
+            "update_service_type",
+            UpdateServiceTypeInput {
+                original_action_hash: second.clone(),
+                previous_action_hash: second,
+                updated_service_type: sample_service_type("Second, revised").service_type,
+            },
+        )
+        .await;
+
+    let approved: Vec<Record> = conductors[0]
+        .call(&alice.zome("service_types"), "get_approved_service_types", ())
+        .await;
+    let listed: Vec<ActionHash> = approved
+        .iter()
+        .map(|record| record.signed_action.hashed.hash.clone())
+        .collect();
+    assert_eq!(
+        listed,
+        vec![
+            created[0].signed_action.hashed.hash.clone(),
+            revision,
+            created[2].signed_action.hashed.hash.clone(),
+        ]
+    );
+}

@@ -179,6 +179,45 @@ fn latest_service_type_record(original_action_hash: ActionHash) -> ExternResult<
   get(latest_action_hash, GetOptions::default())
 }
 
+/// `latest_service_type_record` for a list: one batched `get_links` for the update links of
+/// every chain root, then one batched `get` for the latest revisions (#635). The records come
+/// back in the order of `roots`; one that is not found is left out.
+fn latest_service_type_records(roots: Vec<ActionHash>) -> ExternResult<Vec<Record>> {
+  let link_type_filter: LinkTypeFilter = LinkTypes::ServiceTypeUpdates
+    .try_into_filter()
+    .map_err(|e| CommonError::LinkError(e.to_string()))?;
+  let queries = roots
+    .iter()
+    .map(|root| {
+      let query = LinkQuery::new(root.clone(), link_type_filter.clone());
+      GetLinksInput::from_query(query, GetStrategy::Network)
+    })
+    .collect();
+  let update_links = HDK.with(|hdk| hdk.borrow().get_links(queries))?;
+
+  let get_input = roots
+    .into_iter()
+    .zip(update_links)
+    .map(|(root, links)| {
+      let latest = match links.into_iter().max_by_key(|link| link.timestamp) {
+        Some(link) => link
+          .target
+          .into_action_hash()
+          .ok_or(CommonError::ActionHashNotFound("service_type".to_string()))?,
+        None => root,
+      };
+      Ok(GetInput::new(latest.into(), GetOptions::default()))
+    })
+    .collect::<ExternResult<Vec<_>>>()?;
+  Ok(
+    HDK
+      .with(|hdk| hdk.borrow().get(get_input))?
+      .into_iter()
+      .flatten()
+      .collect(),
+  )
+}
+
 /// Input for updating a service type
 #[derive(Serialize, Deserialize, Debug)]
 pub struct UpdateServiceTypeInput {
@@ -303,17 +342,12 @@ fn get_service_types_by_status(status_path: &str) -> ExternResult<Vec<Record>> {
     GetStrategy::Network,
   )?;
 
-  // Get all records
-  let mut records = Vec::new();
-  for link in links {
-    if let Some(target_hash) = link.target.into_action_hash() {
-      if let Some(record) = latest_service_type_record(target_hash.clone())? {
-        records.push(record);
-      }
-    }
-  }
-
-  Ok(records)
+  latest_service_type_records(
+    links
+      .into_iter()
+      .filter_map(|link| link.target.into_action_hash())
+      .collect(),
+  )
 }
 
 /// Approve a service type from any state (admin only)
@@ -953,4 +987,66 @@ pub fn delete_all_service_type_links_for_entity(
   }
 
   Ok(())
+}
+
+/// `latest_service_type_records` against a stand-in host: one batched `get_links` and one
+/// batched `get` for a whole list (#635).
+#[cfg(test)]
+mod batched_read_tests {
+  use super::*;
+  use hdk::hdk::{set_hdk, MockHdkT};
+  use utils::validation_harness::{created_record, set_zome_types};
+
+  fn record(n: u8) -> Record {
+    created_record(0, SerializedBytes::from(UnsafeBytes::from(vec![n])))
+  }
+
+  fn update_link(target: &Record, micros: i64) -> Link {
+    Link {
+      author: AgentPubKey::from_raw_36(vec![0; 36]),
+      base: ActionHash::from_raw_36(vec![0; 36]).into(),
+      target: target.action_address().clone().into(),
+      timestamp: Timestamp::from_micros(micros),
+      zome_index: 0.into(),
+      link_type: 0.into(),
+      tag: ().into(),
+      create_link_hash: ActionHash::from_raw_36(vec![0; 36]),
+    }
+  }
+
+  #[test]
+  fn reads_the_latest_revisions_in_two_batches_keeping_order_and_leaving_out_missing_ones() {
+    let (updated_root, older, newest) = (record(1), record(2), record(3));
+    let (missing_root, untouched_root) = (record(4), record(5));
+    let roots =
+      [&updated_root, &missing_root, &untouched_root].map(|r| r.action_address().clone());
+    // Newest first, so taking the last link would pick the wrong revision.
+    let updates = vec![
+      vec![update_link(&newest, 2), update_link(&older, 1)],
+      vec![],
+      vec![],
+    ];
+    let wanted = [&newest, &missing_root, &untouched_root]
+      .map(|r| AnyDhtHash::from(r.action_address().clone()));
+
+    let mut host = MockHdkT::new();
+    let bases = roots.clone();
+    host.expect_get_links().times(1).return_once(move |queries| {
+      let asked: Vec<AnyLinkableHash> = queries.into_iter().map(|q| q.base_address).collect();
+      assert_eq!(asked, bases.map(AnyLinkableHash::from).to_vec());
+      Ok(updates)
+    });
+    let (a, c) = (newest.clone(), untouched_root.clone());
+    host.expect_get().times(1).return_once(move |inputs| {
+      let asked: Vec<AnyDhtHash> = inputs.into_iter().map(|i| i.any_dht_hash).collect();
+      assert_eq!(asked, wanted.to_vec());
+      Ok(vec![Some(a), None, Some(c)])
+    });
+    set_hdk(host);
+    // After `set_hdk`, which takes the HDI too: the link type filter reads the zome's types.
+    set_zome_types(8, 32);
+
+    let records = latest_service_type_records(roots.to_vec()).unwrap();
+    assert_eq!(records, vec![newest, untouched_root]);
+  }
 }

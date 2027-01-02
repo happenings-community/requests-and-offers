@@ -990,6 +990,35 @@ async fn one_live_interest_per_listing() {
     );
 }
 
+/// The records behind a list of links are read in one batch (#635), in the order of the links.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_listing_reads_its_interests_in_the_order_they_were_shown() {
+    let Three { conductors, alice, bob, carol, service_type } = three_members(true).await;
+    let offer: Record = conductors[0]
+        .call(&alice.zome("offers"), "create_offer", sample_offer("Garden help", service_type))
+        .await;
+    let offer_hash = offer.signed_action.hashed.hash.clone();
+    await_consistency_s(30, [&alice, &bob, &carol]).await.unwrap();
+
+    let mut shown = Vec::new();
+    for (i, cell) in [(1, &bob), (2, &carol)] {
+        let interest: Record = conductors[i]
+            .call(&cell.zome("exchanges"), "create_interest", json!({ "listing": offer_hash, "listing_type": "Offer" }))
+            .await;
+        shown.push(interest.signed_action.hashed.hash.clone());
+        await_consistency_s(30, [&alice, &bob, &carol]).await.unwrap();
+    }
+
+    let read: Vec<Record> = conductors[0]
+        .call(&alice.zome("exchanges"), "get_interests_for_listing", offer_hash)
+        .await;
+    let read: Vec<ActionHash> = read
+        .iter()
+        .map(|record| record.signed_action.hashed.hash.clone())
+        .collect();
+    assert_eq!(read, shown);
+}
+
 const DAY_MICROS: i64 = 24 * 60 * 60 * 1_000_000;
 
 /// `agreement_input` with its timeframe replaced.

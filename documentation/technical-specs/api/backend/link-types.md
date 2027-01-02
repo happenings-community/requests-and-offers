@@ -125,7 +125,7 @@ The application uses separate DHT paths for active and archived requests to opti
 - **ArchivedRequests**: `Path("requests.archived")` → Request (for archived requests)
 
 **Benefits**:
-- Queries fetch only relevant items (no client-side filtering needed)
+- Queries read only the active lists; readers still leave out an item whose latest revision is not active
 - Performance remains optimal as archived requests accumulate
 - Clear semantic separation of data states
 - Reduced DHT load for common queries
@@ -211,7 +211,7 @@ The application uses separate DHT paths for active and archived items to optimiz
 - **ArchivedOffers**: `Path("offers.archived")` → Offer (for archived offers)
 
 **Benefits**:
-- Queries fetch only relevant items (no client-side filtering needed)
+- Queries read only the active lists; readers still leave out an item whose latest revision is not active
 - Performance remains optimal as archived items accumulate
 - Clear semantic separation of data states
 - Reduced DHT load for common queries

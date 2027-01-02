@@ -117,7 +117,7 @@ The following link types are used to create relationships between offers and oth
 
 - **OfferUpdates**: Links from the original offer action to update actions (tracking chain).
 - **AllOffers**: Legacy link type (still present for backward compatibility).
-- **ActiveOffers**: Links from the bucket of the week the offer was created in, `offers.active.w{n}` with `n` its create action's timestamp in microseconds divided by 604 800 000 000, to its original record (#626). Validation checks the week from the target's create action ("linked from the bucket of the week it was created in"). The target is The target is the offer's original record, never a revision (validation: "must be an original record, not a revision"), since readers take the latest revision from the original.
+- **ActiveOffers**: Links from the bucket of the week the offer was created in, `offers.active.w{n}` with `n` its create action's timestamp in microseconds divided by 604 800 000 000, to its original record (#626). Validation checks the week from the target's create action ("linked from the bucket of the week it was created in"). The target is the offer's original record, never a revision (validation: "must be an original record, not a revision"), since readers take the latest revision from the original.
 - **ArchivedOffers**: Links from "offers.archived" path to archived offer entries only.
 - **UserOffers**: Links from a user's `User` record to the offers created by that user. The target is the offer's original record, never a revision.
 - **OrganizationOffers**: Links from an organization's original record to offers posted for it. The target is the offer's original record, never a revision.
@@ -137,14 +137,14 @@ The application uses separate DHT paths for active and archived offers to optimi
 - **ArchivedOffers**: `Path("offers.archived")` → Offer (for archived offers)
 
 **Benefits**:
-- Queries fetch only relevant items (no client-side filtering needed)
+- Queries read only the active lists; readers still leave out an item whose latest revision is not active
 - Performance remains optimal as archived offers accumulate
 - Clear semantic separation of data states
 - Reduced DHT load for common queries
 
 **Archive Flow**:
 1. A new offer is linked from its week's bucket, `offers.active.w{n}`, with `ActiveOffers`, and the bucket is listed on `offers.active.weeks` if the author's node doesn't already see it there
-2. When archived, a link is created in `offers.archived` with the `ArchivedOffers` link type; the `offers.active` link stays, and readers leave the offer out of the active list by its status
+2. When archived, a link is created in `offers.archived` with the `ArchivedOffers` link type; its link stays in its week's bucket, and readers leave the offer out of the active list by its status
 3. Entry status is also updated to `ListingStatus::Archived` for backward compatibility
 
 ## Core Functions
@@ -281,7 +281,7 @@ There is no `delete_offer`.
 pub fn get_active_offers(_: ()) -> ExternResult<Vec<Record>>
 ```
 
-Retrieves all active offers, walking the weekly buckets listed on `offers.active.weeks`, newest week first (#626).
+Retrieves all active offers, walking the weekly buckets listed on `offers.active.weeks`, and returns them oldest first, as before (#626).
 
 **Parameters:**
 
@@ -294,7 +294,7 @@ Retrieves all active offers, walking the weekly buckets listed on `offers.active
 **Implementation Details:**
 - Reads the index of weeks, skips weeks before the first one (`utils::weeks::FIRST_WEEK`, the week of 1 January 2027) and weeks starting more than an hour ahead of the node's clock, then reads each bucket with `LinkTypes::ActiveOffers`, leaving out links dated more than an hour ahead. Validation has no clock, so only the reader can leave out what a modified client dated ahead. Unpaged: paging is #637
 - Uses `GetStrategy::Network` for DHT-wide queries
-- Fetches only active items, no client-side filtering needed
+- Leaves out any item whose latest revision is not active, by its status: links stay in their bucket when an item is archived or removed
 
 ### Get Archived Offers
 

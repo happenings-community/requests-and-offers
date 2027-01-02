@@ -154,7 +154,8 @@ describe('Request to Proposal Mapper', () => {
       });
     });
 
-    // #380, #525: the estimate is an exact decimal; zero is an estimate, but no quantity.
+    // #380, #525: the estimate is an exact decimal. Zero hours is no estimate (F19, #578):
+    // neither the note nor the intent says it (#583).
     const mapped = (overrides: Partial<UIRequest>) =>
       E.runPromise(
         createProposalFromRequest({
@@ -177,10 +178,12 @@ describe('Request to Proposal Mapper', () => {
       );
     });
 
-    it('notes a zero estimate, and gives its intent no quantity', async () => {
-      const result = await mapped({ time_estimate_hours: '0' });
-      expect(result.proposal.note).toContain('Estimated time: 0 hours');
-      expect(result.serviceIntents[0].resourceQuantity).toBeUndefined();
+    it('leaves a zero estimate out of the note, as its intent has no quantity', async () => {
+      for (const zero of ['0', '0.0']) {
+        const result = await mapped({ time_estimate_hours: zero });
+        expect(result.proposal.note).not.toContain('Estimated time');
+        expect(result.serviceIntents[0].resourceQuantity).toBeUndefined();
+      }
     });
 
     it('gives no quantity when the hours Unit is not on the network yet, rather than a label', async () => {

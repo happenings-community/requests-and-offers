@@ -9,8 +9,8 @@ import {
 /**
  * A listing's time estimate as a member reads it (#380, #525): the decimal as it was
  * written, so 1.1 reads 1.1 hours, never the float a number would round it to. The request
- * page, its modal and the hREA proposal note all print it through here; the page and the
- * modal only when `hasEstimate` says there is one.
+ * page, its modal and the hREA proposal note all print it through here, and only when
+ * `hasEstimate` says there is one.
  */
 export function estimateLabel(hours: string): string {
   return `${hours} ${isOne(hours) ? 'hour' : 'hours'}`;

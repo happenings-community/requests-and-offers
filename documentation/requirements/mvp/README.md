@@ -16,6 +16,8 @@ The MVP delivers a peer-to-peer community platform where users can post, discove
 
 ## Upcoming MVP Features
 
+Several of these have shipped in part: [MVP Features](features.md#upcoming-mvp-features) says what.
+
 6. **hREA Completion & Real-time Signals** - Complete entity mapping end-to-end, real-time signals, and type safety improvements
 7. **Chat System** - Conversation-first messaging with 1-to-1 chats, request/offer linking, and notification system ([#91](https://github.com/happenings-community/requests-and-offers/issues/91))
 8. **Exchange Process** - hREA Agreement/Commitment/EconomicEvent lifecycle with conversation-embedded proposals ([#90](https://github.com/happenings-community/requests-and-offers/issues/90))

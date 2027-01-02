@@ -1,6 +1,6 @@
 # Chat System: Conversation-First Messaging
 
-> **Status**: Re-scoped to MVP. Targeted for **MVP: Chat System** milestone. See [#91](https://github.com/happenings-community/requests-and-offers/issues/91).
+> This page is the design. What is built is stated in [features 7.1](../features.md#71-messaging-system).
 
 ## Overview
 

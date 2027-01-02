@@ -7,33 +7,31 @@ facilitates connections within the Holochain ecosystem as a peer-to-peer mutual 
 
 - **Post Requests** for services, skills, or resources they need
 - **Create Offers** to provide services, skills, or resources they can share
-- **Discover opportunities** through search and tagging systems
+- **Discover opportunities** through search and service types
 - **Connect directly** through clearly displayed contact information
 
 ## Key Features (Simplified MVP)
 
-### Service Types & Tag-Based Discovery System
+### Service Types and Discovery
 
 - **Dynamic Service Type Management**: DHT-based service type entries with admin validation workflow
-- **Tag-Based Discovery**: Comprehensive tagging system enabling efficient search across requests, offers, and service
-  types
-- **Cross-Entity Discovery**: Find related content through tag navigation (service types → requests/offers)
+- **Technical or Non-Technical**: Each service type is one or the other, and can be filtered by it; there are no tags
+- **Cross-Entity Discovery**: A service type's page lists the active requests and offers that name it
 - **Admin Moderation**: Full approval/rejection workflow for user-suggested service types
-- **Autocomplete & Statistics**: Real-time tag suggestions and usage analytics
 
 ### Request Management
 
 - Create detailed requests specifying what you need with service type integration
 - Set preferences for communication, timing, and exchange type
 - Link requests to service types for better categorization and discovery
-- Tag-based filtering and search capabilities
+- Keyword search, and filters for all, my own or my organization's
 
 ### Offer Management
 
 - Create comprehensive offers detailing what you can provide with service type integration
 - Specify availability, skills, and interaction preferences
 - Connect offers to service types for improved discoverability
-- Tag-based filtering and search capabilities
+- Keyword search, and filters for all, my own or my organization's
 
 ### User & Organization Profiles
 
@@ -52,7 +50,6 @@ facilitates connections within the Holochain ecosystem as a peer-to-peer mutual 
 - Admin interface for approving/rejecting service type suggestions
 - User verification and role management
 - Content moderation capabilities
-- Tag analytics and management dashboards
 
 ## Technology Stack
 
@@ -62,11 +59,10 @@ facilitates connections within the Holochain ecosystem as a peer-to-peer mutual 
 - **Zome Architecture**: Modular coordinator/integrity pattern
   - `requests_coordinator`: Request management and lifecycle
   - `offers_coordinator`: Offer management and lifecycle
-  - `service_types_coordinator`: Service type management with tag indexing
+  - `service_types_coordinator`: Service type management and moderation
   - `users_organizations`: Profile and organization management
   - `administration`: Admin roles and verification
 - **Cross-Zome Integration**: Seamless data flow between different functional areas
-- Tag-Based Indexing: Efficient path anchor system for discovery and search
 
 ### Frontend (SvelteKit + Effect TS)
 
@@ -98,11 +94,10 @@ All zome interactions use Effect TS for:
 - **Svelte Stores**: Feature-specific stores using Svelte 5 Runes
 - **Entity Caching**: In-memory caching with expiration and invalidation
 - **Event Bus**: Cross-store communication for coordinated state updates
-- **Tag-Based Reactivity**: Dynamic updates based on tag selections and filtering
 
 ### Component Organization
 
-- **Feature-based structure**: Components organized by domain (requests, offers, service-types, tags)
+- **Feature-based structure**: Components organized by domain (requests, offers, service-types, ...)
 - **Reusable components**: Shared UI elements with consistent patterns
 - **Accessibility-first**: WCAG-compliant interfaces with keyboard navigation
 - **Mobile-responsive**: Adaptive design for all device sizes
@@ -111,7 +106,7 @@ All zome interactions use Effect TS for:
 
 ### For Regular Users
 
-1. **Browse and Discover**: Use search and tag-based navigation to find relevant requests and offers
+1. **Browse and Discover**: Use search and service types to find relevant requests and offers
 2. **Create Content**: Post requests or offers with service type categorization
 3. **Connect Directly**: View contact information and communicate outside the platform
 4. **Manage Listings**: Archive or delete your own requests/offers
@@ -120,15 +115,15 @@ All zome interactions use Effect TS for:
 
 1. **Moderate Content**: Review and approve/reject user-suggested service types
 2. **Manage Users**: Verify accounts and manage roles
-3. **Analytics**: View tag usage statistics and platform activity
-4. **System Health**: Monitor performance and resolve issues
+3. **System Health**: Monitor performance and resolve issues
 
 ## Current Implementation Status
 
 ### Completed Features
 
 - **Service Types System**: Complete implementation with validation workflow
-- **Tag-Based Discovery**: Full cross-entity discovery and navigation
+- **Discovery**: Search on each list page, and a service type's page for the listings that name it
+- **Messaging**: Delivered in part, see [features 7.1](requirements/features.md#71-messaging-system)
 - **Request/Offer Management**: Complete CRUD operations with service type integration
 - **User/Organization Profiles**: Basic profile management
 - **Admin Interface**: Complete moderation and management tools
@@ -144,7 +139,6 @@ All zome interactions use Effect TS for:
 ### Post-MVP Features (Planned)
 
 - Exchange coordination system (proposals, agreements, reviews)
-- In-app messaging system
 - Advanced analytics and reporting
 - Enhanced user dashboard features
 - hREA economic resource integration

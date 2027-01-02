@@ -21,6 +21,8 @@ import type { UserInDHT } from '$lib/schemas/users.schemas';
 import { AdministrationEntity } from '$lib/types/holochain';
 import { readLatestStatusForEntity } from '$lib/utils/latest-status';
 import { CACHE_EXPIRY } from '$lib/utils/constants';
+import { allBounded } from '$lib/utils/effect';
+import { replaceInPlace } from '$lib/utils/store-helpers/replace-in-place';
 
 // Import standardized store helpers
 import {
@@ -289,10 +291,10 @@ export const createUsersStore = (): E.Effect<
                   // acceptedUsers holds accepted members only. A read of anyone else (the
                   // Admin menu's minute read reads every member) must not add them, and
                   // takes out one who has stopped being accepted since (#411 review).
-                  syncCacheToState(
-                    correctedUser,
-                    correctedUser.status?.status_type === 'accepted' ? 'add' : 'remove'
-                  );
+                  const accepted = correctedUser.status?.status_type === 'accepted';
+                  if (!accepted || !replaceInPlace(acceptedUsers, correctedUser)) {
+                    syncCacheToState(correctedUser, accepted ? 'add' : 'remove');
+                  }
                   return correctedUser;
                 }
                 return null;
@@ -498,7 +500,7 @@ export const createUsersStore = (): E.Effect<
           pipe(
             usersService.getAcceptedUsersLinks(),
             E.flatMap((links) =>
-              E.all(
+              allBounded(
                 links.map((link) =>
                   pipe(
                     getLatestUser(link.target),
@@ -551,7 +553,7 @@ export const createUsersStore = (): E.Effect<
     const getUsersByActionHashes = (actionHashes: ActionHash[]): E.Effect<UIUser[], UserError> =>
       withLoadingState(() =>
         pipe(
-          E.all(actionHashes.map((hash) => getUserByActionHash(hash))),
+          allBounded(actionHashes.map((hash) => getUserByActionHash(hash))),
           E.map((users) => users.filter((user): user is UIUser => user !== null)),
           E.catchAll((error) => E.fail(UserError.fromError(error, USER_CONTEXTS.GET_USER_BY_HASH)))
         )

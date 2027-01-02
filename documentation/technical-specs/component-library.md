@@ -102,29 +102,6 @@ Components are organized by domain with a feature-based approach, located in `ui
 
 **Around it**: a list's search sits in one row at the left, with the count under it ("Showing 3 of 10", or "10 in all"); buttons that choose a view are drawn as My Exchanges' tabs, violet when chosen (`variant-filled-primary`), plain otherwise (`variant-ghost`), with `aria-pressed`. On Requests, Offers and My Listings an empty list is a card, with a create button where one can be made, and a search that matches none of a list says so instead.
 
-#### TagAutocomplete.svelte
-
-**Purpose**: Tag input with autocomplete suggestions.
-
-**Props**:
-
-- `selectedTags`: string[] - Currently selected tags
-- `suggestTags`: boolean - Whether to show tag suggestions
-- `maxTags`: number - Maximum number of tags allowed
-
-**Events**:
-
-- `update`: When selected tags change
-
-#### LoadingSpinner.svelte
-
-**Purpose**: Consistent loading indicator for async operations.
-
-**Props**:
-
-- `size`: 'small' | 'medium' | 'large' - Size of the spinner
-- `message`: string - Optional loading message
-
 #### ErrorDisplay.svelte
 
 **Purpose**: Standardized error display component.
@@ -210,7 +187,7 @@ In addition to Tailwind's utility classes, the application defines several custo
 1. **Component Composition**: Prefer composition over complex, monolithic components
 2. **Props Typing**: Always define proper TypeScript interfaces for component props
 3. **Error Handling**: Use ErrorDisplay for an operation that failed inside a page, and ErrorState for a page that cannot show what it was opened for
-4. **Loading States**: Use LoadingSpinner for all asynchronous operations
+4. **Loading States**: Show a loading state for every asynchronous operation
 5. **Accessibility**: Ensure all components meet WCAG AA standards
 
 ## Component Development Guidelines

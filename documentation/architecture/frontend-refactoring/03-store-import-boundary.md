@@ -79,7 +79,7 @@ const rows = $derived(
 );
 ```
 
-This is where nine of the thirteen belong: `requests` and `offers` import `users` and `serviceTypes` to decorate rows for display, `hrea` reads `users`, and `messaging` reads four stores. That is view concern, not store concern. The other four are the two cycles, which coordination breaks.
+This is where nine of the thirteen counted at `f5c799ad` belong: `requests` and `offers` import `users` and `serviceTypes` to decorate rows for display, `hrea` reads `users`, and `messaging` reads four stores. That is view concern, not store concern. The other four were the two cycles: #673 and #675 cut one import of each through option A, and the two that `administration` keeps are still to be placed (§ Migration).
 
 ### C. Cross-domain write, resolved by coordination
 

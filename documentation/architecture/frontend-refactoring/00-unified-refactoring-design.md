@@ -101,7 +101,9 @@ Interrupting a task does not stop a zome call that was sent, it skips the store'
 A write started from a component therefore still runs through `runPromise` or `runEffect` today, and how these two invariants count it is not decided ([08](08-implementation-plan.md) § Phase 0 gate).
 
 Five of the nine are lint or grep, which means they cost close to nothing to run.
-The ratchet counts invariants 1, 2, 3, 6 and 9 today; of those only 9 holds, and 4, 5, 7 and 8 have no machine check yet. They are written to fail loudly and early rather than to be comprehensive: an invariant that needs interpretation is not an invariant.
+The ratchet counts invariants 1, 2, 3, 6 and 9 today; of those only 9 holds.
+Invariant 7 has its test since #546 (`ui/tests/unit/composables/useEffectTask.test.ts`), which proves the task runner and not that every component uses it; 4, 5 and 8 have no machine check yet.
+They are written to fail loudly and early rather than to be comprehensive: an invariant that needs interpretation is not an invariant.
 
 ### The check job: a ratchet test, not a script
 

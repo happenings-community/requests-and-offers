@@ -129,7 +129,8 @@ Its ceilings at `711f26fa`: 11 store-to-store imports, 11 direct runs and 222 `r
 
 PR 0.4's scope also covers #134's bug class. #549 converted the detail modals, `UserDetailsModal.svelte` among them; #134, #138 and #133 are all closed (D11).
 
-**Gate.** All five claims must hold before Phase 1 starts.
+**Gate.** All seven claims must hold before Phase 1 starts.
+The first three are a proposed restatement, which Soushi has not confirmed: #627 still carries the single claim they replace, quoted below the list.
 
 - Every read a component starts runs as a `useEffectTask` task, or keeps its call with a comment saying why.
 - No write runs as a task: it stays with the store or an uninterruptible run (#546, #669; #654 shows it in flight).
@@ -152,13 +153,13 @@ PR 1.1, 1.6 and 1.7 merged on 24 December, before this gate was met.
 
 | PR | Title | Est | Notes |
 |---|---|---|---|
-| 1.1 | `feat(ui): add store-coordination module and initialize it in the root layout` | 0.3wk | Empty routing table, wired, no moves yet **Done**, #671 |
+| 1.1 | `feat(ui): add store-coordination module and initialize it in the root layout` | 0.3wk | Empty routing table, wired, no moves yet. **Done**, #671 |
 | 1.2 | `refactor(ui): move hREA identity and exchange reactions into coordination` | 0.3wk | A pure move: the 18 `hreaStore.handle*` methods already exist (D7, `createEventHandlers` at `hrea.store.svelte.ts:362` at `fb7092e8`), wired through `createEventSubscriptions`. Five of the 18 subscriptions: user, organization, and the three exchange events |
 | 1.3 | `refactor(ui): move the remaining hREA reactions into coordination` | 0.3wk | The remaining 13 of the 18, and a 19th that #556 added on 20 November outside `createEventSubscriptions`: the store's own `exchanges:loaded` subscription, which repairs unmirrored exchanges (`hrea.store.svelte.ts:3118` at `fb7092e8`), also a cross-domain reaction |
 | 1.4 | `refactor(ui): components read status, never subscribe` | 0.4wk | 9 sites in 6 files, `NavBar.svelte` and the status-history routes among them; `test-page` exempt |
 | 1.5 | `chore(ui): forbid storeEvents imports in components and routes` | 0.2wk | ESLint, with the `test-page` override |
-| 1.6 | `refactor(ui): break the administration and users store cycle` | 0.4wk | Decide direction first; administration depends on users **Done**, #673 |
-| 1.7 | `refactor(ui): break the administration and organizations store cycle` | 0.2wk | Same treatment **Done**, #675 |
+| 1.6 | `refactor(ui): break the administration and users store cycle` | 0.4wk | Decide direction first; administration depends on users. **Done**, #673 |
+| 1.7 | `refactor(ui): break the administration and organizations store cycle` | 0.2wk | Same treatment. **Done**, #675 |
 | 1.8 | `refactor(ui): move display joins into composables` | 0.4wk | 5 imports: requests 2, offers 2, `hrea.store` 1 (option B in proposal 3). The 4 of `messaging.store` belong to #494. The 2 `administration` keeps have no row yet (raised on #628) |
 | 1.9 | `chore(ui): forbid store-to-store imports` | 0.1wk | Should pass on the first run |
 

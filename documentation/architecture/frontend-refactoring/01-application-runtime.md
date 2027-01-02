@@ -6,8 +6,8 @@
 At `711f26fa`, after #548 to #550, they are 147 and 11, the 11 in 7 files.
 Beside them, `runEffect` (`ui/src/lib/utils/effect.ts:8`) is `E.runPromise` under another name, and components call it 225 times in 66 files, so 73 `.svelte` files run Effects as uncancellable Promises (222 times, 65 files and 68 files at `711f26fa`).
 
-The obvious rationale for a single runtime does not apply here, and the design has to say so or it will be built for the wrong reason. `messaging.store` provides its layers inside each call, which #494 changes.
-Every other domain store that has services to provide does it exactly once, at module scope:
+The obvious rationale for a single runtime does not apply here, and the design has to say so or it will be built for the wrong reason. `messaging.store` and `weave.store` provide their layers inside each call; #494 changes the first.
+Every other store provides them at module scope:
 
 ```ts
 // ui/src/lib/stores/requests.store.svelte.ts (tail)

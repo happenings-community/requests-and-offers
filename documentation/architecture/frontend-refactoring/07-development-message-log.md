@@ -44,9 +44,9 @@ class EventLog {
   private buffer: LogEntry[] = [];
   private seq = 0;
 
-  record(event: keyof StoreEvents, payload: unknown, origin: LogEntry['origin'], slice?: unknown) {
+  record(event: keyof StoreEvents, payload: unknown, origin: LogEntry['origin'], source?: string) {
     if (!import.meta.env.DEV) return;
-    const entry = { seq: this.seq++, at: Date.now(), event, payload, origin, slice };
+    const entry = { seq: this.seq++, at: Date.now(), event, payload, origin, source };
     this.buffer.push(entry);
     if (this.buffer.length > CAPACITY) this.buffer.shift();
   }

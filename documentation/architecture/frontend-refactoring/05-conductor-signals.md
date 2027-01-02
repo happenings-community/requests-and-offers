@@ -165,7 +165,7 @@ The periodic timers in `ui/src` at `711f26fa` (`git grep -n 'setInterval' -- ui/
 | `useMessagingWhileSignedIn.svelte.ts:40` | 15 s | re-reads conversations |
 | `messaging.store.svelte.ts:891` | 30 s | retries messages waiting in the outbox, a write retry rather than a read |
 | `useBackgroundAdminCheck.svelte.ts:63` | 60 s | re-checks whether the member is an administrator |
-| `routes/+layout.svelte:514` | 15 s | network status |
+| `routes/+layout.svelte:511` | 15 s | network status |
 | `NetworkStatusPopup.svelte:196` | 30 s | network configuration |
 
 Which of these keeps its timer, and why, is #649's to say.

@@ -44,7 +44,7 @@ The question is re-decided at PR 3.1, when the signal subscription is built and 
 ## Where to start reading
 
 [00-unified-refactoring-design.md](00-unified-refactoring-design.md) states the single thesis the seven share, the target architecture, the nine invariants, and what deliberately does not change.
-[08-implementation-plan.md](08-implementation-plan.md) sequences the work into five phases with gates and pull-request titles, maps the phases onto the v0.6.0 releases, and opens with the status of every pull request on 30 November.
+[08-implementation-plan.md](08-implementation-plan.md) sequences the work into five phases with gates and pull-request titles, maps the phases onto the v0.6.0 releases, and opens with the programme's status on 2 January 2027.
 The numbered documents are the detail behind each landing point.
 
 ## Order
@@ -119,7 +119,7 @@ The first column keeps the 22 August baseline, taken at `bc0c0ac5`, so the drift
 | Typed events in `StoreEvents` | 30 | 34 | 35 (`exchanges:loaded`, #556) | 35 | `sed -n '/^export type StoreEvents/,/^};/p' ui/src/lib/stores/storeEvents.ts \| grep -c "^  '"` |
 | Store-to-store imports, forming two cycles | 8 | 13 | 13 | 11, no cycle (#673, #675) | `git grep -nE "from '[^']*\.store\.svelte'" -- ui/src/lib/stores \| wc -l` |
 | Store files | 9 | 11 (`exchanges` and `messaging` are new) | 11 | 11 | `git ls-files 'ui/src/lib/stores/*.store.svelte.ts' \| wc -l` |
-| Store files that expose `loading` in any form (the interface field, a getter or the rune) | 8 | 11, 10 of them as the literal `loading: boolean` | 11, 10 as the literal | 11, 10 as the literal | `git grep -lE 'loading: boolean|get loading\(|let loading\b' -- ui/src/lib/stores \| wc -l`; the literal alone is `git grep -l 'loading: boolean' -- ui/src/lib/stores \| wc -l` |
+| Store files that expose `loading` in any form (the interface field, a getter or the rune) | 8 | 11, 10 of them as the literal `loading: boolean` | 11, 10 as the literal | 11, 10 as the literal | `git grep -lE 'loading: boolean\|get loading\(\|let loading\b' -- ui/src/lib/stores \| wc -l`; the literal alone is `git grep -l 'loading: boolean' -- ui/src/lib/stores \| wc -l` |
 | Raw-client zome calls, and those whose payload is neither `null` nor `toZomePayload(...)` (invariant 9) | not counted | not counted | 4, and 0 (#622) | 4, and 0 | `git grep -n 'callZome({' -- ui/src \| wc -l`; the second number is the ratchet's INV9 check, which reads each call's payload |
 | Zome coordinators that emit a `Signal` from `post_commit` | 6 | 6 (plus `messaging`, which emits from `recv_remote_signal`) | 6 | 6 | `git grep -l 'fn post_commit' -- 'dnas/requests_and_offers/zomes/coordinator/*/src/lib.rs' \| wc -l` |
 | Zome-signal handling in `ui/src` | none | one registry, `onZomeSignal`, used by `messaging` only | unchanged | `messaging`; #705, open, adds a dev-only log of the six domain zomes | `git grep -n 'onZomeSignal' -- ui/src` |

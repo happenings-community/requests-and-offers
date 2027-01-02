@@ -20,13 +20,11 @@ The release title ends in `(new network)` when its network differs from the prev
 
 ## happ-config.json fields
 
-- `app.version` — hApp version; update to match the release you installed (e.g. `"0.5.1"`)
-- `app.modifiers.networkSeed` — the desktop network's seed for the release you install, named in its release notes (e.g. `"alpha2-holochain07-2026"`); `health-check.sh --manifest` fails a node on any other
-- `env.holochain.bootstrapUrl` / `relayUrl` — the bootstrap and relay servers; Holochain 0.7 uses iroh only and ignores `signalServerUrl` and `stunServerUrls`:
-  - **0.5.x dev-test network**: `https://dev-test-bootstrap2.holochain.org/`
-  - **Production network**: `https://holostrap.elohim.host/`
-- `env.holochain.version` — leave empty to use the version bundled with the Edge Node image
-- `env.holochain.flags` / `stunServerUrls` — leave as empty arrays unless instructed otherwise
+- `app.version`: the version of the release you install (e.g. `"0.6.0-alpha.2"`).
+- `app.modifiers.networkSeed`: the release's desktop network seed, named in its release notes (e.g. `"alpha2-holochain07-2026"`); `health-check.sh --manifest` fails a node on any other.
+- `env.holochain.bootstrapUrl` and `relayUrl`: the release's `desktop.bootstrapUrl` and `desktop.relayUrl` in `release-manifest.json`. Holochain 0.7 uses iroh only.
+- `env.holochain.version`: leave empty to use the version bundled with the Edge Node image.
+- `env.holochain.flags`: leave as an empty array unless instructed otherwise.
 
 ## Setup guide
 

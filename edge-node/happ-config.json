@@ -13,8 +13,7 @@
       "version": "",
       "flags": [],
       "bootstrapUrl": "https://dev-test-bootstrap2.holochain.org/",
-      "signalServerUrl": "wss://dev-test-bootstrap2.holochain.org/",
-      "stunServerUrls": []
+      "relayUrl": "https://dev-test-bootstrap2.holochain.org/"
     }
   }
 }

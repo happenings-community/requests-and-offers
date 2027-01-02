@@ -57,7 +57,7 @@ else
 fi
 
 # Check network stats
-STATS=$(docker exec "$CONTAINER" hc sandbox call -r 4444 dump-network-stats 2>/dev/null)
+STATS=$(docker exec "$CONTAINER" hc client call -p 4444 dump-network-stats 2>/dev/null)
 if [ -z "$STATS" ]; then
     echo -e "${RED}✗ Could not retrieve network stats${NC}"
     exit 1

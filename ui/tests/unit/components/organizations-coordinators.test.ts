@@ -4,19 +4,25 @@ import { flushSync, tick } from 'svelte';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { Effect as E } from 'effect';
+import { ZOME_READ_CONCURRENCY } from '$lib/utils/effect';
 
 /**
  * Anita's design review of the organizations pages (December 2026): the list says who
  * coordinates each organization, and the create form says what happens after submitting.
  */
 
-const reads = vi.hoisted(() => ({ asked: [] as string[], failOnce: new Set<number>() }));
+const reads = vi.hoisted(() => ({
+  asked: [] as string[],
+  failOnce: new Set<number>(),
+  hold: false
+}));
 const hash = (fill: number) => new Uint8Array(39).fill(fill);
 
 vi.mock('$lib/stores/users.store.svelte', () => ({
   default: {
     getUserByActionHash: (h: Uint8Array) => {
       reads.asked.push(String(h[0]));
+      if (reads.hold) return E.never;
       if (reads.failOnce.delete(h[0])) return E.fail(new Error('no answer yet'));
       if (h[0] === 1) return E.succeed({ name: 'Amara Okonkwo' });
       if (h[0] === 2) return E.succeed({ name: 'Priya Raman' });
@@ -57,6 +63,7 @@ beforeEach(() => {
   cleanup();
   reads.asked.length = 0;
   reads.failOnce.clear();
+  reads.hold = false;
 });
 
 describe('useCoordinatorNames', () => {
@@ -77,6 +84,15 @@ describe('useCoordinatorNames', () => {
     ]);
     // Amara coordinates both, and is read once.
     expect(reads.asked.sort()).toEqual(['1', '2']);
+  });
+
+  it('reads no more coordinators at once than the bound (#635)', async () => {
+    const many = Array.from({ length: ZOME_READ_CONCURRENCY + 4 }, (_, i) => hash(10 + i));
+    reads.hold = true;
+    render(Host, { props: { organizations: [org('Big Co', many)], onNames: () => undefined } });
+    await settle();
+
+    expect(reads.asked).toHaveLength(ZOME_READ_CONCURRENCY);
   });
 
   it('leaves out a coordinator whose profile cannot be read, and shows a single name without its dot', async () => {

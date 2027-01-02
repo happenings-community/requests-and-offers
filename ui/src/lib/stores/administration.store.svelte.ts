@@ -34,6 +34,7 @@ import organizationsStore from '$lib/stores/organizations.store.svelte';
 import { createWriteGuard } from '$lib/utils/store-helpers/write-guard';
 import { decodedSuspensionEnd, remainingMs } from '$lib/utils/suspension';
 import { readLatestStatusForEntity } from '$lib/utils/latest-status';
+import { allBounded } from '$lib/utils/effect';
 
 // ============================================================================
 // CONSTANTS
@@ -707,7 +708,7 @@ export const createAdministrationStore = (): E.Effect<
       pipe(
         administrationService.getAllUsersLinks(),
         E.flatMap((links) =>
-          E.all(
+          allBounded(
             links.map((link) =>
               pipe(
                 // getLatestUser reads the member's status itself; a second read here
@@ -736,7 +737,7 @@ export const createAdministrationStore = (): E.Effect<
       pipe(
         administrationService.getAllOrganizationsLinks(),
         E.flatMap((links) =>
-          E.all(
+          allBounded(
             links.map((link) =>
               pipe(
                 // getLatestOrganization reads the organization's status itself; a second

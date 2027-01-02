@@ -2491,6 +2491,7 @@ dependencies = [
  "holo_hash",
  "holochain_wasmer_guest",
  "holochain_zome_types",
+ "mockall",
  "paste",
  "serde",
  "tracing",

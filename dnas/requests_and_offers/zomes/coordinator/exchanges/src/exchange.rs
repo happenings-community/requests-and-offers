@@ -144,15 +144,19 @@ fn links_from(base: ActionHash, link_type: LinkTypes) -> ExternResult<Vec<Link>>
 }
 
 fn records_from(base: ActionHash, link_type: LinkTypes) -> ExternResult<Vec<Record>> {
-  let mut records = Vec::new();
-  for link in links_from(base, link_type)? {
-    if let Some(hash) = link.target.into_action_hash() {
-      if let Some(record) = get(hash, GetOptions::default())? {
-        records.push(record);
-      }
-    }
-  }
-  Ok(records)
+  let get_input: Vec<GetInput> = links_from(base, link_type)?
+    .into_iter()
+    .filter_map(|link| link.target.into_action_hash())
+    .map(|hash| GetInput::new(hash.into(), GetOptions::default()))
+    .collect();
+  // One batched `get` (#635): it keeps the links' order, and a record not found is left out.
+  Ok(
+    HDK
+      .with(|hdk| hdk.borrow().get(get_input))?
+      .into_iter()
+      .flatten()
+      .collect(),
+  )
 }
 
 fn entry_of<T: TryFrom<SerializedBytes, Error = SerializedBytesError>>(
@@ -778,5 +782,58 @@ mod tests {
         "provider_done={provider_done} receiver_done={receiver_done} both_reviewed={both_reviewed}"
       );
     }
+  }
+}
+
+/// `records_from` against a stand-in host: one batched `get` for all the links (#635).
+#[cfg(test)]
+mod batched_read_tests {
+  use super::*;
+  use hdk::hdk::{set_hdk, MockHdkT};
+  use utils::validation_harness::{created_record, set_zome_types};
+
+  fn record(n: u8) -> Record {
+    created_record(0, SerializedBytes::from(UnsafeBytes::from(vec![n])))
+  }
+
+  fn link_to(target: ActionHash) -> Link {
+    Link {
+      author: AgentPubKey::from_raw_36(vec![0; 36]),
+      base: ActionHash::from_raw_36(vec![0; 36]).into(),
+      target: target.into(),
+      timestamp: Timestamp::from_micros(0),
+      zome_index: 0.into(),
+      link_type: 0.into(),
+      tag: ().into(),
+      create_link_hash: ActionHash::from_raw_36(vec![0; 36]),
+    }
+  }
+
+  #[test]
+  fn reads_all_records_in_one_get_keeping_link_order_and_leaving_out_missing_ones() {
+    let (first, missing, last) = (record(1), record(2), record(3));
+    let targets = [&first, &missing, &last].map(|r| r.action_address().clone());
+    let links: Vec<Link> = targets.iter().cloned().map(link_to).collect();
+
+    let mut host = MockHdkT::new();
+    host
+      .expect_get_links()
+      .times(1)
+      .return_once(move |_| Ok(vec![links]));
+    let (a, c) = (first.clone(), last.clone());
+    host.expect_get().times(1).return_once(move |inputs| {
+      let asked: Vec<AnyDhtHash> = inputs.into_iter().map(|i| i.any_dht_hash).collect();
+      assert_eq!(asked, targets.map(AnyDhtHash::from).to_vec());
+      Ok(vec![Some(a), None, Some(c)])
+    });
+    set_hdk(host);
+    // After `set_hdk`, which takes the HDI too: the link type filter reads the zome's types.
+    set_zome_types(8, 32);
+
+    let records = records_from(
+      ActionHash::from_raw_36(vec![9; 36]),
+      LinkTypes::AgreementResponses,
+    );
+    assert_eq!(records.unwrap(), vec![first, last]);
   }
 }

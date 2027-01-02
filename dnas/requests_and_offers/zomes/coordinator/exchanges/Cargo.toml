@@ -12,3 +12,6 @@ utils = { workspace = true }
 hdk = { workspace = true }
 serde = { workspace = true }
 exchanges_integrity = { workspace = true }
+
+[dev-dependencies]
+hdk = { workspace = true, features = ["mock"] }

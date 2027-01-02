@@ -26,6 +26,7 @@ import {
 } from '$lib/services/HolochainClientService.svelte';
 import { readLatestStatusForEntity } from '$lib/utils/latest-status';
 import { CACHE_EXPIRY } from '$lib/utils/constants';
+import { replaceInPlace } from '$lib/utils/store-helpers/replace-in-place';
 
 // Import standardized store helpers
 import {
@@ -394,10 +395,10 @@ export const createOrganizationsStore = (): E.Effect<
                   // acceptedOrganizations holds accepted organizations only: a read of any
                   // other (the Admin menu's minute read reads every one) must not add it,
                   // and takes out one that has stopped being accepted since (#411 review).
-                  syncCacheToState(
-                    organization,
-                    organization.status?.status_type === 'accepted' ? 'add' : 'remove'
-                  );
+                  const accepted = organization.status?.status_type === 'accepted';
+                  if (!accepted || !replaceInPlace(acceptedOrganizations, organization)) {
+                    syncCacheToState(organization, accepted ? 'add' : 'remove');
+                  }
                   eventEmitters.emitCreated(organization);
                 }
               })

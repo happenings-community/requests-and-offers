@@ -48,3 +48,14 @@ export function createStateUpdater<T>(
     })
   );
 }
+
+/** How many per-record reads a list keeps in flight at once (#635). */
+export const ZOME_READ_CONCURRENCY = 8;
+
+/**
+ * `E.all` for the per-record reads of a list: a few in flight at a time rather than one after
+ * another, with the results in the order given.
+ */
+export const allBounded = <A, E, R>(
+  effects: ReadonlyArray<E.Effect<A, E, R>>
+): E.Effect<A[], E, R> => E.all(effects, { concurrency: ZOME_READ_CONCURRENCY });

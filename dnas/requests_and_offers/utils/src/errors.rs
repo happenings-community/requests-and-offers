@@ -440,6 +440,18 @@ pub enum LinkProblem {
   #[error("the contact role must be text")]
   ContactRoleNotText,
 
+  #[error("an active listing is linked from the bucket of the week it was created in, week {0}")]
+  NotItsWeek(i64),
+
+  #[error("a week link's tag must name a week")]
+  WeekTagNotAWeek,
+
+  #[error("a week link names the week it is written in or the one before, not week {0}")]
+  WeekNotOfItsTime(i64),
+
+  #[error("a week link's target must be week {0}'s bucket")]
+  WeekTargetNotItsBucket(i64),
+
   /// The grant named in the tag does not carry the act: the chain of grants' own reason.
   #[error("{0}")]
   Grant(GrantValidationError),
@@ -2153,6 +2165,10 @@ mod validation_reason_tests {
     );
     reads(link(LinkProblem::ContactRoleLength(64)), "X: the contact role must be 1 to 64 bytes of text");
     reads(link(LinkProblem::ContactRoleNotText), "X: the contact role must be text");
+    reads(link(LinkProblem::NotItsWeek(2974)), "X: an active listing is linked from the bucket of the week it was created in, week 2974");
+    reads(link(LinkProblem::WeekTagNotAWeek), "X: a week link's tag must name a week");
+    reads(link(LinkProblem::WeekNotOfItsTime(2980)), "X: a week link names the week it is written in or the one before, not week 2980");
+    reads(link(LinkProblem::WeekTargetNotItsBucket(2974)), "X: a week link's target must be week 2974's bucket");
     reads(LinkValidationError::NothingWrites("X".into()), "X: nothing writes this link type");
     // One service type per listing, and its approval (#257).
     reads(ListingValidationError::NamesNoServiceType("An offer".into()), "An offer must name its service type");

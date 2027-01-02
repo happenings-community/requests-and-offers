@@ -1202,3 +1202,109 @@ async fn a_listings_catalogue_links_are_never_tombstoned() {
         .await;
     assert!(by_medium.iter().any(|r| r.action_address() == &request), "and by its medium");
 }
+
+/// An active listing is linked from the bucket of the week it was created in, and the
+/// index of weeks lists that bucket with its week in the tag (#626).
+///
+/// Mallory, an accepted member, posts a request and an offer through the app: each is
+/// linked from its week's bucket, the bucket is on the index, and the active reads find
+/// them. Then, with a modified client, she tries to move her request into another week,
+/// or back onto the old single anchor, and to write week links that don't fit the rule:
+/// a week ahead of when the link is written, a target that isn't the tag's bucket, a tag
+/// that isn't a week, a base that isn't the index. All refused, as is a tombstone of a
+/// week link. A week link for the week before is accepted: a listing created at the turn
+/// of a week links a moment later.
+///
+/// Mallory posts through the app; the rest is Mallory with a modified client.
+///
+/// **To make it go red:**
+/// - drop the `ActiveRequests` arm that calls `weeks::check_in_its_week` in
+///   `requests_integrity`'s `links.rs`: her link from another week is written (the same
+///   for `ActiveOffers` in `offers_integrity`);
+/// - drop the week-of-its-time check in `weeks::check_week_link`: the week ahead is written;
+/// - drop its target check: the link to another week's bucket is written;
+/// - give `RequestWeeks` `Tombstone::Open`: the tombstone is written.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_active_listing_sits_in_its_weeks_bucket() {
+    const ACTIVE: u8 = 2; // LinkTypes::ActiveRequests and ::ActiveOffers
+    const WEEKS: u8 = 8; // LinkTypes::RequestWeeks and ::OfferWeeks
+    const WEEK_MICROS: i64 = 604_800_000_000;
+    let (conductors, cells, mallory) = setup_agents_and_a_forger(1, true).await;
+    let alice = &cells[0];
+    everyone_accepted(&conductors, &[alice, &mallory]).await;
+    let gardening = a_service_type(&conductors[0], alice, "Gardening").await;
+    let fpf = a_medium(&conductors[0], alice, "PIF", "Free/Pay it Forward").await;
+    // Mallory's node must see both approved before she posts.
+    await_consistency_s(30, [alice, &mallory]).await.unwrap();
+    let request: Record = conductors[1]
+        .call(&mallory.zome("requests"), "create_request", sample_request("Mallory's request", gardening.clone(), fpf.clone()))
+        .await;
+    let offer: Record = conductors[1]
+        .call(&mallory.zome("offers"), "create_offer", sample_offer("Mallory's offer", gardening, fpf))
+        .await;
+    await_consistency_s(30, [alice, &mallory]).await.unwrap();
+    let week = request.action().timestamp().as_micros().div_euclid(WEEK_MICROS);
+    let request = request.action_address().clone();
+    let offer_week = offer.action().timestamp().as_micros().div_euclid(WEEK_MICROS);
+    let offer = offer.action_address().clone();
+    let rq = zome_index(&conductors[1], &mallory, "requests_integrity").await;
+    let of = zome_index(&conductors[1], &mallory, "offers_integrity").await;
+    let bucket = |list: &'static str, n: i64| {
+        let (conductor, cell) = (&conductors[1], &mallory);
+        async move { AnyLinkableHash::from(path_hash(conductor, cell, &format!("{list}.active.w{n}")).await) }
+    };
+    let index = AnyLinkableHash::from(path_hash(&conductors[1], &mallory, "requests.active.weeks").await);
+
+    // Through the app: in its week's bucket, the bucket on the index, and read.
+    let in_bucket = links_of(&conductors[1], &mallory, bucket("requests", week).await, rq, ACTIVE).await;
+    assert!(in_bucket.iter().any(|l| l.target == request.clone().into()), "the request is in its week's bucket");
+    let in_bucket = links_of(&conductors[1], &mallory, bucket("offers", offer_week).await, of, ACTIVE).await;
+    assert!(in_bucket.iter().any(|l| l.target == offer.clone().into()), "and the offer in its");
+    let listed_weeks = links_of(&conductors[1], &mallory, index.clone(), rq, WEEKS).await;
+    let week_link = listed_weeks
+        .iter()
+        .find(|l| l.tag.0 == week.to_le_bytes().to_vec())
+        .expect("the index lists the week")
+        .clone();
+    assert_eq!(week_link.target, bucket("requests", week).await, "its link points at the week's bucket");
+    let active: Vec<Record> = conductors[0].call(&alice.zome("requests"), "get_active_requests", ()).await;
+    assert!(active.iter().any(|r| r.action_address() == &request), "the active read finds the request");
+    let active: Vec<Record> = conductors[0].call(&alice.zome("offers"), "get_active_offers", ()).await;
+    assert!(active.iter().any(|r| r.action_address() == &offer), "and the offer");
+
+    // Past the app: another week's bucket, or the old anchor.
+    let refusal = format!("an active listing is linked from the bucket of the week it was created in, week {week}");
+    let moved = forge_link(&conductors[1], &mallory, bucket("requests", week + 1).await, request.clone().into(), rq, ACTIVE, vec![]).await;
+    refused(&moved, &refusal, "her request linked from next week's bucket");
+    let old = AnyLinkableHash::from(path_hash(&conductors[1], &mallory, "requests.active").await);
+    let moved = forge_link(&conductors[1], &mallory, old, request.clone().into(), rq, ACTIVE, vec![]).await;
+    refused(&moved, &refusal, "her request linked from the old single anchor");
+    let moved = forge_link(&conductors[1], &mallory, bucket("offers", offer_week + 1).await, offer.clone().into(), of, ACTIVE, vec![]).await;
+    refused(
+        &moved,
+        &format!("an active listing is linked from the bucket of the week it was created in, week {offer_week}"),
+        "her offer linked from next week's bucket",
+    );
+
+    // Week links that don't fit.
+    let ahead = forge_link(&conductors[1], &mallory, index.clone(), bucket("requests", week + 2).await, rq, WEEKS, (week + 2).to_le_bytes().to_vec()).await;
+    refused(&ahead, &format!("not week {}", week + 2), "a week link for a week ahead");
+    let offers_index = AnyLinkableHash::from(path_hash(&conductors[1], &mallory, "offers.active.weeks").await);
+    let ahead = forge_link(&conductors[1], &mallory, offers_index, bucket("offers", week + 2).await, of, WEEKS, (week + 2).to_le_bytes().to_vec()).await;
+    refused(&ahead, &format!("not week {}", week + 2), "an offers week link for a week ahead");
+    let elsewhere = forge_link(&conductors[1], &mallory, index.clone(), bucket("requests", week - 1).await, rq, WEEKS, week.to_le_bytes().to_vec()).await;
+    refused(&elsewhere, &format!("must be week {week}'s bucket"), "a week link to another week's bucket");
+    let not_a_week = forge_link(&conductors[1], &mallory, index.clone(), bucket("requests", week).await, rq, WEEKS, vec![1, 2, 3]).await;
+    refused(&not_a_week, "a week link's tag must name a week", "a week link whose tag is not a week");
+    let wrong_base = forge_link(&conductors[1], &mallory, bucket("requests", week).await, bucket("requests", week).await, rq, WEEKS, week.to_le_bytes().to_vec()).await;
+    refused(&wrong_base, "requests.active.weeks", "a week link from somewhere other than the index");
+    // The week before the one this link is written in, read from the clock now, not from
+    // the request, in case a week turned since it was posted.
+    let this_week = (std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_micros() as i64)
+        .div_euclid(WEEK_MICROS);
+    forge_link(&conductors[1], &mallory, index.clone(), bucket("requests", this_week - 1).await, rq, WEEKS, (this_week - 1).to_le_bytes().to_vec())
+        .await
+        .expect("a week link for the week before is accepted");
+    let gone = forge_delete_link(&conductors[1], &mallory, week_link.create_link_hash.clone()).await;
+    refused(&gone, "RequestWeeks: this link is never tombstoned", "a week link tombstoned");
+}

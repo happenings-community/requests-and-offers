@@ -1,4 +1,5 @@
 use hdk::prelude::*;
+use utils::weeks;
 use requests_integrity::*;
 use utils::{
   errors::{AdministrationError, CommonError, UsersError},
@@ -180,15 +181,8 @@ pub fn create_request(input: RequestInput) -> ExternResult<Record> {
     CommonError::EntryNotFound("Could not find the newly created request".to_string()),
   )?;
 
-  // Create link from requests.active path
-  let path = Path::from("requests.active");
-  let path_hash = path.path_entry_hash()?;
-  create_link(
-    path_hash.clone(),
-    request_hash.clone(),
-    LinkTypes::ActiveRequests,
-    (),
-  )?;
+  // The active list: the bucket of the week it was created in (#626).
+  index_in_its_week(&request_hash, record.action().timestamp())?;
 
   // Get user profile links to link the request
   let user_profile_links = get_agent_user(agent_info()?.agent_initial_pubkey)?;
@@ -312,17 +306,51 @@ pub fn get_latest_request(original_action_hash: ActionHash) -> ExternResult<Requ
     .ok_or(CommonError::EntryNotFound("Could not deserialize request entry".to_string()).into())
 }
 
+/// The active list's name: its buckets are `requests.active.w{n}` (#626).
+const ACTIVE: &str = "requests.active";
+
+/// Links a new request from the bucket of the week it was created in, and lists that
+/// bucket on the index of weeks if this node doesn't already see it there. Two
+/// members posting first in a week at once write two week links; readers keep one.
+fn index_in_its_week(request_hash: &ActionHash, created_at: Timestamp) -> ExternResult<()> {
+  let week = weeks::week_of(created_at);
+  let bucket = weeks::bucket_hash(ACTIVE, week)?;
+  create_link(bucket.clone(), request_hash.clone(), LinkTypes::ActiveRequests, ())?;
+  let index = weeks::weeks_hash(ACTIVE)?;
+  let filter = LinkTypes::RequestWeeks
+    .try_into_filter()
+    .map_err(|e| CommonError::LinkError(e.to_string()))?;
+  let listed = get_links(LinkQuery::new(index.clone(), filter), GetStrategy::Local)?;
+  if !listed.iter().any(|link| weeks::week_from_tag(&link.tag) == Some(week)) {
+    create_link(index, bucket, LinkTypes::RequestWeeks, weeks::week_tag(week))?;
+  }
+  Ok(())
+}
+
+/// Every active-list link from each real week's bucket, oldest first, as the list
+/// has always been read. A week before the first one, or starting more than an hour
+/// ahead of this node's clock, is skipped, and so is a link dated more than an hour
+/// ahead: validation has no clock, so only a reader can leave out what a modified
+/// client dated ahead (#626).
+fn active_links() -> ExternResult<Vec<Link>> {
+  let now = sys_time()?;
+  let filter = LinkTypes::RequestWeeks
+    .try_into_filter()
+    .map_err(|e| CommonError::LinkError(e.to_string()))?;
+  let index = get_links(LinkQuery::new(weeks::weeks_hash(ACTIVE)?, filter), GetStrategy::Network)?;
+  let mut links = Vec::new();
+  for week in weeks::weeks_to_read(index.iter().filter_map(|link| weeks::week_from_tag(&link.tag)), now) {
+    let filter = LinkTypes::ActiveRequests
+      .try_into_filter()
+      .map_err(|e| CommonError::LinkError(e.to_string()))?;
+    links.extend(get_links(LinkQuery::new(weeks::bucket_hash(ACTIVE, week)?, filter), GetStrategy::Network)?);
+  }
+  Ok(weeks::in_read_order(links, now))
+}
+
 #[hdk_extern]
 pub fn get_active_requests(_: ()) -> ExternResult<Vec<Record>> {
-  let path = Path::from("requests.active");
-  let path_hash = path.path_entry_hash()?;
-  let link_type_filter = LinkTypes::ActiveRequests
-    .try_into_filter()
-    .map_err(|e| wasm_error!(WasmErrorInner::Guest(e.to_string())))?;
-  let links = get_links(
-    LinkQuery::new(path_hash.clone(), link_type_filter),
-    GetStrategy::Network,
-  )?;
+  let links = active_links()?;
   // Resolve the LATEST record per link target so edits are visible on list
   // surfaces (Bug 4 fix).
   // Archived requests keep their link; their status leaves them out (#234).

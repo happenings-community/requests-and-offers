@@ -129,7 +129,7 @@ The following link types are used to create relationships between requests and o
 
 - **RequestUpdates**: Links from the original request action to update actions (tracking chain).
 - **AllRequests**: Legacy link type (still present for backward compatibility).
-- **ActiveRequests**: Links from "requests.active" path to active request entries only. The target is the request's original record, never a revision (validation: "must be an original record, not a revision"), since readers take the latest revision from the original.
+- **ActiveRequests**: Links from the bucket of the week the request was created in, `requests.active.w{n}` with `n` its create action's timestamp in microseconds divided by 604 800 000 000, to its original record (#626). Validation checks the week from the target's create action ("linked from the bucket of the week it was created in"). The target is the request's original record, never a revision (validation: "must be an original record, not a revision"), since readers take the latest revision from the original.
 - **ArchivedRequests**: Links from "requests.archived" path to archived request entries only.
 - **UserRequests**: Links from a user's `User` record to the requests created by that user. The target is the request's original record, never a revision.
 - **OrganizationRequests**: Links from an organization's original record to requests posted for it. The target is the request's original record, never a revision.
@@ -144,18 +144,19 @@ The following link types are used to create relationships between requests and o
 
 The application uses separate DHT paths for active and archived requests to optimize query performance:
 
-- **ActiveRequests**: `Path("requests.active")` → Request (for visible/active requests)
+- **ActiveRequests**: `requests.active.w{n}` → Request (for visible/active requests), the bucket of its create's week
+- **RequestWeeks**: `Path("requests.active.weeks")` → each bucket that exists, its week in the tag (eight little-endian bytes). Any member writes one, for the week the link is written in or the one before, with the week's bucket as target; never tombstoned (#626)
 - **ArchivedRequests**: `Path("requests.archived")` → Request (for archived requests)
 
 **Benefits**:
-- Queries fetch only relevant items (no client-side filtering needed)
+- Queries read only the active lists; readers still leave out an item whose latest revision is not active
 - Performance remains optimal as archived requests accumulate
 - Clear semantic separation of data states
 - Reduced DHT load for common queries
 
 **Archive Flow**:
-1. New requests are created in `requests.active` path with `ActiveRequests` link type
-2. When archived, a link is created in `requests.archived` with the `ArchivedRequests` link type; the `requests.active` link stays, and readers leave the request out of the active list by its status
+1. A new request is linked from its week's bucket, `requests.active.w{n}`, with `ActiveRequests`, and the bucket is listed on `requests.active.weeks` if the author's node doesn't already see it there
+2. When archived, a link is created in `requests.archived` with the `ArchivedRequests` link type; its link stays in its week's bucket, and readers leave the request out of the active list by its status
 3. Entry status is also updated to `ListingStatus::Archived` for backward compatibility
 
 ## Core Functions
@@ -292,7 +293,7 @@ There is no `delete_request`.
 pub fn get_active_requests(_: ()) -> ExternResult<Vec<Record>>
 ```
 
-Retrieves all active requests from the "requests.active" path.
+Retrieves all active requests, walking the weekly buckets listed on `requests.active.weeks`, and returns them oldest first, as before (#626).
 
 **Parameters:**
 
@@ -303,9 +304,9 @@ Retrieves all active requests from the "requests.active" path.
 - `Vec<Record>`: Array of active request records only, the latest revision of each one, fetched in one batched read. An item whose latest revision cannot be resolved is left out and logged; the call fails only if the batched read itself fails
 
 **Implementation Details:**
-- Queries `Path("requests.active")` with `LinkTypes::ActiveRequests` filter
+- Reads the index of weeks, skips weeks before the first one (`utils::weeks::FIRST_WEEK`, the week of 1 January 2027) and weeks starting more than an hour ahead of the node's clock, then reads each bucket with `LinkTypes::ActiveRequests`, leaving out links dated more than an hour ahead. Validation has no clock, so only the reader can leave out what a modified client dated ahead. Unpaged: paging is #637
 - Uses `GetStrategy::Network` for DHT-wide queries
-- Fetches only active items, no client-side filtering needed
+- Leaves out any item whose latest revision is not active, by its status: links stay in their bucket when an item is archived or removed
 
 ### Get Archived Requests
 
@@ -350,7 +351,7 @@ Archives a request by moving it from the active path to the archived path.
 1. Gets the latest request record (follows update chain)
 2. Checks permission (its creator, an administrator, or ManageListings for its organisation)
 3. Updates entry status to `ListingStatus::Archived`
-4. Deletes link from "requests.active" path
+4. Leaves its link in its week's bucket: readers take the latest revision's status (#234)
 5. Creates new link in "requests.archived" path
 6. Creates update tracking link from original to new action
 

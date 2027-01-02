@@ -100,8 +100,11 @@ Creates a `LoadingStateSetter` from the loading and error state.
 
 **Parameters:**
 
-- `loadingState`: `{ value: boolean }` or a getter
-- `errorState`: `{ value: string | null }` or a getter
+- `loadingState`: `{ value: boolean }`
+- `errorState`: `{ value: string | null }`
+
+The types also accept getters, but a setter built on a getter only logs a warning and changes nothing.
+A store whose state is a plain `$state` variable writes its `LoadingStateSetter` by hand, as the service types store does.
 
 **Returns:** Object with `setLoading` and `setError` methods
 
@@ -140,7 +143,8 @@ syncCacheToState(deletedEntity, "remove");
 
 #### `createStatusTransitionHelper<T>(statusArrays, cache): { transitionEntityStatus: Function }`
 
-Manages status changes with atomic updates between status arrays.
+Moves an entity out of the pending array into the array of its new status, and updates the cache.
+An entity that is not pending is left alone: the call logs a warning and returns `null`.
 
 **Parameters:**
 
@@ -166,22 +170,22 @@ const { transitionEntityStatus } = createStatusTransitionHelper(
 transitionEntityStatus(entityHash, "approved");
 ```
 
-#### `processMultipleRecordCollections<T>(config, response): T[]`
+#### `processMultipleRecordCollections<TRecord, TEntity>(config, collections): Record<string, TEntity[]>`
 
 Processes complex API responses with multiple record collections.
 
 **Parameters:**
 
 - `config`: Configuration object with converter, cache, and target arrays
-- `response`: API response with multiple collections
+- `collections`: the records, keyed by status
 
-**Returns:** Processed entities
+**Returns:** The entities, keyed by the same statuses. The target arrays are emptied first, then filled
 
 **Example:**
 
 ```typescript
 // Illustration: the converter, cache and arrays are the store's own
-const entities = processMultipleRecordCollections(
+const entitiesByStatus = processMultipleRecordCollections(
   {
     converter: createUIEntity,
     cache,
@@ -267,6 +271,10 @@ const entities = mapRecordsToUIEntities(records, createUIServiceType);
 // Filters out records that do not convert
 ```
 
+#### `createEntityCreationHelper<TEntity>(converter)`
+
+Wraps a converter made with `createUIEntityFromRecord`, and returns `{ createEntity, createEntities }`: one record with optional additional data, or an array of records.
+
 ### Fetching Utilities
 
 #### `createEntityFetcher<TEntity, TError>(errorHandler)`
@@ -308,10 +316,14 @@ export const createDomainStore = () => {
     converter,
   );
   const eventEmitters = createStandardEventEmitters<UIType>("domain");
-  const setters = createLoadingStateSetter(
-    () => loading,
-    () => error,
-  );
+  const setters: LoadingStateSetter = {
+    setLoading: (value) => {
+      loading = value;
+    },
+    setError: (value) => {
+      error = value;
+    },
+  };
 
   // 3. Operations with helpers
   const fetchAll = withLoadingState(() =>

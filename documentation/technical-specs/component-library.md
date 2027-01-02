@@ -8,16 +8,18 @@ Components are organized by domain with a feature-based approach, located in `ui
 
 ```
 /components/
-├── service-types/     # Service type related components
-├── requests/         # Request management components
-├── offers/           # Offer management components
-├── users/            # User profile components
-├── organizations/    # Organization management components
-├── tags/             # Tag related components
-├── shared/           # Shared utility components
-├── hrea/             # hREA integration components
-├── moe/              # Medium of Exchange components
-└── mediums-of-exchange/ # Medium of Exchange components
+├── common/              # Profile and prerequisites guards
+├── exchanges/           # Interests, proposals and exchanges
+├── hrea/                # hREA integration
+├── mediums-of-exchange/ # Mediums of exchange
+├── messaging/           # Conversations and their cards
+├── network/             # Network status
+├── offers/              # Offers
+├── organizations/       # Organizations
+├── requests/            # Requests
+├── service-types/       # Service types
+├── shared/              # Shared components
+└── users/               # Members and administrators
 ```
 
 ## Core Components
@@ -30,31 +32,22 @@ Components are organized by domain with a feature-based approach, located in `ui
 
 **Props**:
 
-- `serviceType`: ServiceTypeOutput - The service type to display
-- `showActions`: boolean - Whether to show action buttons (edit, delete)
-- `compact`: boolean - Whether to show a compact version of the card
-
-**Events**:
-
-- `edit`: When edit button is clicked
-- `delete`: When delete button is clicked
-- `select`: When the card is selected
+- `serviceType`: UIServiceType - The service type to display
+- `showActions`: boolean - Whether to show action buttons (default: false)
+- `onEdit`, `onDelete`: () => void - Optional, called by the action buttons
 
 #### ServiceTypeSelector.svelte
 
-**Purpose**: Multi-select component for choosing service types with search capability.
+**Purpose**: Chooses approved service types, with a search, a Technical or Non-Technical filter and sorting.
 
 **Props**:
 
-- `selectedServiceTypes`: ServiceTypeOutput[] - Currently selected service types
-- `multiple`: boolean - Whether multiple selection is allowed
-- `required`: boolean - Whether selection is required
-- `disabled`: boolean - Whether the component is disabled
-
-**Events**:
-
-- `selection`: When selection changes, emits array of selected service types
-- `search`: When search text changes
+- `selectedServiceTypes`: ActionHash[] - Original hashes of the selected service types
+- `onSelectionChange`: (selectedHashes: ActionHash[]) => void - Called when the selection changes
+- `single`: boolean - A pick replaces the current one, as a listing names one service type (default: false)
+- `required`, `disabled`: boolean
+- `label`, `placeholder`, `name`, `id`: string
+- `maxVisible`: number - How many selected service types are shown before the rest are counted (default: 5)
 
 ### Requests/Offers Components
 
@@ -64,15 +57,10 @@ Components are organized by domain with a feature-based approach, located in `ui
 
 **Props**:
 
-- `request`/`offer`: Optional - Existing request/offer for editing
-- `serviceTypes`: ServiceTypeOutput[] - Available service types
-- `organizations`: OrganizationOutput[] - User's organizations
-
-**Events**:
-
-- `submit`: When form is submitted successfully
-- `cancel`: When form is cancelled
-- `error`: When form submission fails
+- `mode`: 'create' | 'edit'
+- `request`/`offer`: UIRequest/UIOffer - Optional, the listing to edit
+- `onSubmit`: (input: RequestInput/OfferInput, organizationHash?: ActionHash) => Promise<void>
+- `preselectedOrganization`: ActionHash - Optional
 
 ### Users Components
 
@@ -108,8 +96,14 @@ Components are organized by domain with a feature-based approach, located in `ui
 
 **Props**:
 
-- `error`: any - Error object to display
-- `retry`: () => void - Optional retry function
+- `error`: unknown - The error to display
+- `context`: string - Optional
+- `variant`: 'toast' | 'inline' | 'banner' | 'modal' (default: 'inline')
+- `size`: 'sm' | 'md' | 'lg' (default: 'md')
+- `showRetry` (default: false), `showDismiss` (default: true), `retryDisabled`: boolean
+- `retryLabel`, `dismissLabel`: string
+
+**Events**: `retry` and `dismiss`, when their button is clicked.
 
 For an operation that failed inside a page that did open. A page that cannot show what it was opened for uses `ErrorState` instead.
 
@@ -163,14 +157,6 @@ Theme values should be accessed through Skeleton's theme system rather than hard
 - The grey tone (`variant-soft-surface`) is surface-100, so it reads on a white card and not on a grey surface.
 
 `ui/tests/unit/theme/contrast.test.ts` reads the stylesheet for each tone and holds its text to 4.5:1.
-
-### Custom Utility Classes
-
-In addition to Tailwind's utility classes, the application defines several custom utilities for consistent styling:
-
-- `.card-hover`: Standard hover effects for cards
-- `.form-input-wrapper`: Consistent styling for form inputs
-- `.tag-pill`: Styling for tag elements
 
 ### Cards and fields
 
